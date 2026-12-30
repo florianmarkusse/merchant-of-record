@@ -29,6 +29,12 @@ async def new_seller(
     return seller.id
 
 
+async def fetch(wired: Wired, path: str, token: str | None) -> httpx2.Response:
+    wired.control.cookies.clear()
+    headers = {} if token is None else {"cookie": f"session={token}"}
+    return await wired.control.get(f"{SITE}{path}", headers=headers)
+
+
 async def post(
     wired: Wired, path: str, form: dict[str, str], token: str | None = None
 ) -> httpx2.Response:
@@ -82,6 +88,4 @@ async def sign_in(wired: Wired, email: str) -> str:
 
 
 async def home(wired: Wired, token: str | None) -> httpx2.Response:
-    wired.control.cookies.clear()
-    headers = {} if token is None else {"cookie": f"session={token}"}
-    return await wired.control.get(f"{SITE}/merchant", headers=headers)
+    return await fetch(wired, "/merchant", token)

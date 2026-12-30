@@ -1,9 +1,13 @@
-"""What a merchant sees in its shop's admin (docs/design-storefront.md §4, §9): its
-products and what each still needs, one product with its prices abroad, the shop's
-defaults, and its boxes. Its storefront's pages are in
-`mor.web.shop_storefront_html`, and how many it sells in `mor.web.shop_quantities_html`.
+"""What a merchant sees in its shop's admin (docs/design-storefront.md §4, §9), or
+signed in to us (docs/design-sign-in.md §5): its products and what each still needs, one
+product with its prices abroad, the shop's defaults, and its boxes. Its storefront's
+pages are in `mor.web.shop_storefront_html`, how many it sells in
+`mor.web.shop_quantities_html`, and its people in `mor.web.shop_people`.
 On top of each, until it is answered, how to read the prices of a shop whose prices
-include tax. The handlers are in `mor.web.shop_pages`."""
+include tax. The handlers are in `mor.web.shop_pages`.
+
+A form that is refused comes back on its page with what was typed (`Refused`): each
+form's fields are filled in by `text_in` and `is_chosen`."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -49,7 +53,7 @@ from mor.public_ids import product_public_id
 from mor.shops import registry
 from mor.shops.records import CatalogRunState
 from mor.web.abroad_html import country_names, render_abroad
-from mor.web.shop_layout import base_of, shop_page
+from mor.web.shop_layout import HOME, MenuLink, shop_page
 from mor.web.shop_session import Visitor
 from mor.web.staff_layout import grid, money_text, stock_text
 
@@ -95,6 +99,10 @@ class Said(StrEnum):
     TOO_LATE_TO_CANCEL = "too_late_to_cancel"
     LABEL_ON_ITS_WAY = "label_on_its_way"
     SOLD_AGAIN = "sold_again"
+    PERSON_ADDED = "person_added"
+    PERSON_ADDED_BEFORE = "person_added_before"
+    PERSON_REMOVED = "person_removed"
+    PERSON_GONE = "person_gone"
 
 
 def said_text(said: Said) -> str:
@@ -171,6 +179,23 @@ def said_text(said: Said) -> str:
             return "Not cancelled yet: its label is being made. Try again in a moment."
         case Said.SOLD_AGAIN:
             return "We sell it again."
+        case Said.PERSON_ADDED:
+            return "Added. We sent no email: tell your colleague where to sign in."
+        case Said.PERSON_ADDED_BEFORE:
+            return "Nothing changed: that address can sign in already."
+        case Said.PERSON_REMOVED:
+            return "Removed: that person sees nothing of yours from now."
+        case Said.PERSON_GONE:
+            return "Nothing changed: that person was removed before."
+
+
+@dataclass(frozen=True, kw_only=True)
+class Refused:
+    """A form that did nothing, for the page that shows it again."""
+
+    form: str  # where it was sent to, below the pages' base: "boxes"
+    why: str
+    typed: Mapping[str, str]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -181,17 +206,79 @@ class View:
     market: MarketSet | None
     catalog: SellerCatalog
     in_shop: Mapping[ProductId, ShopProductId]  # those of the shop it is seen in
+    has_storefront: bool
     said: Said | None
+    refused: Refused | None
 
 
 def base_in(view: View) -> str:
-    return base_of(view.visitor.app.id)
+    return view.visitor.base
+
+
+# --- what a form's fields hold -------------------------------------------------------
+
+
+type Typed = Mapping[str, str] | None  # None: the form is not the refused one
+
+
+def typed_in(view: View, form_path: str) -> Typed:
+    refused = view.refused
+    if refused is None or refused.form != form_path:
+        return None
+    return refused.typed
+
+
+def typed_in_one(view: View, form_path: str, name: str, held: str | None) -> Typed:
+    """For one of several forms sent to the same address, which its hidden field tells
+    from the others. `held` None: it is the one without that field."""
+    typed = typed_in(view, form_path)
+    return None if typed is None or typed.get(name) != held else typed
+
+
+def text_in(typed: Typed, name: str, stored: str = "") -> str:
+    return stored if typed is None else typed.get(name, "")
+
+
+def is_chosen(typed: Typed, name: str, value: str, *, stored: bool) -> bool:
+    return stored if typed is None else typed.get(name) == value
+
+
+# --- around every page ---------------------------------------------------------------
+
+
+def _menu(view: View, current: str) -> list[MenuLink]:
+    """`current`: the menu's address this page is under."""
+    pages = [
+        ("products", "Products"),
+        ("orders", "Orders"),
+        ("defaults", "Shop defaults"),
+        ("boxes", "Boxes"),
+    ]
+    if view.visitor.shop is not None:
+        pages.append(("quantities", "How many we sell"))
+    if view.has_storefront:
+        pages.append(("storefront", "Storefront"))
+        pages.append(("share", "Share your store"))
+    if view.visitor.person is not None:
+        pages.append(("people", "People"))
+    links: list[MenuLink] = []
+    for path, words in pages:
+        links.append(MenuLink(f"{base_in(view)}/{path}", words, path == current))
+    if view.visitor.person is not None:
+        links.append(MenuLink(HOME, "Your merchants"))
+    return links
+
+
+def shop_prices(view: View) -> ShopPrices | None:
+    """None for a merchant without a shop."""
+    shop = view.visitor.shop
+    return None if shop is None else view.catalog.facts.shops[shop.connection_id]
 
 
 def framed(view: View, heading: str, current: str, *content: Child) -> Response:
-    prices = view.catalog.facts.shops[view.visitor.connection_id]
+    prices = shop_prices(view)
     asks: Child = None
-    if prices.include_tax is True and prices.answer is None:
+    if prices is not None and prices.include_tax is True and prices.answer is None:
         asks = div(
             {"class": "notice warn"},
             h2({}, "How should we read your prices?"),
@@ -203,7 +290,9 @@ def framed(view: View, heading: str, current: str, *content: Child) -> Response:
             _prices_form(view, prices),
         )
     said = None if view.said is None else said_text(view.said)
-    return shop_page(view.visitor.app.id, heading, current, said, asks, content)
+    refused = None if view.refused is None else view.refused.why
+    menu = _menu(view, current)
+    return shop_page(menu, heading, said, refused, asks, content)
 
 
 def field(name: str, control: Html, hint: str | None = None) -> Html:
@@ -227,7 +316,11 @@ def text_input(name: str, *, value: str = "", required: bool) -> Html:
     )
 
 
-def _number(name: str, pattern: str, value: int | None, *, required: bool) -> Html:
+def typed_input(typed: Typed, name: str, *, required: bool) -> Html:
+    return text_input(name, value=text_in(typed, name), required=required)
+
+
+def _number(name: str, pattern: str, value: str, *, required: bool) -> Html:
     return input_(
         {
             "type": "text",
@@ -235,33 +328,40 @@ def _number(name: str, pattern: str, value: int | None, *, required: bool) -> Ht
             "name": name,
             "pattern": pattern,
             "title": "A whole number",
-            "value": "" if value is None else str(value),
+            "value": value,
             "required": required,
         }
     )
 
 
 def _country_select(
-    view: View, name: str, chosen: CountryCode | None, unset: str, *, required: bool
+    view: View, name: str, chosen: str, unset: str, *, required: bool
 ) -> Html:
-    options: list[Child] = [option({"value": "", "selected": chosen is None}, unset)]
+    """`chosen`: a country's code, or nothing."""
+    options: list[Child] = [option({"value": "", "selected": chosen == ""}, unset)]
     for code, words in country_names(view.market).items():
-        options.append(option({"value": str(code), "selected": code == chosen}, words))
+        options.append(
+            option({"value": str(code), "selected": str(code) == chosen}, words)
+        )
     return select({"name": name, "required": required}, options)
+
+
+def _stored(value: CountryCode | MakerId | int | None) -> str:
+    """As a field holds it."""
+    return "" if value is None else str(value)
 
 
 def _maker_text(maker: MakerDetails) -> str:
     return f"{maker.name}, {maker.city}"
 
 
-def _maker_select(
-    makers: Mapping[MakerId, Maker], chosen: MakerId | None, unset: str
-) -> Html:
-    options: list[Child] = [option({"value": "", "selected": chosen is None}, unset)]
+def _maker_select(makers: Mapping[MakerId, Maker], chosen: str, unset: str) -> Html:
+    """`chosen`: a maker's id, or nothing."""
+    options: list[Child] = [option({"value": "", "selected": chosen == ""}, unset)]
     for maker_id, maker in makers.items():
         options.append(
             option(
-                {"value": str(maker_id), "selected": maker_id == chosen},
+                {"value": str(maker_id), "selected": str(maker_id) == chosen},
                 _maker_text(maker.details),
             )
         )
@@ -272,6 +372,7 @@ def _maker_select(
 
 
 def _prices_form(view: View, prices: ShopPrices) -> Html:
+    typed = typed_in(view, "prices")
     as_listed = isinstance(prices.answer, AsListed)
     rate = ""
     if isinstance(prices.answer, TaxTakenOut):
@@ -290,7 +391,9 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
                         "name": "reading",
                         "value": "as_listed",
                         "required": True,
-                        "checked": as_listed,
+                        "checked": is_chosen(
+                            typed, "reading", "as_listed", stored=as_listed
+                        ),
                     }
                 ),
                 "the price in your shop, in full",
@@ -303,7 +406,9 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
                         "name": "reading",
                         "value": "tax_taken_out",
                         "required": True,
-                        "checked": rate != "",
+                        "checked": is_chosen(
+                            typed, "reading", "tax_taken_out", stored=rate != ""
+                        ),
                     }
                 ),
                 "the price in your shop without the tax in it",
@@ -318,7 +423,7 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
                     "name": "rate",
                     "pattern": PERCENT,
                     "title": "A percentage, such as 10 or 7.5",
-                    "value": rate,
+                    "value": text_in(typed, "rate", rate),
                 }
             ),
             "Only for a price without the tax. One rate holds for the whole shop.",
@@ -333,7 +438,9 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
 
 
 def _prices_section(view: View) -> Child:
-    prices = view.catalog.facts.shops[view.visitor.connection_id]
+    prices = shop_prices(view)
+    if prices is None:
+        return None
     match prices.include_tax:
         case None:
             said = "We have not read yet whether your shop's prices include tax."
@@ -423,14 +530,19 @@ def _needs_text(needs: set[Need], *, ours: bool) -> str:
 
 
 def _shop_link(view: View, product: Product, words: str) -> Child:
-    """To the product in the admin around us; nothing for one of another shop."""
+    """To the product in its shop's admin, which is around us if we are framed; nothing
+    for one of another shop, or where there is no address for it."""
+    shop = view.visitor.shop
     platform_product_id = view.in_shop.get(product.id)
-    if platform_product_id is None:
+    if shop is None or platform_product_id is None:
         return None
+    in_admin = view.visitor.person is None
     address = registry.product_address(
-        view.visitor.app, view.visitor.opened.shop_domain, platform_product_id
+        shop.app, shop.shop_domain, platform_product_id, in_admin=in_admin
     )
-    return a({"href": address, "target": "_top"}, words)
+    if address is None:
+        return None
+    return a({"href": address, "target": "_top" if in_admin else None}, words)
 
 
 def _given_twice(view: View) -> Child:
@@ -487,8 +599,9 @@ def _product_row(view: View, product: Product) -> Html:
 
 def _is_being_read(view: View) -> bool:
     """Whether the shop was never compared to the end, and is not stopped."""
+    visited = view.visitor.shop
     for shop in view.catalog.shops:
-        if shop.connection_id == view.visitor.connection_id:
+        if visited is not None and shop.connection_id == visited.connection_id:
             match shop.run_state:
                 case None | CatalogRunState.RUNNING:
                     return True
@@ -580,29 +693,37 @@ def _own_form(view: View, product: Product) -> Html:
     if details.product_type is not None:
         grams = defaults.type_weights.get(details.product_type)
         weight = None if grams is None else f"{grams} g"
+    path = f"products/{product_public_id(product.id)}/own"
+    typed = typed_in(view, path)
     return form(
-        {
-            "method": "post",
-            "action": f"{base_in(view)}/products/{product_public_id(product.id)}/own",
-        },
+        {"method": "post", "action": f"{base_in(view)}/{path}"},
         field(
             "Made in",
             _country_select(
                 view,
                 "origin",
-                details.origin_country,
+                text_in(typed, "origin", _stored(details.origin_country)),
                 _default_text(origin),
                 required=False,
             ),
         ),
         field(
             "Weight of one, in grams",
-            _number("weight_g", GRAMS, details.weight_g, required=False),
+            _number(
+                "weight_g",
+                GRAMS,
+                text_in(typed, "weight_g", _stored(details.weight_g)),
+                required=False,
+            ),
             f"Left empty: {_default_text(weight).lower()}.",
         ),
         field(
             "Maker",
-            _maker_select(view.catalog.makers, details.maker_id, _default_text(maker)),
+            _maker_select(
+                view.catalog.makers,
+                text_in(typed, "maker", _stored(details.maker_id)),
+                _default_text(maker),
+            ),
         ),
         p(
             {"class": "muted"},
@@ -615,13 +736,12 @@ def _own_form(view: View, product: Product) -> Html:
 def product_page(view: View, product: Product, prices: Abroad | None) -> Response:
     names = " / ".join(product.details.option_names)
     address = f"{base_in(view)}/products/{product_public_id(product.id)}"
+    in_shop = _shop_link(view, product, "See it in your shop")
     return framed(
         view,
         main_text(product.details).title,
         "products",
-        p({}, _shop_link(view, product, "See it in your shop"))
-        if product.id in view.in_shop
-        else None,
+        None if in_shop is None else p({}, in_shop),
         section(
             {},
             h2({}, "Variants"),
@@ -657,6 +777,8 @@ def _type_weights(view: View) -> Child:
         return p({"class": "muted"}, "Your products have no types in your shop.")
     rows: list[Child] = []
     for product_type in sorted(types):
+        typed = typed_in_one(view, "type-weights", "product_type", product_type)
+        stored = _stored(weights.get(product_type))
         rows.append(
             form(
                 {
@@ -668,7 +790,10 @@ def _type_weights(view: View) -> Child:
                 field(
                     f"{product_type}, in grams",
                     _number(
-                        "weight_g", GRAMS, weights.get(product_type), required=False
+                        "weight_g",
+                        GRAMS,
+                        text_in(typed, "weight_g", stored),
+                        required=False,
                     ),
                 ),
                 button(
@@ -684,17 +809,24 @@ def _type_weights(view: View) -> Child:
 
 
 def _maker_form(view: View) -> Html:
+    typed = typed_in(view, "makers")
     return form(
         {"method": "post", "action": f"{base_in(view)}/makers"},
-        field("Legal name", text_input("name", required=True)),
-        field("Address", text_input("line1", required=True)),
-        field("Address, second line (if any)", text_input("line2", required=False)),
-        field("City or district", text_input("city", required=True)),
-        field("Province or state (if any)", text_input("region", required=False)),
-        field("Postcode (if any)", text_input("postcode", required=False)),
+        field("Legal name", typed_input(typed, "name", required=True)),
+        field("Address", typed_input(typed, "line1", required=True)),
+        field(
+            "Address, second line (if any)", typed_input(typed, "line2", required=False)
+        ),
+        field("City or district", typed_input(typed, "city", required=True)),
+        field(
+            "Province or state (if any)", typed_input(typed, "region", required=False)
+        ),
+        field("Postcode (if any)", typed_input(typed, "postcode", required=False)),
         field(
             "Country",
-            _country_select(view, "country", None, "Choose one", required=True),
+            _country_select(
+                view, "country", text_in(typed, "country"), "Choose one", required=True
+            ),
         ),
         label(
             {"class": "choice"},
@@ -703,7 +835,12 @@ def _maker_form(view: View) -> Html:
                     "type": "checkbox",
                     "name": "as_default",
                     "value": "yes",
-                    "checked": view.catalog.facts.defaults.maker_id is None,
+                    "checked": is_chosen(
+                        typed,
+                        "as_default",
+                        "yes",
+                        stored=view.catalog.facts.defaults.maker_id is None,
+                    ),
                 }
             ),
             "Makes every product that names no other",
@@ -728,6 +865,7 @@ def _maker_list(makers: Mapping[MakerId, Maker]) -> Child:
 
 def defaults_page(view: View) -> Response:
     defaults = view.catalog.facts.defaults
+    typed = typed_in(view, "defaults")
     return framed(
         view,
         "Shop defaults",
@@ -747,14 +885,18 @@ def defaults_page(view: View) -> Response:
                     _country_select(
                         view,
                         "origin",
-                        defaults.origin_country,
+                        text_in(typed, "origin", _stored(defaults.origin_country)),
                         "Not set",
                         required=False,
                     ),
                 ),
                 field(
                     "Maker",
-                    _maker_select(view.catalog.makers, defaults.maker_id, "Not set"),
+                    _maker_select(
+                        view.catalog.makers,
+                        text_in(typed, "maker", _stored(defaults.maker_id)),
+                        "Not set",
+                    ),
                     "Who made the goods, as buyers and customs may ask for it.",
                 ),
                 button({"type": "submit"}, "Save"),
@@ -820,6 +962,7 @@ def _box_rows(view: View, boxes: tuple[Box, ...]) -> list[Child]:
 
 def boxes_page(view: View) -> Response:
     boxes = view.catalog.facts.boxes
+    typed = typed_in(view, "boxes")
     listed: Child = p({"class": "muted"}, "You gave no boxes yet.")
     if boxes:
         listed = grid(
@@ -844,7 +987,7 @@ def boxes_page(view: View) -> Response:
                 {"method": "post", "action": f"{base_in(view)}/boxes"},
                 field(
                     "Name",
-                    text_input("name", required=True),
+                    typed_input(typed, "name", required=True),
                     "The name of a box above changes that one.",
                 ),
                 fieldset(
@@ -852,24 +995,49 @@ def boxes_page(view: View) -> Response:
                     legend({}, "Its size outside, packed and closed"),
                     field(
                         "Length (mm)",
-                        _number("length_mm", MILLIMETRES, None, required=True),
+                        _number(
+                            "length_mm",
+                            MILLIMETRES,
+                            text_in(typed, "length_mm"),
+                            required=True,
+                        ),
                     ),
                     field(
                         "Width (mm)",
-                        _number("width_mm", MILLIMETRES, None, required=True),
+                        _number(
+                            "width_mm",
+                            MILLIMETRES,
+                            text_in(typed, "width_mm"),
+                            required=True,
+                        ),
                     ),
                     field(
                         "Height (mm)",
-                        _number("height_mm", MILLIMETRES, None, required=True),
+                        _number(
+                            "height_mm",
+                            MILLIMETRES,
+                            text_in(typed, "height_mm"),
+                            required=True,
+                        ),
                     ),
                 ),
                 field(
                     "Weight of the empty box (g)",
-                    _number("weight_g", EMPTY_BOX_GRAMS, None, required=True),
+                    _number(
+                        "weight_g",
+                        EMPTY_BOX_GRAMS,
+                        text_in(typed, "weight_g"),
+                        required=True,
+                    ),
                 ),
                 field(
                     "Most weight of goods it takes (g)",
-                    _number("max_goods_g", GRAMS, None, required=True),
+                    _number(
+                        "max_goods_g",
+                        GRAMS,
+                        text_in(typed, "max_goods_g"),
+                        required=True,
+                    ),
                 ),
                 button({"type": "submit"}, "Save the box"),
             ),

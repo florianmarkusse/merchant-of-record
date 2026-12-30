@@ -212,15 +212,29 @@ def retry_header(app: ShopApp) -> RetryHeader:
             return RetryHeader("X-Unused-Retry", "1")
 
 
+def reads_brand(app: ShopApp) -> bool:
+    """Whether the platform tells a shop's logo and color, for `read_brand`."""
+    match app.platform:
+        case ShopPlatform.FAKE | ShopPlatform.SHOPIFY:
+            return True
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
+            return False
+
+
 def product_address(
-    app: ShopApp, shop_domain: ShopDomain, platform_product_id: ShopProductId
-) -> str:
-    """Where the merchant finds a product in its admin, for a link out of our frame."""
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    platform_product_id: ShopProductId,
+    *,
+    in_admin: bool,
+) -> str | None:
+    """Where the merchant finds a product in its admin. `in_admin`: for a link out of
+    our frame there. None: such a link is all the platform gives us."""
     match app.platform:
         case ShopPlatform.FAKE:
             return dev_client.product_address(app, shop_domain, platform_product_id)
         case ShopPlatform.SHOPIFY:
-            return shopify.product_address(platform_product_id)
+            return shopify.product_address(platform_product_id) if in_admin else None
         case ShopPlatform.BIGCOMMERCE:
             return f"https://store-{shop_domain}.mybigcommerce.com/manage/products/{platform_product_id}/edit"
         case ShopPlatform.MAGENTO:

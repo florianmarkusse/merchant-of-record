@@ -73,6 +73,18 @@ async def _state(
     )
 
 
+async def has_access(
+    conn: Connection, merchant_id: MerchantId, person_id: PersonId
+) -> bool:
+    """Now. Who writes as the person asks it under the merchant's lock, so that nothing
+    is written by one whose access ended meanwhile."""
+    match await _state(conn, merchant_id, person_id):
+        case MerchantAccessState.GIVEN:
+            return True
+        case MerchantAccessState.ENDED | None:
+            return False
+
+
 async def _change(
     conn: Connection,
     merchant_id: MerchantId,

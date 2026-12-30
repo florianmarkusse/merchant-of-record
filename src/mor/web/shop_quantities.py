@@ -1,5 +1,6 @@
-"""How many our storefront sells of a merchant's goods, in its shop's admin
-(docs/design-storefront.md §7, §9), as the other pages there (`mor.web.shop_pages`):
+"""How many our storefront sells of a merchant's goods (docs/design-storefront.md §7,
+§9), in its shop's admin and signed in to us, as its other pages (`mor.web.shop_pages`).
+A number is of one shop's variants, so a merchant without a shop has no such page:
 
     GET  /shops/{app_id}/quantities            each variant's, and the shop's number
     POST /shops/{app_id}/quantities            {"variant", "quantity", "seen"}
@@ -25,12 +26,13 @@ from mor.catalog.quantities import (
     shop_counts,
 )
 from mor.config import Settings
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.ids import VariantId
 from mor.web.shop_html import Said
-from mor.web.shop_pages import lead_to, read_entering, view_of
+from mor.web.shop_layout import not_found
+from mor.web.shop_pages import UNREADABLE, NotRead, lead_to, read_entering, view_of
 from mor.web.shop_quantities_html import QUANTITY, quantities_page
-from mor.web.shop_session import visitor_of
+from mor.web.shop_session import Visitor, visitor_of
 
 
 type Seen = Annotated[str, Meta(pattern="^[0-9a-f]{64}$")]
@@ -48,6 +50,16 @@ class TakeBackForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     variant: VariantId | None = None
 
 
+async def _show(
+    conn: Connection, request: Request, visitor: Visitor, refused: str | None
+) -> Response:
+    if visitor.shop is None:
+        return not_found()
+    counts = await shop_counts(conn, visitor.shop.connection_id)  # before the rest
+    view = await view_of(conn, request, visitor, refused)
+    return quantities_page(view, counts)
+
+
 async def page(
     request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
@@ -57,9 +69,7 @@ async def page(
         visitor = await visitor_of(conn, request, settings, now)
         if isinstance(visitor, Response):
             return visitor
-        counts = await shop_counts(conn, visitor.connection_id)  # before the rest
-        view = await view_of(conn, request, visitor)
-    return quantities_page(view, counts)
+        return await _show(conn, request, visitor, None)
 
 
 async def _say[Form: (QuantityForm, TakeBackForm)](
@@ -77,6 +87,11 @@ async def _say[Form: (QuantityForm, TakeBackForm)](
         entering = await read_entering(conn, request, form_type, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, UNREADABLE)
+        shop = entering.visitor.shop
+        if shop is None:
+            return not_found()
         sent = entering.sent
         match sent:
             case QuantityForm():
@@ -86,7 +101,7 @@ async def _say[Form: (QuantityForm, TakeBackForm)](
         ended = await set_storefront_quantity(
             conn,
             entering.entry,
-            entering.visitor.connection_id,
+            shop.connection_id,
             sent.variant,
             quantity,
             sent.seen,

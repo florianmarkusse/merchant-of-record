@@ -1,5 +1,5 @@
-"""The orders of a merchant's storefront, in its shop's admin
-(docs/design-storefront.md §7, §9), as the other pages there (`mor.web.shop_pages`):
+"""The orders of a merchant's storefront (docs/design-storefront.md §7, §9), in its
+shop's admin and signed in to us, as its other pages (`mor.web.shop_pages`):
 
     GET  /shops/{app_id}/orders                          those that wait, and the newest
     GET  /shops/{app_id}/orders/{order_id}/label         to print, once it is booked
@@ -21,7 +21,7 @@ from starlette.responses import Response
 
 from mor.catalog.quantities import sell_again
 from mor.config import Settings
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.ids import VariantId
 from mor.orders.confirming import (
     Decided,
@@ -42,8 +42,8 @@ from mor.shipments.store import merchant_document
 from mor.web.shop_html import Said
 from mor.web.shop_layout import not_found
 from mor.web.shop_orders_html import MOST_ORDERS, orders_page
-from mor.web.shop_pages import lead_to, read_entering, view_of
-from mor.web.shop_session import visitor_of
+from mor.web.shop_pages import UNREADABLE, NotRead, lead_to, read_entering, view_of
+from mor.web.shop_session import Visitor, visitor_of
 
 
 class AnswerForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -58,6 +58,15 @@ class SellAgainForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     variant: VariantId
 
 
+async def _show(
+    conn: Connection, request: Request, visitor: Visitor, refused: str | None
+) -> Response:
+    waiting = await waiting_orders(conn, visitor.seller.id)
+    others = await other_orders(conn, visitor.seller.id, MOST_ORDERS)
+    view = await view_of(conn, request, visitor, refused)
+    return orders_page(view, waiting, others)
+
+
 async def page(
     request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
@@ -67,10 +76,7 @@ async def page(
         visitor = await visitor_of(conn, request, settings, now)
         if isinstance(visitor, Response):
             return visitor
-        waiting = await waiting_orders(conn, visitor.seller.id)
-        others = await other_orders(conn, visitor.seller.id, MOST_ORDERS)
-        view = await view_of(conn, request, visitor)
-    return orders_page(view, waiting, others)
+        return await _show(conn, request, visitor, None)
 
 
 async def label(
@@ -126,6 +132,8 @@ async def post_answer(
         entering = await read_entering(conn, request, AnswerForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, UNREADABLE)
         if order_id is None:
             return not_found()
         match entering.sent.answer:
@@ -173,6 +181,8 @@ async def post_cancel(
         entering = await read_entering(conn, request, CancelForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, UNREADABLE)
         visitor = entering.visitor
         if (
             order_id is None
@@ -199,6 +209,8 @@ async def post_sell_again(
         entering = await read_entering(conn, request, SellAgainForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, UNREADABLE)
         variant_id = entering.sent.variant
         known = await has_row(
             conn,

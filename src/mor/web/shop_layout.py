@@ -1,9 +1,14 @@
-"""The frame of our pages in a shop's admin (docs/design-storefront.md §9): the shell
-the admin opens, which holds no data, and what stands around each page its script
-(`ts/shop_app.ts`) fetches into it. The script puts a fetched page's `#page` in the
-place of the shell's, and keeps the page it has where a form is refused (422)."""
+"""The frame of a merchant's pages, in its shop's admin (docs/design-storefront.md §9)
+and behind our own sign-in (docs/design-sign-in.md §5).
 
-from collections.abc import Mapping
+In the admin it is the shell that the admin opens, which holds no data, and what stands
+around each page its script (`ts/shop_app.ts`) fetches into it. The script puts a
+fetched page's `#page` in the place of the shell's. Where a form is refused (422) it
+keeps the page it has, and shows the answer's `role="alert"` at the form. Behind our
+sign-in the browser shows the same pages by itself."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from html_builder import (
     Child,
@@ -36,15 +41,8 @@ from mor.web.staff_layout import static_url
 
 
 NAME = "International shop"
-MENU = (
-    ("products", "Products"),
-    ("orders", "Orders"),
-    ("defaults", "Shop defaults"),
-    ("boxes", "Boxes"),
-    ("quantities", "How many we sell"),
-    ("storefront", "Storefront"),
-    ("share", "Share your store"),
-)
+SIGN_IN = "/sign-in"
+HOME = "/merchant"  # whose pages a person who signed in to us has
 OPEN_AGAIN = "Open the app again from your shop's admin."
 
 # By the error `mor.web.shops.open_app` answers with; the script shows the last for
@@ -128,16 +126,25 @@ def shell(app: ShopApp, frame: AdminFrame) -> Response:
     return HTMLResponse(page.markup, headers={"Content-Security-Policy": policy})
 
 
+@dataclass(frozen=True)
+class MenuLink:
+    address: str
+    words: str
+    is_current: bool = False
+
+
 def shop_page(
-    app_id: ShopAppId, heading: str, current: str, said: str | None, *content: Child
+    menu: Sequence[MenuLink],
+    heading: str,
+    said: str | None,
+    refused: str | None,
+    *content: Child,
 ) -> Response:
-    """`current`: the menu's address this page is under."""
+    """`refused`: why the form that this page answers did nothing."""
     links: list[Child] = []
-    for path, label in MENU:
-        attrs = {"href": f"{base_of(app_id)}/{path}"}
-        if path == current:
-            attrs["aria-current"] = "page"
-        links.append(a(attrs, label))
+    for each in menu:
+        current = "page" if each.is_current else None
+        links.append(a({"href": each.address, "aria-current": current}, each.words))
     page = shop_document(
         heading,
         [],
@@ -149,11 +156,18 @@ def shop_page(
                 {},
                 h1({"tabindex": "-1"}, heading),
                 p({"role": "status"}, strong({}, said)) if said else None,
+                p({"class": "notice bad", "role": "alert"}, refused)
+                if refused
+                else None,
                 content,
             ),
         ),
     )
-    return HTMLResponse(page.markup, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(
+        page.markup,
+        status_code=200 if refused is None else 422,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # --- why there is no page ------------------------------------------------------------
@@ -195,5 +209,10 @@ def not_connected() -> Response:
     return _refusal(409, "Your shop is not connected", OPEN_AGAIN)
 
 
-def refused_form(words: str) -> Response:
-    return _refusal(422, "Not saved", words)
+def shop_gone() -> Response:
+    """As `not_connected`, to someone who signed in to us: no admin opens our app."""
+    return _refusal(
+        409,
+        "Your shop is not connected",
+        "We cannot read your shop any more. Write to us, and we connect it again.",
+    )

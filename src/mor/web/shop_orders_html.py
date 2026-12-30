@@ -265,7 +265,9 @@ def orders_page(
             " Once you confirm it, take what it sold off the stock in your shop: we"
             " cannot do that for you.",
         ),
-        p(
+        None
+        if view.visitor.shop is None
+        else p(
             {},
             "Rather not confirm each one? ",
             a({"href": f"{base_in(view)}/quantities"}, "Set how many we may sell"),

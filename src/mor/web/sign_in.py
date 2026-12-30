@@ -5,7 +5,10 @@
     GET  /sign-in/{code_id}    where the code goes
     POST /sign-in/{code_id}    {"code"}: signs in
     POST /sign-out
-    GET  /merchant             the merchants whose pages this person has
+    GET  /merchant             the merchants whose pages this person has, by shop
+
+Those pages are in `mor.web.shop_pages`, and who may open them in
+`mor.web.shop_session`.
 
 No answer says whether we know an address. The email leaves after the answer, so how
 long that took does not say it either."""
@@ -20,6 +23,7 @@ from email_kit.address import EmailAddress, parse_address
 from email_kit.smtp import RenderedEmail
 from html_builder import (
     Child,
+    Html,
     a,
     body,
     button,
@@ -49,8 +53,8 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 from mor.config import Environment, Settings
 from mor.db.connect import Connection, connect
 from mor.emails import SendEmail
-from mor.ids import SignInCodeId
-from mor.people.access import merchants_of
+from mor.ids import PublicMerchantId, PublicShopId, SignInCodeId
+from mor.people.access import MerchantOpen, merchants_of
 from mor.people.records import Person
 from mor.people.signing_in import (
     CODE_LIFETIME,
@@ -61,12 +65,13 @@ from mor.people.signing_in import (
     person_signed_in,
     sign_out,
 )
+from mor.public_ids import merchant_public_id, shop_public_id
+from mor.shops.comparing import ComparedShop, compared_shops
+from mor.shops.records import ConnectionState
 from mor.web.forms import posted_form
-from mor.web.shop_layout import shop_document
+from mor.web.shop_layout import HOME, SIGN_IN, shop_document
 
 
-SIGN_IN = "/sign-in"
-HOME = "/merchant"
 MINUTES = int(CODE_LIFETIME.total_seconds()) // 60
 
 
@@ -340,6 +345,26 @@ async def post_sign_out(
 # --- once signed in ------------------------------------------------------------------
 
 
+def _first_page(place: PublicMerchantId | PublicShopId, words: str) -> Html:
+    return a({"href": f"{HOME}/{place}/products"}, words)
+
+
+def _merchant(seller: MerchantOpen, shops: list[ComparedShop]) -> Child:
+    """Its pages are those of each of its shops, or its own if it never had one."""
+    if not shops:
+        return _first_page(merchant_public_id(seller.id), seller.display_name)
+    items: list[Child] = []
+    for shop in shops:
+        match shop.state:
+            case ConnectionState.CONNECTED | ConnectionState.NEEDS_RECONNECT:
+                place = shop_public_id(shop.connection_id)
+                items.append(li({}, _first_page(place, str(shop.shop_domain))))
+            case ConnectionState.UNINSTALLED:
+                gone = "not connected any more. Write to us to connect it again."
+                items.append(li({}, f"{shop.shop_domain}: {gone}"))
+    return [seller.display_name, ul({}, items)]
+
+
 async def home(
     request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
@@ -350,9 +375,10 @@ async def home(
         if person is None:
             return RedirectResponse(SIGN_IN, status_code=303)
         merchants = await merchants_of(conn, person.id)
-    names: list[Child] = []
-    for seller in merchants:
-        names.append(li({}, seller.display_name))
+        names: list[Child] = []
+        for seller in merchants:
+            shops = await compared_shops(conn, seller.id)
+            names.append(li({}, _merchant(seller, shops)))
     listed: Child = p(
         {"class": "notice warn"},
         "You have no merchant's pages any more. Ask the merchant, or write to us.",

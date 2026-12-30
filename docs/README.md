@@ -145,7 +145,8 @@ Slices of their own, placed when needed:
   pages, the dashboard.
 - `design-in-shop.md` (to be built, 13a to 13h of the plan): selling inside the merchant's own shop, at its own
   address, with orders copied back.
-- `design-sign-in.md` (being built: the merchant's pages behind it are 13b of the plan): how a merchant signs in to us.
+- `design-sign-in.md` (built, but for staff): how a merchant signs in to us, and its pages
+  there.
 - `design-storefront.md` (being built): the storefront we host for merchants on
   Shopify, Haravan and others, and the apps that feed it.
 - `shopify-listing.md` (a draft, put off until we publish): the app's listing at Shopify, the notes for its

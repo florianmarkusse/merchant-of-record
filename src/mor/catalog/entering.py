@@ -9,13 +9,13 @@ from mor.db.connect import Connection
 from mor.ids import MerchantId, ShopConnectionId
 from mor.merchants.store import lock_merchant
 from mor.shops.records import ConnectionState
-from mor.shops.store import share_connection
+from mor.shops.store import has_shop, share_connection
 
 
 @dataclass(frozen=True)
 class LockedEntry:
     """Whose catalog it is, under its lock to the end of the transaction. Made only by
-    `lock_entry` and `lock_entry_by_hand`."""
+    `lock_entry`, `lock_entry_without_shop` and `lock_entry_by_hand`."""
 
     merchant_id: MerchantId
 
@@ -37,6 +37,21 @@ async def lock_entry(
         case ConnectionState.CONNECTED | ConnectionState.NEEDS_RECONNECT:
             pass
     return await lock_entry_by_hand(conn, shop.merchant_id)
+
+
+@dataclass(frozen=True)
+class HasShop:
+    """It has a shop, or had one: what it enters goes in from there."""
+
+
+async def lock_entry_without_shop(
+    conn: Connection, merchant_id: MerchantId
+) -> LockedEntry | HasShop:
+    """From our own pages, for a merchant that never had a shop. One whose shops all
+    left is refused as `lock_entry` refuses it: what it entered would outlive the
+    deletion of its data."""
+    entry = await lock_entry_by_hand(conn, merchant_id)
+    return HasShop() if await has_shop(conn, merchant_id) else entry
 
 
 async def lock_entry_by_hand(conn: Connection, merchant_id: MerchantId) -> LockedEntry:

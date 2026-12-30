@@ -15,6 +15,7 @@ from tests_browser.paying import (
     reload_until,
     type_card,
 )
+from tests_browser.signing_in import sign_in
 from tests_browser.watched import open_page
 
 
@@ -94,5 +95,33 @@ def _pay_and_confirm(smoke: Smoke, browser: Browser, checkout: str) -> None:
     with opened.page.expect_download() as downloading:
         label.click()
     assert downloading.value.suggested_filename.startswith("label-")
+    assert downloading.value.path().read_bytes().startswith(b"%PDF")
+    assert opened.refused == [], opened.refused
+    _label_signed_in(smoke, browser)
+
+
+def _label_signed_in(smoke: Smoke, browser: Browser) -> None:
+    """The same order, for a person who signed in to us with a browser that runs no
+    script: a form we refuse keeps what was typed, and the label is a plain link."""
+    opened = sign_in(smoke, browser, "Sandbox Shop", "smoke@example.com")
+    page = opened.page
+    page.get_by_role("link", name="sandbox-shop.example").first.click()
+    page.get_by_role("link", name="Boxes").click()
+    for label, value in (
+        ("Length (mm)", "200"),
+        ("Width (mm)", "150"),
+        ("Height (mm)", "50"),
+        ("Weight of the empty box (g)", "40"),
+        ("Most weight of goods it takes (g)", "900"),
+    ):
+        page.get_by_label(label).fill(value)
+    # The browser takes a blank for a name, and the server does not.
+    page.get_by_role("textbox", name=re.compile("^Name")).fill("  ")
+    page.get_by_role("button", name="Save the box").click()
+    expect(page.get_by_role("alert")).to_contain_text("Not saved")
+    expect(page.get_by_label("Length (mm)")).to_have_value("200")
+    page.get_by_role("link", name="Orders", exact=True).click()
+    with page.expect_download() as downloading:
+        page.get_by_role("link", name=re.compile("^Get the label")).click()
     assert downloading.value.path().read_bytes().startswith(b"%PDF")
     assert opened.refused == [], opened.refused

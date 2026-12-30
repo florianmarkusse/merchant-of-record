@@ -48,6 +48,7 @@ NOT_PAGES = frozenset(
         "/o/{token}/credit-notes/{number}.pdf",
         "/brand/{color}.css",
         "/shops/{app_id}/orders/{order_id}/label",
+        "/merchant/{place}/orders/{order_id}/label",
     }
 )
 
@@ -174,16 +175,39 @@ def structure_faults(page: str) -> list[str]:
     return faults
 
 
-def _page_routes() -> set[str]:
-    """The GET routes of the route table that answer with a page."""
-    source = (REPO / "src" / "mor" / "web" / "main.py").read_text()
+def _paths_in(tree: ast.AST) -> set[str]:
+    """Of each `_get`: the helper itself has a name for its path."""
     found: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id == "_get":
+                found.add(str(ast.literal_eval(node.args[0])))
+    return found
+
+
+def _page_routes() -> set[str]:
+    """The GET routes of the route table that answer with a page. A merchant's pages
+    count at both of the addresses they are mounted at, as each is framed otherwise; a
+    storefront's once."""
+    tree = ast.parse((REPO / "src" / "mor" / "web" / "main.py").read_text())
+    found: set[str] = set()
+    mounted: set[str] = set()
+    for statement in ast.walk(tree):
+        if not isinstance(statement, ast.AnnAssign | ast.Assign | ast.Expr):
             continue
-        # `_get` of the table: the helper itself has a name for its path.
-        if node.func.id == "_get":
-            found.add(str(ast.literal_eval(node.args[0])))
+        if isinstance(statement, ast.AnnAssign) and (
+            ast.unparse(statement.target) == "merchant_pages"
+        ):
+            mounted = _paths_in(statement)
+        else:
+            found |= _paths_in(statement)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and ast.unparse(node).endswith(
+            "routes=merchant_pages)"
+        ):
+            prefix = str(ast.literal_eval(node.args[0]))
+            for path in mounted:
+                found.add(prefix + path)
     assert NOT_PAGES <= found, "NOT_PAGES names a route that is gone"
     return found - NOT_PAGES
 

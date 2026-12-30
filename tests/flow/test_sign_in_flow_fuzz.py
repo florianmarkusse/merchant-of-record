@@ -1,15 +1,18 @@
 """Signing in as a Hypothesis state machine against mor_test (docs/design-sign-in.md):
-people given and losing merchants' pages, codes asked for and answered rightly, wrongly
-and late, sessions left and outlived. The model says who may see what, from the times it
-was told; after every action each session ever opened is tried."""
+people given and losing merchants' pages, by staff and by each other, codes asked for
+and answered rightly, wrongly and late, sessions left and outlived. The model says who
+may see what, from the times it was told; after every action each session ever opened
+is tried."""
 
 import asyncio
 import hashlib
 import random
+import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import httpx2
 from fuzz_check import replay
 from fuzz_check.login_sessions import SessionTimes, assert_session_stored
 from hypothesis import settings, strategies
@@ -20,7 +23,7 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from postgresql_kit.rows import fetch_one, one_value
+from postgresql_kit.rows import fetch_one, maybe_value, one_value
 
 from mor.db.connect import Connection, connect
 from mor.ids import MerchantId
@@ -142,6 +145,51 @@ class SignInFlow(RuleBasedStateMachine):
 
         self.run(step())
         self.access.remove(ended)
+
+    @precondition(lambda self: bool(self.sessions))
+    @rule(
+        data=strategies.data(),
+        shop=strategies.sampled_from(SHOPS),
+        email=strategies.sampled_from(EMAILS),
+        adds=strategies.booleans(),
+    )
+    def as_a_colleague(
+        self, data: strategies.DataObject, shop: str, email: str, adds: bool
+    ) -> None:
+        """Whoever has a session, ended ones too, adds or removes someone."""
+        session = data.draw(strategies.sampled_from(self.sessions))
+        path = f"/merchant/{merchant_public_id(self.sellers[shop])}/people"
+
+        async def step() -> httpx2.Response:
+            if adds:
+                return await post(self.wired, path, {"email": email}, session.token)
+            person = await maybe_value(
+                self.conn,
+                "SELECT id::text FROM person WHERE email = %(email)s",
+                {"email": email},
+                str,
+            )
+            form = {"person": person or str(uuid.UUID(int=0))}
+            return await post(self.wired, f"{path}/end", form, session.token)
+
+        answer = self.run(step())
+        if session.left or self.now >= session.issued_at + SESSION_LIFETIME:
+            assert answer.headers["location"] == "/sign-in"
+            return
+        if _Access(shop, session.email) not in self.access:
+            assert answer.status_code == 404
+            return
+        named = _Access(shop, email)
+        if adds:
+            said = "person_added_before" if named in self.access else "person_added"
+            self.access.add(named)
+        elif email == session.email:
+            assert answer.status_code == 422
+            return
+        else:
+            said = "person_removed" if named in self.access else "person_gone"
+            self.access.discard(named)
+        assert answer.headers["location"] == f"{path}?said={said}"
 
     @rule(
         email=strategies.sampled_from((*EMAILS, STRANGER)),

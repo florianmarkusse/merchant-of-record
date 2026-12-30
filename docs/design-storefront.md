@@ -584,6 +584,9 @@ identically across Shopify, Haravan and social-only merchants.
   token as the bearer. The server checks it on every request. There is no cookie and no
   session of ours, and a request without the token is refused, so another site cannot
   forge one. These pages therefore need JavaScript, an exception (`AGENTS.md`).
+- **The same pages without it**, for a merchant that signs in to us, are under
+  `/merchant/…` (`design-sign-in.md` §5). What only one platform has (steps in Shopify's
+  admin, a logo we read, a link that opens in its admin) shows only where it is true.
 - **Their security policy is their own**: only they allow the platform's script, and
   `frame-ancestors` names that shop and `https://admin.shopify.com`, never a wildcard,
   which Shopify's review refuses. Every other page keeps `'none'`.
@@ -836,8 +839,8 @@ contract, per merchant country.
   `/rest/V1/store/storeConfigs`; if refused, the connection moves to `uninstalled`.
 - **Onboarding & portal:** Magento is self-hosted with no embedded admin iframe
   (`admin_frame` returns `None`). Staff register the app (`python -m mor.shops
-  add-magento`) and connect or rotate a merchant's store (`connect-magento`) until our
-  standalone merchant portal sign-in is built.
+  add-magento`) and connect or rotate a merchant's store (`connect-magento`). Its
+  merchant's pages are those behind our own sign-in (`design-sign-in.md` §5).
 - **Sync (`polling`):** Magento Open Source has no built-in webhooks (Adobe Commerce
   Webhooks and Adobe I/O Events are Adobe Commerce-only). Polling-only apps refuse
   inbound webhooks (`404`) and schedule `catalog_run` hourly (`POLL_INTERVAL = 1 hour`)
@@ -871,7 +874,7 @@ Give Products and Information & Settings read-only access. Magento and BigCommer
 share the registration, connection and rotation steps, the non-expiring credential
 probe and hourly comparison (§2, §5). Each adapter knows how to authenticate its
 own reads. BigCommerce uses `X-Auth-Token` at `https://api.bigcommerce.com/stores/{hash}`.
-As for Magento, merchant access awaits the standalone portal. An embedded app would
+As for Magento, the merchant signs in to us. An embedded app would
 need [OAuth installation](https://docs.bigcommerce.com/developer/docs/integrations/apps/guide/auth)
 and [signed load and uninstall callbacks](https://docs.bigcommerce.com/developer/docs/integrations/apps/guide/handling-callbacks).
 We register no [webhooks](https://docs.bigcommerce.com/developer/docs/integrations/webhooks/event-reference/events).

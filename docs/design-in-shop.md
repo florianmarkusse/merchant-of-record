@@ -162,10 +162,9 @@ a refund, a return with its label, a dispute. We took the payment and owe the ta
 refund made in the shop pays nobody back: the copy says so, with the link. The copy
 follows what we did (refunded, returned), and never the other way round.
 
-So **a merchant must be able to sign in to us**. Today its pages open only inside a shop
-platform's admin, which WooCommerce, Magento and BigCommerce shops do not have from us. They
-get the same pages behind a sign-in of ours (`design-sign-in.md`), and the extension links
-there.
+So **a merchant can sign in to us**: WooCommerce, Magento and BigCommerce shops have no page
+of ours in their admin. They have the same pages behind a sign-in of ours
+(`design-sign-in.md` §5, built), and the extension links there.
 
 ## 5. Code and tests
 

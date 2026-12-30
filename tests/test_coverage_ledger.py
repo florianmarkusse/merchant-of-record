@@ -17,6 +17,8 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "web/sign_in.py::post_email": "flow/test_sign_in_flow_fuzz.py",
         "web/sign_in.py::post_code": "flow/test_sign_in_flow_fuzz.py",
         "web/sign_in.py::post_sign_out": "flow/test_sign_in_flow_fuzz.py",
+        "web/shop_people.py::post_person": "flow/test_sign_in_flow_fuzz.py",
+        "web/shop_people.py::post_person_end": "flow/test_sign_in_flow_fuzz.py",
         "web/staff_merchants.py::post_person": "flow/test_sign_in_flow_fuzz.py",
         "web/staff_merchants.py::post_person_end": "flow/test_sign_in_flow_fuzz.py",
         "bank/fetch.py::start_reading": "flow/test_settlement_flow_fuzz.py",
@@ -190,9 +192,9 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
 # `tests/flow/entering_actions.py` calls the writers these forms call.
 ENTERED = (
-    "a merchant's form in its shop's admin, under the locks of `lock_entry`: what it"
-    " writes is fuzzed against its shop's deletion, and the form itself is tested in"
-    " tests/shops/test_shop_pages.py"
+    "a merchant's form, under the locks of `mor.catalog.entering`: what it writes is"
+    " fuzzed against its shop's deletion, and the form itself is tested in"
+    " tests/shops/test_shop_pages.py and tests/people/test_merchant_pages.py"
 )
 
 SETTLED = (

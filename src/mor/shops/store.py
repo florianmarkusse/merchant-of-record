@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from postgresql_kit.rows import (
     all_values,
     fetch_all,
+    fetch_one,
     has_row,
     maybe_value,
     one_row,
@@ -96,6 +97,39 @@ async def connection_of_shop(
             {"app": app_id, "shop": shop_domain},
         )
         return await cur.fetchone()
+
+
+@dataclass(frozen=True, kw_only=True)
+class NamedShop:
+    """A shop as our own pages name it, by its connection."""
+
+    app_id: ShopAppId
+    merchant_id: MerchantId
+    shop_domain: ShopDomain
+    state: ConnectionState
+
+
+async def find_connection(
+    conn: Connection, connection_id: ShopConnectionId
+) -> NamedShop | None:
+    return await fetch_one(
+        conn,
+        """
+        SELECT app_id, merchant_id, shop_domain, state FROM shop_connection
+        WHERE id = %(connection)s
+        """,
+        {"connection": connection_id},
+        NamedShop,
+    )
+
+
+async def has_shop(conn: Connection, merchant_id: MerchantId) -> bool:
+    """Now or before."""
+    return await has_row(
+        conn,
+        "SELECT 1 FROM shop_connection WHERE merchant_id = %(merchant)s",
+        {"merchant": merchant_id},
+    )
 
 
 async def share_connection_of_shop(

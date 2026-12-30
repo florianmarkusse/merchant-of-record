@@ -1,7 +1,7 @@
 # Signing in to us
 
-Status: agreed with the owner on 30-Dec-2026. §1 to §4 are built; §5 is step 13b of
-`plan-storefront.md`, §6 is a slice of its own (`README.md`).
+Status: agreed with the owner on 30-Dec-2026. §1 to §5 are built; §6 is a slice of its own
+(`README.md`).
 
 A merchant on Shopify opens our pages inside its shop's admin, where the platform says who
 is asking (`design-storefront.md` §9). One on WooCommerce, Magento or BigCommerce, or with
@@ -13,8 +13,8 @@ a storefront of ours alone, has no such place. It signs in to us.
   people.
 - `merchant_access` says since when a person has a merchant's pages, and until when:
   append-only, the highest number holds, with who changed it.
-- Staff give the first person access, on the merchant's staff page. There is no open
-  sign-up: a merchant comes into being by staff, or by a shop that installs our app.
+- Staff give the first person access, on the merchant's staff page, and that person its
+  colleagues (§5). There is no open sign-up: a merchant comes into being by staff, or by a shop that installs our app.
 - Whoever loses the last merchant can no longer sign in, and a session it still has shows
   nothing, as access is read on every request.
 
@@ -57,11 +57,26 @@ the same.
 
 ## 5. The merchant's pages
 
-- The pages Shopify's admin shows, under `/merchant/…` with the shop in the address. A
-  merchant without a shop has those that need none.
-- They work without JavaScript, and a refused form comes back with what was typed.
-- The person is the actor of what it changes, a kind of its own.
-- A person invites and removes its colleagues.
+- **The same handlers serve both addresses**, `/shops/{app_id}/…` in a shop's admin and
+  `/merchant/{place}/…` here. `mor.web.shop_session.visitor_of` alone tells them apart:
+  the platform's signed session there, our cookie here.
+- **`place` is a shop** (`shop_…`), as a merchant may have several, or a merchant that never
+  had one (`mer_…`). The latter has the pages that need no shop: products, orders,
+  defaults, boxes and people. Once it has a shop, that address leads to `/merchant`.
+- Another merchant's address is answered as one that does not exist.
+- **Access is read again under the merchant's lock** before a form writes, so nothing is
+  written by someone whose access ended while the form waited.
+- They work without JavaScript. A refused form is its own page again, with why and what was
+  typed, in the shop's admin too.
+- The person is the actor of what it changes, a kind of its own (`person`).
+- **People** (`mor.web.shop_people`): a person adds and removes colleagues, for all of the
+  merchant's shops. Nobody removes themselves, so a merchant that has someone keeps
+  someone, also when two remove each other at once. Adding sends no email: the page says
+  where the colleague signs in. A shop's admin has no such page.
+- **A shop that needs connecting again** keeps its pages here, as they read what we have.
+  One that uninstalled our app has none: its address says to write to us. So its merchant
+  cannot see the orders and labels it still has, at either address
+  (`plan-storefront.md`, Where this stands).
 
 ## 6. Not decided
 

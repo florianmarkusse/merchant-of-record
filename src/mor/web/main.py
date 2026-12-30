@@ -32,6 +32,7 @@ from mor.web import (
     sandbox,
     shop_orders,
     shop_pages,
+    shop_people,
     shop_quantities,
     shop_storefront,
     shops,
@@ -769,6 +770,48 @@ def make_app(
     async def merchant_home(request: Request) -> Response:
         return await sign_in.home(request, settings, open_connection, clock())
 
+    async def merchant_people(request: Request) -> Response:
+        return await shop_people.page(request, settings, open_connection, clock())
+
+    async def merchant_add_person(request: Request) -> Response:
+        return await shop_people.post_person(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def merchant_end_person(request: Request) -> Response:
+        return await shop_people.post_person_end(
+            request, settings, open_connection, clock()
+        )
+
+    # A merchant's pages, below each of the two addresses they have.
+    merchant_pages: list[BaseRoute] = [
+        _get("/products", shop_products),
+        _get("/products/{product_id}", shop_one_product),
+        _post("/products/{product_id}/own", shop_set_own),
+        _post("/products/{product_id}/ask", shop_ask),
+        _get("/defaults", shop_defaults),
+        _post("/defaults", shop_set_defaults),
+        _post("/makers", shop_add_maker),
+        _post("/type-weights", shop_set_type_weight),
+        _post("/prices", shop_answer_prices),
+        _get("/boxes", shop_boxes),
+        _post("/boxes", shop_save_box),
+        _post("/boxes/remove", shop_remove_box),
+        _get("/orders", shop_orders_page),
+        _post("/orders/sell-again", shop_sell_again),
+        _get("/orders/{order_id}/label", shop_label),
+        _post("/orders/{order_id}/answer", shop_answer_order),
+        _post("/orders/{order_id}/cancel", shop_cancel_order),
+        _get("/quantities", shop_quantities_page),
+        _post("/quantities", shop_set_quantity),
+        _post("/quantities/remove", shop_take_back_quantity),
+        _get("/storefront", shop_storefront_page),
+        _post("/storefront/state", shop_move_storefront),
+        _post("/storefront/name", shop_set_name),
+        _post("/storefront/email", shop_set_email),
+        _post("/storefront/marketplace", shop_set_marketplace),
+        _get("/share", shop_share),
+    ]
     # A storefront's host has these pages alone, plain and under a preview's link.
     storefront_pages: list[BaseRoute] = [
         _get("/", storefront_pick_country),
@@ -812,32 +855,12 @@ def make_app(
         # platform's session as the bearer.
         _get("/shops/{app_id}", shop_shell),
         _post("/shops/{app_id}/open", open_shop_app),
-        _get("/shops/{app_id}/products", shop_products),
-        _get("/shops/{app_id}/products/{product_id}", shop_one_product),
-        _post("/shops/{app_id}/products/{product_id}/own", shop_set_own),
-        _post("/shops/{app_id}/products/{product_id}/ask", shop_ask),
-        _get("/shops/{app_id}/defaults", shop_defaults),
-        _post("/shops/{app_id}/defaults", shop_set_defaults),
-        _post("/shops/{app_id}/makers", shop_add_maker),
-        _post("/shops/{app_id}/type-weights", shop_set_type_weight),
-        _post("/shops/{app_id}/prices", shop_answer_prices),
-        _get("/shops/{app_id}/boxes", shop_boxes),
-        _post("/shops/{app_id}/boxes", shop_save_box),
-        _post("/shops/{app_id}/boxes/remove", shop_remove_box),
-        _get("/shops/{app_id}/orders", shop_orders_page),
-        _post("/shops/{app_id}/orders/sell-again", shop_sell_again),
-        _get("/shops/{app_id}/orders/{order_id}/label", shop_label),
-        _post("/shops/{app_id}/orders/{order_id}/answer", shop_answer_order),
-        _post("/shops/{app_id}/orders/{order_id}/cancel", shop_cancel_order),
-        _get("/shops/{app_id}/quantities", shop_quantities_page),
-        _post("/shops/{app_id}/quantities", shop_set_quantity),
-        _post("/shops/{app_id}/quantities/remove", shop_take_back_quantity),
-        _get("/shops/{app_id}/storefront", shop_storefront_page),
-        _post("/shops/{app_id}/storefront/state", shop_move_storefront),
-        _post("/shops/{app_id}/storefront/name", shop_set_name),
-        _post("/shops/{app_id}/storefront/email", shop_set_email),
-        _post("/shops/{app_id}/storefront/marketplace", shop_set_marketplace),
-        _get("/shops/{app_id}/share", shop_share),
+        Mount("/shops/{app_id}", routes=merchant_pages),
+        # The same pages, signed in to us, and who else may.
+        _get("/merchant/{place}/people", merchant_people),
+        _post("/merchant/{place}/people", merchant_add_person),
+        _post("/merchant/{place}/people/end", merchant_end_person),
+        Mount("/merchant/{place}", routes=merchant_pages),
         # The merchant API, in every environment: each has its own keys.
         _post("/v1/checkout_sessions", api_create_checkout_session),
         _get("/v1/checkout_sessions/{session_id}", api_get_checkout_session),

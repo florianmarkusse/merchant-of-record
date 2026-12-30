@@ -31,6 +31,8 @@ from mor.catalog.seller_catalog import chosen_category
 from mor.ids import CountryCode
 from mor.merchants.records import KybState
 from mor.public_ids import product_public_id
+from mor.shops import registry
+from mor.shops.records import ShopPlatform
 from mor.storefront.records import Storefront, StorefrontState
 from mor.storefront.settings import LiveBlocker
 from mor.web.abroad_html import country_names
@@ -39,7 +41,10 @@ from mor.web.shop_html import (
     base_in,
     field,
     framed,
+    is_chosen,
+    text_in,
     text_input,
+    typed_in,
 )
 from mor.web.staff_layout import grid
 
@@ -138,11 +143,12 @@ def _name(stand: Stand) -> Child:
             strong({}, name),
             ". We approved your business under this name, so only we can change it.",
         )
+    typed = typed_in(stand.view, "storefront/name")
     return form(
         {"method": "post", "action": f"{base_in(stand.view)}/storefront/name"},
         field(
             "The name buyers see",
-            text_input("name", value=name, required=True),
+            text_input("name", value=text_in(typed, "name", name), required=True),
             "You can change it until we approve your business.",
         ),
         button({"type": "submit"}, "Save the name"),
@@ -150,6 +156,8 @@ def _name(stand: Stand) -> Child:
 
 
 def _email_form(stand: Stand) -> Html:
+    typed = typed_in(stand.view, "storefront/email")
+    stored = stand.view.visitor.seller.support_email or ""
     return form(
         {"method": "post", "action": f"{base_in(stand.view)}/storefront/email"},
         field(
@@ -159,7 +167,7 @@ def _email_form(stand: Stand) -> Html:
                     "type": "email",
                     "name": "email",
                     "maxlength": 254,
-                    "value": stand.view.visitor.seller.support_email or "",
+                    "value": text_in(typed, "email", stored),
                 }
             ),
             "Buyers see it, for questions about your goods or a delivery.",
@@ -169,6 +177,8 @@ def _email_form(stand: Stand) -> Html:
 
 
 def _marketplace_form(stand: Stand) -> Html:
+    typed = typed_in(stand.view, "storefront/marketplace")
+    listed = stand.storefront.marketplace_listed
     return form(
         {"method": "post", "action": f"{base_in(stand.view)}/storefront/marketplace"},
         label(
@@ -178,12 +188,22 @@ def _marketplace_form(stand: Stand) -> Html:
                     "type": "checkbox",
                     "name": "listed",
                     "value": "yes",
-                    "checked": stand.storefront.marketplace_listed,
+                    "checked": is_chosen(typed, "listed", "yes", stored=listed),
                 }
             ),
             "Also show my products there, once it opens",
         ),
         button({"type": "submit"}, "Save the choice"),
+    )
+
+
+def _brand_text(view: View) -> str:
+    shop = view.visitor.shop
+    if shop is None or not registry.reads_brand(shop.app):
+        return "Your storefront shows your name: we have no logo or color of yours."
+    return (
+        "Your storefront takes both from the brand settings of your shop, and looks"
+        " there every night. Without a logo it shows your name."
     )
 
 
@@ -215,11 +235,7 @@ def storefront_page(stand: Stand) -> Response:
         section(
             {},
             h2({}, "Logo and color"),
-            p(
-                {},
-                "Your storefront takes both from the brand settings of your shop, and"
-                " looks there every night. Without a logo it shows your name.",
-            ),
+            p({}, _brand_text(stand.view)),
         ),
         section({}, h2({}, "Contact"), _email_form(stand)),
         section(
@@ -298,30 +314,34 @@ def _steps(*steps: str) -> Html:
     return ol({}, items)
 
 
-def share_page(stand: Stand, countries: tuple[CountryCode, ...]) -> Response:
-    """Shopify's steps are its help center's (read 27-Dec-2026)."""
-    closed: Child = None
-    if not _is_open(stand):
-        closed = p(
-            {"class": "notice warn"},
-            "Your storefront is not live, so these links do not open for buyers yet. ",
-            a({"href": f"{base_in(stand.view)}/storefront"}, "See what it waits for"),
-        )
-    return framed(
-        stand.view,
-        "Share your international store",
-        "share",
-        closed,
-        p(
-            {},
-            "Buyers find your storefront by a link that you place yourself. We change"
-            " nothing in your shop.",
-        ),
-        section(
-            {},
-            h2({}, "Your address"),
-            div({"class": "rows"}, _copy_field("Your storefront", stand.origin)),
-        ),
+def _in_the_shop(stand: Stand) -> Child:
+    """Where to put the link there. Shopify's steps are its help center's (read
+    27-Dec-2026); the others' menus differ with their theme and version."""
+    shop = stand.view.visitor.shop
+    if shop is None:
+        return None
+    match shop.app.platform:
+        case ShopPlatform.FAKE | ShopPlatform.SHOPIFY:
+            return _in_shopify(stand)
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
+            return section(
+                {},
+                h2({}, "A menu or a notice in your shop"),
+                div(
+                    {"class": "rows"},
+                    _copy_field("Label", "International store"),
+                    _copy_field("Link", stand.origin),
+                ),
+                p(
+                    {},
+                    "Add an item with this label and link to your shop's header or"
+                    " footer menu, or put the link in a notice on top of its pages.",
+                ),
+            )
+
+
+def _in_shopify(stand: Stand) -> Child:
+    return [
         section(
             {},
             h2({}, "Announcement bar, in Shopify"),
@@ -357,6 +377,33 @@ def share_page(stand: Stand, countries: tuple[CountryCode, ...]) -> Response:
                 "Paste the label and the link, and save.",
             ),
         ),
+    ]
+
+
+def share_page(stand: Stand, countries: tuple[CountryCode, ...]) -> Response:
+    closed: Child = None
+    if not _is_open(stand):
+        closed = p(
+            {"class": "notice warn"},
+            "Your storefront is not live, so these links do not open for buyers yet. ",
+            a({"href": f"{base_in(stand.view)}/storefront"}, "See what it waits for"),
+        )
+    return framed(
+        stand.view,
+        "Share your international store",
+        "share",
+        closed,
+        p(
+            {},
+            "Buyers find your storefront by a link that you place yourself. We change"
+            " nothing in your shop.",
+        ),
+        section(
+            {},
+            h2({}, "Your address"),
+            div({"class": "rows"}, _copy_field("Your storefront", stand.origin)),
+        ),
+        _in_the_shop(stand),
         section(
             {},
             h2({}, "Instagram, TikTok and other profiles"),

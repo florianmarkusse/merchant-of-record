@@ -1,5 +1,7 @@
-"""Our pages in a shop's admin (docs/design-storefront.md §9), fetched by the shell's
-script (`ts/shop_app.ts`) with the platform's session as the bearer:
+"""A merchant's pages, at two addresses (`mor.web.shop_session` says who may see them):
+in its shop's admin (docs/design-storefront.md §9), fetched by the shell's script
+(`ts/shop_app.ts`), as below, and the same after `/merchant/{place}` for a person who
+signed in to us (docs/design-sign-in.md §5), where they work without a script:
 
     GET  /shops/{app_id}/products                        what each still needs
     GET  /shops/{app_id}/products/{product_id}           one, with its prices abroad
@@ -16,11 +18,12 @@ script (`ts/shop_app.ts`) with the platform's session as the bearer:
     POST /shops/{app_id}/boxes/remove                    {"name"}
 
 What a form leaves empty is taken away. One that did its work leads to a page, whose
-address says what was done (`Said`); one we cannot read is answered with 422, and the
-script keeps what was typed. Every form is written under `lock_entry`, which refuses it
-once the shop is uninstalled. `ask` enters nothing: it starts lookups of ours. The
-storefront's pages are in `mor.web.shop_storefront`, and how many it sells in
-`mor.web.shop_quantities`."""
+address says what was done (`Said`); one we cannot read is answered with 422 and its
+page again, with what was typed. Every form is written under the locks of
+`mor.catalog.entering`, which refuse it once the shop is uninstalled. `ask` enters
+nothing: it starts lookups of ours. The storefront's pages are in
+`mor.web.shop_storefront`, how many it sells in `mor.web.shop_quantities`, its orders in
+`mor.web.shop_orders`, and who may sign in as it in `mor.web.shop_people`."""
 
 import random
 from dataclasses import dataclass
@@ -50,7 +53,13 @@ from mor.catalog.defaults import (
     set_shop_defaults,
     set_type_weight,
 )
-from mor.catalog.entering import LockedEntry, lock_entry
+from mor.catalog.entering import (
+    HasShop,
+    LockedEntry,
+    ShopLeft,
+    lock_entry,
+    lock_entry_without_shop,
+)
 from mor.catalog.seller_catalog import (
     categories_of,
     chosen_category,
@@ -67,16 +76,17 @@ from mor.catalog.shop_prices import (
 )
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import CountryCode, MakerId, VariantId
+from mor.ids import CountryCode, MakerId, ProductId, ShopProductId, VariantId
 from mor.markets.store import market_in_force
 from mor.public_ids import parse_product_id, product_public_id
 from mor.quote.estimates import LimitReached
 from mor.quote.inputs import Asked
 from mor.quote.refusals import Refusal
 from mor.shops.store import platform_products_of
+from mor.storefront.store import storefront_of
 from mor.web.abroad_html import country_names
 from mor.web.api_wire import Country
-from mor.web.forms import read_form
+from mor.web.forms import read_form, typed_fields
 from mor.web.shop_html import (
     EMPTY_BOX_GRAMS,
     GRAMS,
@@ -84,6 +94,7 @@ from mor.web.shop_html import (
     MOST_BOXES,
     NAME_MAX,
     PERCENT,
+    Refused,
     Said,
     View,
     boxes_page,
@@ -91,8 +102,8 @@ from mor.web.shop_html import (
     product_page,
     products_page,
 )
-from mor.web.shop_layout import base_of, not_connected, not_found, refused_form
-from mor.web.shop_session import Visitor, actor_of, visitor_of
+from mor.web.shop_layout import not_connected, not_found, shop_gone
+from mor.web.shop_session import Visitor, still_may, to_its_shops, visitor_of
 
 
 # Something to read, and no NUL, which PostgreSQL stores in no text.
@@ -158,29 +169,66 @@ class RemoveBoxForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 UNREADABLE = "Not saved: check that each field is filled in as it says."
+TAX_NOT_NAMED = "Not saved: name the tax your prices include."
+TOO_MANY_BOXES = f"Not saved: {MOST_BOXES} boxes at most. Remove one first."
 
 
 # --- the pages -----------------------------------------------------------------------
 
 
-async def view_of(conn: Connection, request: Request, visitor: Visitor) -> View:
+async def view_of(
+    conn: Connection, request: Request, visitor: Visitor, refused: str | None
+) -> View:
+    """`refused`: why the form of this request did nothing, if it is one."""
     market = await market_in_force(conn)
     said: Said | None = None
     for each in Said:
         if request.query_params.get("said") == each.value:
             said = each
+    in_shop: dict[ProductId, ShopProductId] = {}
+    if visitor.shop is not None:
+        in_shop = await platform_products_of(conn, visitor.shop.connection_id)
+    form: Refused | None = None
+    if refused is not None:
+        form = Refused(
+            form=request.url.path.removeprefix(f"{visitor.base}/"),
+            why=refused,
+            typed=await typed_fields(request),
+        )
     return View(
         visitor=visitor,
         market=market,
         catalog=await read_seller_catalog(conn, visitor.seller, categories_of(market)),
-        in_shop=await platform_products_of(conn, visitor.connection_id),
+        in_shop=in_shop,
+        has_storefront=await storefront_of(conn, visitor.seller.id) is not None,
         said=said,
+        refused=form,
     )
+
+
+type Page = Literal["products", "defaults", "boxes"]
+
+
+async def _show(
+    conn: Connection,
+    request: Request,
+    visitor: Visitor,
+    which: Page,
+    refused: str | None,
+) -> Response:
+    view = await view_of(conn, request, visitor, refused)
+    match which:
+        case "products":
+            return products_page(view)
+        case "defaults":
+            return defaults_page(view)
+        case "boxes":
+            return boxes_page(view)
 
 
 async def page(
     request: Request,
-    which: Literal["products", "defaults", "boxes"],
+    which: Page,
     settings: Settings,
     open_connection: Connect,
     now: datetime,
@@ -191,14 +239,34 @@ async def page(
         visitor = await visitor_of(conn, request, settings, now)
         if isinstance(visitor, Response):
             return visitor
-        view = await view_of(conn, request, visitor)
-    match which:
-        case "products":
-            return products_page(view)
-        case "defaults":
-            return defaults_page(view)
-        case "boxes":
-            return boxes_page(view)
+        return await _show(conn, request, visitor, which, None)
+
+
+async def _show_product(
+    conn: Connection,
+    request: Request,
+    visitor: Visitor,
+    product_id: ProductId,
+    settings: Settings,
+    now: datetime,
+    refused: str | None,
+) -> Response:
+    view = await view_of(conn, request, visitor, refused)
+    product = product_of_id(view.catalog, product_id)
+    if product is None:
+        return not_found()
+    prices = None
+    if view.market is not None:
+        prices = await abroad(
+            conn,
+            view.market,
+            view.catalog.facts,
+            product,
+            chosen_category(view.catalog, product),
+            settings.environment,
+            now,
+        )
+    return product_page(view, product, prices)
 
 
 async def one_product(
@@ -213,31 +281,16 @@ async def one_product(
         product_id = parse_product_id(request.path_params["product_id"])
         if product_id is None:
             return not_found()
-        view = await view_of(conn, request, visitor)
-        product = product_of_id(view.catalog, product_id)
-        if product is None:
-            return not_found()
-        prices = None
-        if view.market is not None:
-            prices = await abroad(
-                conn,
-                view.market,
-                view.catalog.facts,
-                product,
-                chosen_category(view.catalog, product),
-                settings.environment,
-                now,
-            )
-    return product_page(view, product, prices)
+        return await _show_product(
+            conn, request, visitor, product_id, settings, now, None
+        )
 
 
 # --- the forms -----------------------------------------------------------------------
 
 
 def lead_to(visitor: Visitor, path: str, said: Said) -> Response:
-    return RedirectResponse(
-        f"{base_of(visitor.app.id)}/{path}?said={said}", status_code=303
-    )
+    return RedirectResponse(f"{visitor.base}/{path}?said={said}", status_code=303)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -248,26 +301,46 @@ class Entering[Form]:
     actor: Actor
 
 
+@dataclass(frozen=True)
+class NotRead:
+    """The form does not say what its fields ask for: its page is shown again."""
+
+    visitor: Visitor
+
+
+async def _lock_entry(
+    conn: Connection, visitor: Visitor
+) -> LockedEntry | HasShop | ShopLeft:
+    if visitor.shop is None:
+        return await lock_entry_without_shop(conn, visitor.seller.id)
+    return await lock_entry(conn, visitor.shop.connection_id)
+
+
 async def read_entering[Form](
     conn: Connection,
     request: Request,
     form_type: type[Form],
     settings: Settings,
     now: datetime,
-) -> Entering[Form] | Response:
+) -> Entering[Form] | NotRead | Response:
     """What every form that enters something begins its transaction with."""
     visitor = await visitor_of(conn, request, settings, now)
     if isinstance(visitor, Response):
         return visitor
     sent = await read_form(request, form_type)
     if sent is None:
-        return refused_form(UNREADABLE)
-    entry = await lock_entry(conn, visitor.connection_id)
-    if not isinstance(entry, LockedEntry):
-        return not_connected()
-    return Entering(
-        visitor=visitor, entry=entry, sent=sent, actor=actor_of(visitor.opened)
-    )
+        return NotRead(visitor)
+    entry = await _lock_entry(conn, visitor)
+    match entry:
+        case ShopLeft():
+            return not_connected() if visitor.person is None else shop_gone()
+        case HasShop():
+            return to_its_shops()
+        case LockedEntry():
+            pass
+    if not await still_may(conn, visitor, entry.merchant_id):
+        return not_found()
+    return Entering(visitor=visitor, entry=entry, sent=sent, actor=visitor.actor)
 
 
 async def _is_country(conn: Connection, code: CountryCode | None) -> bool:
@@ -285,9 +358,11 @@ async def post_defaults(
         entering = await read_entering(conn, request, DefaultsForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, "defaults", UNREADABLE)
         sent = entering.sent
         if not await _is_country(conn, sent.origin):
-            return refused_form(UNREADABLE)
+            return await _show(conn, request, entering.visitor, "defaults", UNREADABLE)
         refused = await set_shop_defaults(
             conn, entering.entry, sent.origin, sent.maker, entering.actor, now
         )
@@ -308,9 +383,27 @@ async def post_own(
         entering = await read_entering(conn, request, OwnForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show_product(
+                conn,
+                request,
+                entering.visitor,
+                product_id,
+                settings,
+                now,
+                UNREADABLE,
+            )
         sent = entering.sent
         if not await _is_country(conn, sent.origin):
-            return refused_form(UNREADABLE)
+            return await _show_product(
+                conn,
+                request,
+                entering.visitor,
+                product_id,
+                settings,
+                now,
+                UNREADABLE,
+            )
         own = OwnFacts(
             sent.origin,
             None if sent.weight_g is None else int(sent.weight_g),
@@ -347,9 +440,11 @@ async def post_maker(
         entering = await read_entering(conn, request, MakerForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, "defaults", UNREADABLE)
         sent, entry = entering.sent, entering.entry
         if not await _is_country(conn, sent.country):
-            return refused_form(UNREADABLE)
+            return await _show(conn, request, entering.visitor, "defaults", UNREADABLE)
         maker = MakerDetails(
             name=sent.name.strip(),
             line1=sent.line1.strip(),
@@ -379,6 +474,8 @@ async def post_type_weight(
         entering = await read_entering(conn, request, TypeWeightForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, "defaults", UNREADABLE)
         sent, entry = entering.sent, entering.entry
         if sent.weight_g is None:
             await remove_type_weight(conn, entry, sent.product_type)
@@ -412,13 +509,20 @@ async def post_prices(
         entering = await read_entering(conn, request, PricesForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, "defaults", UNREADABLE)
         answer = _tax_answer(entering.sent)
         if answer is None:
-            return refused_form("Not saved: name the tax your prices include.")
+            return await _show(
+                conn, request, entering.visitor, "defaults", TAX_NOT_NAMED
+            )
+        shop = entering.visitor.shop
+        if shop is None:
+            return not_found()  # it has no prices to read
         answered = await answer_prices(
             conn,
             entering.entry,
-            entering.visitor.connection_id,
+            shop.connection_id,
             int(entering.sent.setting_number),
             answer,
             entering.actor,
@@ -446,6 +550,8 @@ async def post_box(
         entering = await read_entering(conn, request, BoxForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, "boxes", UNREADABLE)
         sent, entry = entering.sent, entering.entry
         given = Box(
             name=sent.name.strip(),
@@ -465,8 +571,8 @@ async def post_box(
                 boxes.append(box)
         if not is_known:
             if len(boxes) >= MOST_BOXES:
-                return refused_form(
-                    f"Not saved: {MOST_BOXES} boxes at most. Remove one first."
+                return await _show(
+                    conn, request, entering.visitor, "boxes", TOO_MANY_BOXES
                 )
             boxes.append(given)
         await set_boxes(conn, entry, tuple(boxes), entering.actor, now, rng)
@@ -487,6 +593,8 @@ async def post_box_removal(
         entering = await read_entering(conn, request, RemoveBoxForm, settings, now)
         if isinstance(entering, Response):
             return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, "boxes", UNREADABLE)
         boxes: list[Box] = []
         for box in await boxes_in_force(conn, entering.entry.merchant_id):
             if box.name != entering.sent.name:
@@ -515,7 +623,9 @@ async def post_ask(
             return visitor
         sent = await read_form(request, AskForm)
         if sent is None:
-            return refused_form(UNREADABLE)
+            return await _show_product(
+                conn, request, visitor, product_id, settings, now, UNREADABLE
+            )
         asked = await ask_abroad(
             conn,
             visitor.seller,
@@ -523,7 +633,7 @@ async def post_ask(
             sent.variant,
             sent.country,
             settings.environment,
-            actor_of(visitor.opened),
+            visitor.actor,
             now,
             rng,
         )

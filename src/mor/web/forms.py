@@ -12,10 +12,10 @@ from starlette.responses import Response
 
 
 def same_origin(request: Request) -> bool:
-    """The cross-site guard for every POST: the browser's Origin must name
-    the host the request was sent to. No login or session cookie exists
-    yet, so a SameSite cookie would guard nothing; it comes with the login
-    (design-test-setup §1)."""
+    """The cross-site guard for every POST that no bearer signs: the browser's
+    Origin must name the host the request was sent to. The staff pages have no login
+    yet, so a SameSite cookie guards the merchants' alone (docs/design-sign-in.md
+    §3)."""
     origin = request.headers.get("origin")
     host = request.headers.get("host")
     if origin is None or host is None:
@@ -28,6 +28,15 @@ def whole_number(text: str, max_digits: int) -> int | None:
     if not (text.isascii() and text.isdigit() and len(text) <= max_digits):
         return None
     return int(text)
+
+
+async def typed_fields(request: Request) -> dict[str, str]:
+    """What was typed, to show it again in a form that is refused."""
+    try:
+        body = (await request.body()).decode("utf-8")
+    except UnicodeDecodeError:
+        return {}
+    return dict(parse_qsl(body, strict_parsing=False))
 
 
 async def read_form[T](request: Request, form_type: type[T]) -> T | None:

@@ -11,6 +11,7 @@ class ActorKind(StrEnum):
     STAFF = "staff"
     MERCHANT_API_KEY = "merchant_api_key"
     MERCHANT_SHOP = "merchant_shop"  # who opened our app in a shop's admin
+    PERSON = "person"  # who signed in to us as a merchant (docs/design-sign-in.md)
     BUYER = "buyer"  # who holds the order page's link
 
 

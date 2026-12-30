@@ -36,6 +36,8 @@ from mor.web.shop_html import (
     field,
     framed,
     one_button,
+    text_in,
+    typed_in_one,
 )
 from mor.web.staff_layout import grid, sharing_text
 
@@ -51,8 +53,13 @@ def _hidden(counts: ShopCounts, variant_id: VariantId | None) -> list[Child]:
     return fields
 
 
-def _quantity_input(label: str | None) -> Html:
-    """Empty, whatever number holds: sent again, that one would mean so many more."""
+def _quantity_input(
+    view: View, variant_id: VariantId | None, label: str | None
+) -> Html:
+    """Empty, whatever number holds: sent again, that one would mean so many more. One
+    we could not read is shown again."""
+    held = None if variant_id is None else str(variant_id)
+    typed = typed_in_one(view, "quantities", "variant", held)
     attrs: dict[str, str | bool] = {
         "type": "text",
         "inputmode": "numeric",
@@ -60,6 +67,7 @@ def _quantity_input(label: str | None) -> Html:
         "pattern": QUANTITY,
         "title": "A whole number",
         "required": True,
+        "value": text_in(typed, "quantity"),
     }
     if label is not None:
         attrs["aria-label"] = label
@@ -89,7 +97,9 @@ def _shop_number(view: View, counts: ShopCounts) -> Html:
         form(
             {"method": "post", "action": f"{base_in(view)}/quantities"},
             _hidden(counts, None),
-            field("How many more of each we may sell", _quantity_input(None)),
+            field(
+                "How many more of each we may sell", _quantity_input(view, None, None)
+            ),
             button({"type": "submit"}, "Set for every variant"),
         ),
         None
@@ -142,7 +152,9 @@ def _variant_row(
                         "action": f"{base_in(view)}/quantities",
                     },
                     _hidden(counts, variant.id),
-                    _quantity_input(f"How many more of {name} we may sell"),
+                    _quantity_input(
+                        view, variant.id, f"How many more of {name} we may sell"
+                    ),
                     button(
                         {"type": "submit", "aria-label": f"Set the number of {name}"},
                         "Set",
@@ -157,10 +169,12 @@ def _variant_row(
 
 
 def quantities_page(view: View, counts: ShopCounts) -> Response:
-    """`counts` were read before the view."""
+    """`counts` were read before the view, of the shop it is seen in."""
+    shop = view.visitor.shop
+    assert shop is not None, "its handler refused a merchant without one"
     rows: list[Child] = []
     for product in view.catalog.products:
-        if product.connection_id != view.visitor.connection_id:
+        if product.connection_id != shop.connection_id:
             continue
         for variant in product.variants:
             supply = view.catalog.facts.supplies.get(variant.id)

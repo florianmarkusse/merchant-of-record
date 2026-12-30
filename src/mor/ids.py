@@ -173,6 +173,7 @@ TaxNumber = NewType("TaxNumber", str)  # what a tax authority registers us under
 # Ids as the API and the buyer's links show them (`mor.public_ids`)
 PublicMerchantId = NewType("PublicMerchantId", str)  # `mer_…`
 PublicProductId = NewType("PublicProductId", str)  # `prd_…`
+PublicShopId = NewType("PublicShopId", str)  # `shop_…`, of a connection
 PublicSessionId = NewType("PublicSessionId", str)  # `cs_…`
 PublicQuoteId = NewType("PublicQuoteId", str)  # `qt_…`
 PublicOrderId = NewType("PublicOrderId", str)  # `ord_…`

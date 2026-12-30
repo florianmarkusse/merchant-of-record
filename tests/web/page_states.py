@@ -18,6 +18,7 @@ from postgresql_kit.rows import (
 
 import tests.disputes.support
 import tests.flow.catalog_actions
+import tests.people.support
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
@@ -83,6 +84,7 @@ from mor.public_ids import (
     refund_public_id,
     return_public_id,
     shipment_public_id,
+    shop_public_id,
 )
 from mor.rails.accounts import create_rail_account
 from mor.rails.port import RailProvider, RailStatusMode
@@ -103,7 +105,7 @@ from tests.bank.support import bank_day, book_at_bank, look_again, open_bank, sh
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.disputes.support import dispute, our_dispute
-from tests.helpers import KEYS, VENDOR_TIMEOUT
+from tests.helpers import KEYS, VENDOR_TIMEOUT, Wired
 from tests.payments.psp_calls import script
 from tests.payments.support import (
     ACTOR,
@@ -949,7 +951,64 @@ async def _sign_in_pages(setup: Setup) -> list[PageState]:
         _state(route, "refused", "That is not the code", refused),
         who,
         _state("/merchant", "one", "Test Shop", await home(wired, token)),
+        *await _shopless_pages(wired, merchant_id, token),
     ]
+
+
+SIGNED_IN = "/merchant/{place}"
+
+
+async def _shopless_pages(
+    wired: Wired, merchant_id: MerchantId, token: str
+) -> list[PageState]:
+    """A merchant's that never had a shop."""
+    base = f"/merchant/{merchant_public_id(merchant_id)}"
+    pages: list[PageState] = []
+    for path, said in (
+        ("products", "Your shop has no products yet."),
+        ("orders", "No order waits for you."),
+        ("defaults", "You gave no maker yet"),
+        ("boxes", "You gave no boxes yet"),
+        ("people", "Add a colleague"),
+    ):
+        shown = await tests.people.support.fetch(wired, f"{base}/{path}", token)
+        pages.append(_state(f"{SIGNED_IN}/{path}", "no shop", said, shown))
+    refused = await post(wired, f"{base}/people", {"email": "an"}, token)
+    pages.append(
+        _state(f"{SIGNED_IN}/people", "refused", "not one email address", refused)
+    )
+    return pages
+
+
+async def _signed_in_pages(
+    shops: Shops, merchant_id: MerchantId, one: str
+) -> list[PageState]:
+    """The pages of the shop's admin, as a person who signed in to us sees them."""
+    wired = shops.wired
+    await give(wired, merchant_id, "chi@example.com")
+    await give(wired, merchant_id, "dung@example.com")
+    token = await sign_in(wired, "chi@example.com")
+    place = shop_public_id((await the_connection(shops)).id)
+    base = f"/merchant/{place}"
+    pages = [_state("/merchant", "a shop", SHOP, await home(wired, token))]
+    for path, said in (
+        ("products", "which goods are meant"),
+        ("orders", "No order waits for you."),
+        ("defaults", "How we read your"),
+        ("boxes", "200 × 150 × 50"),
+        ("quantities", "its own number: 7"),
+        ("storefront", "Pause it"),
+        ("share", "Announcement bar"),
+        ("people", "dung@example.com"),
+        (one, "809,091 VND"),
+    ):
+        route = "products/{product_id}" if path == one else path
+        shown = await tests.people.support.fetch(wired, f"{base}/{path}", token)
+        pages.append(_state(f"{SIGNED_IN}/{route}", "a shop", said, shown))
+    box = {"name": "Large", "length_mm": "ten"}
+    refused = await post(wired, f"{base}/boxes", box, token)
+    pages.append(_state(f"{SIGNED_IN}/boxes", "refused", "Not saved", refused))
+    return pages
 
 
 async def _product_pages(setup: Setup) -> list[PageState]:
@@ -1072,6 +1131,7 @@ async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
         await enter(shops, "quantities", form)
     pages.append(await _in_admin(shops, "quantities", "both set", "its own number: 7"))
     pages.extend(await _storefront_settings_pages(setup, shops, connection.merchant_id))
+    pages.extend(await _signed_in_pages(shops, connection.merchant_id, one))
     return pages
 
 
