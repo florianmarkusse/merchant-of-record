@@ -1,0 +1,11 @@
+[Unit]
+Description=BorderTabby health checks (Telegram alerts on failure)
+
+[Service]
+Type=oneshot
+# Root: reads the letsencrypt cert and the app env file (Telegram and
+# Healthchecks credentials). deploy-kit's health_checks.py, installed by every
+# config sync; the checks are in /etc/mor/checks.json, written from
+# deploy/deploy.py. After two failed runs in a row of the app's own checks it
+# restarts mor.service.
+ExecStart=/usr/local/bin/mor-checks --config /etc/mor/checks.json --alert --env-file /etc/mor/mor.env

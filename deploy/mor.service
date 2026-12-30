@@ -1,0 +1,25 @@
+[Unit]
+Description=BorderTabby web app (Starlette/uvicorn)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=mor
+Group=mor
+WorkingDirectory=/opt/mor
+Environment=HOME=/home/mor
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/mor/mor.env
+# --no-sync: never mutate the venv at boot; deploys run `uv sync` explicitly.
+ExecStart=/usr/local/bin/uv run --frozen --no-sync uvicorn mor.web.serve:create_app --factory --host 127.0.0.1 --port 8741 --workers 2
+Restart=on-failure
+RestartSec=2
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/mor
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=BorderTabby backup (encrypted database dump + state data)
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=mor
+Group=mor
+# deploy-kit's pg_backup.py, installed by every config sync. Keeps 14 nights,
+# matching BackupSpec in deploy/deploy.py.
+ExecStart=/usr/local/bin/mor-backup --database mor --state-dir /var/lib/mor --data-subdir data --backup-dir /var/lib/mor/backups --recipients-file /etc/mor/backup-age.pub --retention-days 14
+PrivateTmp=true

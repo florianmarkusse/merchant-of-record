@@ -1,0 +1,25 @@
+[Unit]
+Description=BorderTabby outbox worker
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=mor
+Group=mor
+WorkingDirectory=/opt/mor
+Environment=HOME=/home/mor
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/mor/mor.env
+# --no-reload: run directly without watchfiles even in ENVIRONMENT=test.
+ExecStart=/usr/local/bin/uv run --frozen --no-sync python -m mor.messaging.worker --no-reload
+Restart=always
+RestartSec=2
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

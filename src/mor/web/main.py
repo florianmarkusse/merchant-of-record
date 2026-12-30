@@ -14,7 +14,7 @@ import httpx2
 from postgresql_kit.connection import Connect
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import PlainTextResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Lifespan
@@ -244,6 +244,9 @@ def make_app(
 
     async def host_certificate(request: Request) -> Response:
         return await may_have_certificate(request, settings, open_connection)
+
+    async def healthz(request: Request) -> Response:
+        return PlainTextResponse("ok\n", headers={"Cache-Control": "no-store"})
 
     async def shop_keeping_page(request: Request) -> Response:
         return await shop_keeping.page(request, settings, open_connection, clock())
@@ -1401,6 +1404,7 @@ def make_app(
     )
 
     routes: list[BaseRoute] = [
+        _get("/healthz", healthz),
         _post("/webhooks/psp/{account_id}", psp_webhook),
         _post("/webhooks/carrier/{account_id}", carrier_webhook),
         _post("/webhooks/rail/{account_id}", rail_webhook),

@@ -57,6 +57,16 @@ control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
 **Next: step 2** (BorderTabby sandbox VPS deploy at `sandbox.bordertabby.com`).
+Step 2 code and config are built and tested: `deploy-kit` supports `DeployEnvironment` and
+`extra_packages` (WeasyPrint Pango/font packages), runtime conventions packages are vendored
+as wheels in `vendor/`, `GET /healthz` and `mor.messaging.worker --no-reload` are added, and
+`deploy/` holds `deploy.py` (with `migrate`, `load-markets`, `seed`, `probe`, `enroll-staff`,
+and `sql_checks` for outbox, `late_payouts`, and `not_arrived`), nginx configs (6 explicit
+hostnames over HTTP-01, unknown hosts refused, rate-limited sign-in, `/hosts/certificate`
+blocked publicly), systemd units, and READMEs. Remaining for step 2: provision VPS 1 + DNS,
+set `HOST` in `deploy/deploy.py`, run `backup-setup`, `bootstrap`, generate `SECRET_KEYS` on
+the server, run `cert`, `migrate`, `load-markets`, `seed`, `probe`, `enroll-staff`, and
+verify an end-to-end checkout on `https://sandbox.bordertabby.com`.
 
 Step 2 waits on provisioning VPS 1 and DNS records; step 3 on VPS 2 and DNS; step 6 on
 opening a BigCommerce sandbox/trial store.

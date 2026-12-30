@@ -9,10 +9,12 @@ aggregate from `prepare` to `complete`, across its vendor call.
 Consumers take facts in any order. A lock guards; time only decides when
 to try again (`not_before`)."""
 
+import argparse
 import asyncio
 import os
 import random
 import signal
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -226,8 +228,15 @@ def _reloading(changes: set[FileChange]) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="BorderTabby outbox worker.")
+    parser.add_argument(
+        "--no-reload",
+        action="store_true",
+        help="Run directly without watchfiles (for systemd units outside prod).",
+    )
+    args = parser.parse_args(sys.argv[1:])
     settings = load_settings(os.environ)
-    if settings.environment == Environment.PROD:
+    if settings.environment == Environment.PROD or args.no_reload:
         _run(settings)
     else:
         # Restarted on a change under src/; a reload does not migrate,

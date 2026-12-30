@@ -49,7 +49,7 @@ select = ["E", "F", "I", "UP", "B", "DTZ", "A", "PGH004", "RUF100", "TID251"]
 lines-after-imports = 2
 
 [tool.pyright]
-include = ["src", "scripts", "tests", "tests_browser", "vulture_whitelist.py"]
+include = ["src", "scripts", "tests", "tests_browser", "deploy", "vulture_whitelist.py"]
 pythonVersion = "3.14"
 typeCheckingMode = "strict"
 reportUnnecessaryTypeIgnoreComment = "error"
@@ -74,6 +74,7 @@ pythonpath = ["."]
 [dependency-groups]
 dev = [
     "ast-grep-cli>=0.51.4",
+    "deploy-kit",
     "fuzz-check[postgresql]",
     "hypothesis>=6.178.0",
     "module-state",
@@ -97,21 +98,31 @@ python-preference = "only-managed"
 # typed-checks subclasses a mypy visitor the compiled wheel refuses (the
 # conventions' new-project.md).
 no-binary-package = ["mypy"]
+# fuzz-check needs conventions-core and postgresql-kit too, and as conventions
+# workspace members it would take the editable ones: this project runs on the
+# vendored wheels only.
+override-dependencies = [
+    "conventions-core @ file://${PROJECT_ROOT}/vendor/conventions_core-0.1.0-py3-none-any.whl",
+    "postgresql-kit @ file://${PROJECT_ROOT}/vendor/postgresql_kit-0.1.0-py3-none-any.whl",
+]
 
 [tool.uv.sources]
+# Vendored runtime wheels built from ~/Desktop/conventions/: the server has no
+# checkout of the conventions repo.
+conventions-core = { path = "vendor/conventions_core-0.1.0-py3-none-any.whl" }
+email-kit = { path = "vendor/email_kit-0.1.0-py3-none-any.whl" }
+html-builder = { path = "vendor/html_builder-0.1.0-py3-none-any.whl" }
+messaging-kit = { path = "vendor/messaging_kit-0.1.0-py3-none-any.whl" }
+postgresql-kit = { path = "vendor/postgresql_kit-0.1.0-py3-none-any.whl" }
 # The row-order and module-state checks (the conventions' fuzzing.md, Checks),
-# and the NewType-flow check (tests/test_typed_checks.py).
+# the NewType-flow check (tests/test_typed_checks.py), and deploy-kit.
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
-conventions-core = { path = "/home/florian/Desktop/conventions/conventions-core", editable = true }
-email-kit = { path = "/home/florian/Desktop/conventions/email-kit", editable = true }
-html-builder = { path = "/home/florian/Desktop/conventions/html-builder", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
 fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
-messaging-kit = { path = "/home/florian/Desktop/conventions/messaging-kit", editable = true }
 typed-checks = { path = "/home/florian/Desktop/conventions/typed-checks", editable = true }
-postgresql-kit = { path = "/home/florian/Desktop/conventions/postgresql-kit", editable = true }
+deploy-kit = { path = "/home/florian/Desktop/conventions/deploy-kit", editable = true }
 postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-test-kit", editable = true }
 
 [tool.conventions]
@@ -139,6 +150,7 @@ candidates = [
 # its environment in its conftest and in the cluster module, which also runs on
 # its own.
 entry-points = [
+    "deploy/deploy.py",
     "scripts/markets.py",
     "scripts/shop_gateway.py",
     "src/mor/db/migrate.py",

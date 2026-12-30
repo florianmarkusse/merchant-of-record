@@ -7,6 +7,12 @@ resolution-markers = [
     "python_full_version < '3.15'",
 ]
 
+[manifest]
+overrides = [
+    { name = "conventions-core", path = "vendor/conventions_core-0.1.0-py3-none-any.whl" },
+    { name = "postgresql-kit", path = "vendor/postgresql_kit-0.1.0-py3-none-any.whl" },
+]
+
 [[package]]
 name = "aiosmtplib"
 version = "5.1.5"
@@ -243,7 +249,10 @@ wheels = [
 [[package]]
 name = "conventions-core"
 version = "0.1.0"
-source = { editable = "/home/florian/Desktop/conventions/conventions-core" }
+source = { path = "vendor/conventions_core-0.1.0-py3-none-any.whl" }
+wheels = [
+    { filename = "conventions_core-0.1.0-py3-none-any.whl", hash = "sha256:684aec233781d55146b9131ff9f51e6ebf429848a242bb3941298647dd62a9c4" },
+]
 
 [[package]]
 name = "cryptography"
@@ -325,20 +334,34 @@ wheels = [
 ]
 
 [[package]]
+name = "deploy-kit"
+version = "0.1.0"
+source = { editable = "/home/florian/Desktop/conventions/deploy-kit" }
+dependencies = [
+    { name = "conventions-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "conventions-core", editable = "../conventions/conventions-core" }]
+
+[[package]]
 name = "email-kit"
 version = "0.1.0"
-source = { editable = "/home/florian/Desktop/conventions/email-kit" }
+source = { path = "vendor/email_kit-0.1.0-py3-none-any.whl" }
 dependencies = [
     { name = "aiosmtplib" },
     { name = "conventions-core" },
     { name = "html-builder" },
 ]
+wheels = [
+    { filename = "email_kit-0.1.0-py3-none-any.whl", hash = "sha256:570cab45ecc266e76673204e385acc7ff4b6ebe2c0563e63605aada5fa8ca7cd" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "aiosmtplib", specifier = ">=5.1.3" },
-    { name = "conventions-core", editable = "../conventions/conventions-core" },
-    { name = "html-builder", editable = "../conventions/html-builder" },
+    { name = "conventions-core" },
+    { name = "html-builder" },
 ]
 
 [[package]]
@@ -499,7 +522,10 @@ wheels = [
 [[package]]
 name = "html-builder"
 version = "0.1.0"
-source = { editable = "/home/florian/Desktop/conventions/html-builder" }
+source = { path = "vendor/html_builder-0.1.0-py3-none-any.whl" }
+wheels = [
+    { filename = "html_builder-0.1.0-py3-none-any.whl", hash = "sha256:3cfdc33843334729ac4f713f7d62ba4048defc68aae9e93882129ab661d5d7aa" },
+]
 
 [[package]]
 name = "httpcore2"
@@ -707,9 +733,12 @@ wheels = [
 [[package]]
 name = "messaging-kit"
 version = "0.1.0"
-source = { editable = "/home/florian/Desktop/conventions/messaging-kit" }
+source = { path = "vendor/messaging_kit-0.1.0-py3-none-any.whl" }
 dependencies = [
     { name = "msgspec" },
+]
+wheels = [
+    { filename = "messaging_kit-0.1.0-py3-none-any.whl", hash = "sha256:aaa5281e409c08879a5ad21b7e1026d5803aff0ef76a3297b5ce15c27275180d" },
 ]
 
 [package.optional-dependencies]
@@ -755,6 +784,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "ast-grep-cli" },
+    { name = "deploy-kit" },
     { name = "fuzz-check", extra = ["postgresql"] },
     { name = "hypothesis" },
     { name = "module-state" },
@@ -773,15 +803,15 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "conventions-core", editable = "/home/florian/Desktop/conventions/conventions-core" },
+    { name = "conventions-core", path = "vendor/conventions_core-0.1.0-py3-none-any.whl" },
     { name = "cryptography", specifier = ">=51.0.1" },
-    { name = "email-kit", editable = "/home/florian/Desktop/conventions/email-kit" },
-    { name = "html-builder", editable = "/home/florian/Desktop/conventions/html-builder" },
+    { name = "email-kit", path = "vendor/email_kit-0.1.0-py3-none-any.whl" },
+    { name = "html-builder", path = "vendor/html_builder-0.1.0-py3-none-any.whl" },
     { name = "httpx2", specifier = ">=2.18.2" },
     { name = "joserfc", specifier = ">=1.8.0" },
-    { name = "messaging-kit", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/messaging-kit" },
+    { name = "messaging-kit", extras = ["postgresql"], path = "vendor/messaging_kit-0.1.0-py3-none-any.whl" },
     { name = "msgspec", specifier = ">=0.23.0" },
-    { name = "postgresql-kit", editable = "/home/florian/Desktop/conventions/postgresql-kit" },
+    { name = "postgresql-kit", path = "vendor/postgresql_kit-0.1.0-py3-none-any.whl" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
     { name = "python-multipart", specifier = ">=0.0.37" },
     { name = "segno", specifier = ">=1.6.6" },
@@ -794,6 +824,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51.4" },
+    { name = "deploy-kit", editable = "/home/florian/Desktop/conventions/deploy-kit" },
     { name = "fuzz-check", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/fuzz-check" },
     { name = "hypothesis", specifier = ">=6.178.0" },
     { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },
@@ -1074,15 +1105,18 @@ wheels = [
 [[package]]
 name = "postgresql-kit"
 version = "0.1.0"
-source = { editable = "/home/florian/Desktop/conventions/postgresql-kit" }
+source = { path = "vendor/postgresql_kit-0.1.0-py3-none-any.whl" }
 dependencies = [
     { name = "conventions-core" },
     { name = "psycopg" },
 ]
+wheels = [
+    { filename = "postgresql_kit-0.1.0-py3-none-any.whl", hash = "sha256:fa7fcef0b5175ea2c9aa8b7d26e0a61b17dfaa2ffe15e96e388ce0ba85a12568" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "conventions-core", editable = "../conventions/conventions-core" },
+    { name = "conventions-core" },
     { name = "psycopg", specifier = ">=3.3.9" },
 ]
 

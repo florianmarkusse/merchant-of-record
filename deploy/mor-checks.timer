@@ -1,0 +1,9 @@
+[Unit]
+Description=BorderTabby health checks every 15 minutes
+
+[Timer]
+OnCalendar=*:00/15
+RandomizedDelaySec=1m
+
+[Install]
+WantedBy=timers.target
