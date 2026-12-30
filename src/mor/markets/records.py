@@ -9,6 +9,8 @@ from datetime import date
 from enum import StrEnum
 from fractions import Fraction
 
+import msgspec
+
 from mor.ids import (
     CarrierCode,
     CountryCode,
@@ -154,13 +156,11 @@ class Percent:
     base: Base
 
 
-@dataclass(frozen=True)
-class PerLine:
+class PerLine(msgspec.Struct, frozen=True, forbid_unknown_fields=True, tag=True):
     amount: Money
 
 
-@dataclass(frozen=True)
-class PerParcel:
+class PerParcel(msgspec.Struct, frozen=True, forbid_unknown_fields=True, tag=True):
     amount: Money
 
 
@@ -522,162 +522,12 @@ class MarketSet:
     return_services: tuple[ReturnService, ...]
 
 
-def _canonical_lines(market: MarketSet) -> list[str]:
-    """One line per record, every field spelled out: what the content hash
-    covers. Notes and research references are not here, so editing them
-    alone makes no new load."""
-    lines: list[str] = []
-    for category in market.categories:
-        prefixes = " ".join(category.hs_prefixes)
-        lines.append(f"category|{category.category}|{category.label}|{prefixes}")
-    for country in market.countries:
-        lines.append(
-            f"country|{country.iso2}|{country.name}|{country.currency}"
-            f"|{country.status.value}|{country.status_note}"
-        )
-    for group in market.groups:
-        members = " ".join(group.members)
-        lines.append(f"group|{group.code}|{group.label}|{group.kind.value}|{members}")
-    for rate in market.landed_rates:
-        lines.append(
-            f"landed|{rate.line_no}|{rate.scope.country}|{rate.scope.group}"
-            f"|{rate.category}|{rate.charge.value}|{rate.collector.value}"
-            f"|{rate.band.value}|{_limit_text(rate.limit)}|{_amount_text(rate.amount)}"
-            f"|{rate.effective_from}|{rate.status.value}|{rate.source}|{rate.source_url}"
-        )
-    for registration in market.registrations:
-        lines.append(
-            f"registration|{registration.country}|{registration.scheme}"
-            f"|{registration.number}|{registration.effective_from}"
-        )
-    for fx in market.fx_rates:
-        lines.append(
-            f"fx|{fx.base}|{fx.quote}|{fx.rate.numerator}/{fx.rate.denominator}"
-            f"|{fx.as_of}|{fx.status.value}|{fx.source}"
-        )
-    for hs in market.hs_rates:
-        preference = "-"
-        if hs.preference is not None:
-            conditions: list[str] = []
-            for condition in hs.preference.conditions:
-                conditions.append(condition.value)
-            preference = f"{hs.preference.agreement} {' '.join(sorted(conditions))}"
-        lines.append(
-            f"hs|{hs.line_no}|{hs.scope.country}|{hs.scope.group}|{hs.hs_prefix}"
-            f"|{hs.charge.value}|{hs.origin}|{preference}"
-            f"|{hs.rate.numerator}/{hs.rate.denominator}|{hs.effective_from}"
-            f"|{hs.status.value}|{hs.source}|{hs.source_url}"
-        )
-    for duty_source in market.duty_sources:
-        lines.append(
-            f"duty_source|{duty_source.country}|{duty_source.mode.value}"
-            f"|{duty_source.vendor}"
-        )
-    for service in market.services:
-        lines.append(
-            f"service|{service.code}|{service.carrier}|{service.name}"
-            f"|{service.origin}|{service.tier.value}|{service.duties_paid.value}"
-            f"|{service.volumetric_divisor}|{_fraction_text(service.max_weight_kg)}"
-            f"|{service.status.value}"
-        )
-    for card in market.rate_cards:
-        lines.append(
-            f"rate_card|{card.code}|{card.service}|{card.currency.value}"
-            f"|{card.effective_from}|{card.effective_to}|{card.fuel.value}"
-            f"|{card.status.value}|{card.source}"
-        )
-    for zone in market.zones:
-        lines.append(
-            f"zone|{zone.rate_card}|{zone.destination}|{zone.zone}|{zone.status.value}"
-        )
-    for rate in market.rates:
-        lines.append(
-            f"rate|{rate.rate_card}|{rate.zone}|{_fraction_text(rate.weight_kg)}"
-            f"|{rate.amount_minor}|{rate.amount_max_minor}"
-        )
-    for surcharge in market.surcharges:
-        lines.append(
-            f"surcharge|{surcharge.line_no}|{surcharge.service}|{surcharge.rate_card}"
-            f"|{surcharge.name}|{surcharge.basis.value}"
-            f"|{_fraction_text(surcharge.rate)}|{surcharge.amount_minor}"
-            f"|{surcharge.min_amount_minor}|{surcharge.currency.value}"
-            f"|{surcharge.trigger.value}|{' '.join(surcharge.destinations)}"
-            f"|{surcharge.fuel_applies.value}|{surcharge.valid_until}"
-            f"|{surcharge.status.value}|{surcharge.source}"
-        )
-    for transit in market.transit:
-        lines.append(
-            f"transit|{transit.service}|{transit.scope.country}|{transit.scope.group}"
-            f"|{transit.days_min}|{transit.days_max}|{transit.status.value}"
-        )
-    for restriction in market.restrictions:
-        lines.append(
-            f"restriction|{restriction.service}|{restriction.category}"
-            f"|{restriction.rule.value}|{restriction.status.value}"
-        )
-    for route in market.routes:
-        lines.append(
-            f"route|{route.scope.country}|{route.scope.group}|{route.rate_card}"
-            f"|{route.source.value}|{route.standing.value}"
-        )
-    for fee in market.fees:
-        country = fee.scope.country if fee.scope is not None else None
-        group = fee.scope.group if fee.scope is not None else None
-        fixed = "-"
-        if fee.fixed is not None:
-            fixed = f"{fee.fixed.amount_minor} {fee.fixed.currency.value}"
-        lines.append(
-            f"fee|{fee.line_no}|{fee.component.value}|{country}|{group}"
-            f"|{_fraction_text(fee.rate)}|{fixed}|{fee.effective_from}"
-            f"|{fee.standing.value}|{fee.source}"
-        )
-    for window in market.return_windows:
-        country = window.scope.country if window.scope is not None else None
-        group = window.scope.group if window.scope is not None else None
-        lines.append(
-            f"return_window|{window.line_no}|{country}|{group}|{window.days}"
-            f"|{window.effective_from}|{window.standing.value}|{window.source}"
-        )
-    for rule in market.undeliverable:
-        country = rule.scope.country if rule.scope is not None else None
-        group = rule.scope.group if rule.scope is not None else None
-        lines.append(
-            f"undeliverable|{rule.line_no}|{rule.service}|{country}|{group}"
-            f"|{rule.outcome.value}|{rule.status.value}|{rule.source}"
-        )
-    for service in market.return_services:
-        lines.append(
-            f"return_service|{service.line_no}|{service.service}"
-            f"|{service.leaves_from.country}|{service.leaves_from.group}"
-            f"|{service.goes_to.country}|{service.goes_to.group}"
-            f"|{service.standing.value}|{service.source}"
-        )
-    return lines
-
-
-def _fraction_text(value: Fraction | None) -> str:
-    if value is None:
-        return "-"
-    return f"{value.numerator}/{value.denominator}"
-
-
-def _limit_text(limit: Limit | None) -> str:
-    if limit is None:
-        return "-"
-    money = limit.amount
-    return f"{money.amount_minor} {money.currency.value} {limit.basis.value}"
-
-
-def _amount_text(amount: Amount) -> str:
-    match amount:
-        case Percent(rate=rate, base=base):
-            return f"percent {rate.numerator}/{rate.denominator} {base.value}"
-        case PerLine(amount=money):
-            return f"per_line {money.amount_minor} {money.currency.value}"
-        case PerParcel(amount=money):
-            return f"per_parcel {money.amount_minor} {money.currency.value}"
+def _encode_value(value: object) -> str:
+    if isinstance(value, Fraction):
+        return f"{value.numerator}/{value.denominator}"
+    raise TypeError(f"cannot encode {type(value).__name__} in market hash")
 
 
 def content_sha256(market: MarketSet) -> str:
-    text = "\n".join(_canonical_lines(market))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    encoded = msgspec.json.encode(market, enc_hook=_encode_value, order="deterministic")
+    return hashlib.sha256(encoded).hexdigest()

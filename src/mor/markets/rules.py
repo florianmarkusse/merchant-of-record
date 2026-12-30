@@ -87,6 +87,15 @@ def country_rules(
     return Open(country, candidates)
 
 
+def places_of(market: MarketSet, iso2: CountryCode) -> list[Scope]:
+    """A country, then every group it belongs to, in the groups' order."""
+    places: list[Scope] = [Scope(iso2, None)]
+    for group in market.groups:
+        if iso2 in group.members:
+            places.append(Scope(None, group.code))
+    return places
+
+
 def candidate_rates(
     market: MarketSet,
     iso2: CountryCode,
@@ -97,12 +106,8 @@ def candidate_rates(
     """The rates for a charge in force on `on`, most specific first: the
     country before its groups, and within each the category's own rows
     before rows for every category."""
-    places: list[Scope] = [Scope(iso2, None)]
-    for group in market.groups:
-        if iso2 in group.members:
-            places.append(Scope(None, group.code))
     ordered: list[LandedRate] = []
-    for place in places:
+    for place in places_of(market, iso2):
         for wanted in (category, None):
             matching: list[LandedRate] = []
             for rate in market.landed_rates:
@@ -123,21 +128,14 @@ def _in_force(rates: list[LandedRate], on: date) -> list[LandedRate]:
     limit or its rate changed: that is how a law change is entered (the old
     row stays, the new one has the date)."""
     latest: dict[tuple[object, ...], LandedRate] = {}
-    order: list[tuple[object, ...]] = []
     for rate in rates:
         if rate.effective_from is not None and rate.effective_from > on:
             continue
         key = (rate.collector, rate.band)
         current = latest.get(key)
-        if current is None:
-            order.append(key)
+        if current is None or _started(rate) > _started(current):
             latest[key] = rate
-        elif _started(rate) > _started(current):
-            latest[key] = rate
-    kept: list[LandedRate] = []
-    for key in order:
-        kept.append(latest[key])
-    return kept
+    return list(latest.values())
 
 
 def _started(rate: LandedRate) -> date:

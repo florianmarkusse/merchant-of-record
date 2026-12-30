@@ -57,6 +57,17 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+import mor.markets.source
+from mor.markets.fx import FxMissing, chained_rate
+from mor.markets.records import (
+    CardFuel,
+    Charge,
+    FxRate,
+    MarketStatus,
+    ResearchStatus,
+)
+from mor.money.currency import Currency, exponent
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "docs" / "markets"
@@ -259,49 +270,31 @@ SCHEMA: Final = MappingProxyType[str, tuple[str, ...]](
     }
 )
 
-type Status = Literal[
-    "verified",
-    "secondary",
-    "estimate",
-    "unverified",
-    "to_fetch",
-    "awaiting_answer",
-    "n/a",
-]
-STATUSES: tuple[Status, ...] = (
-    "verified",
-    "secondary",
-    "estimate",
-    "unverified",
-    "to_fetch",
-    "awaiting_answer",
-    "n/a",
-)
-STATUS_LABEL: Final = MappingProxyType[Status, str](
+STATUS_LABEL: Final = MappingProxyType[ResearchStatus, str](
     {
-        "verified": "Verified (primary source)",
-        "secondary": "Secondary source",
-        "estimate": "Estimate or rating",
-        "unverified": "Unverified or conflicting",
-        "to_fetch": "To look up",
-        "awaiting_answer": "Waiting on a question",
-        "n/a": "Does not apply",
+        ResearchStatus.VERIFIED: "Verified (primary source)",
+        ResearchStatus.SECONDARY: "Secondary source",
+        ResearchStatus.ESTIMATE: "Estimate or rating",
+        ResearchStatus.UNVERIFIED: "Unverified or conflicting",
+        ResearchStatus.TO_FETCH: "To look up",
+        ResearchStatus.AWAITING_ANSWER: "Waiting on a question",
+        ResearchStatus.NOT_APPLICABLE: "Does not apply",
     }
 )
 # Fill colours for the workbook (light theme only; Sheets has no dark mode for fills).
-STATUS_FILL: Final = MappingProxyType[Status, str](
+STATUS_FILL: Final = MappingProxyType[ResearchStatus, str](
     {
-        "verified": "C8E6C9",
-        "secondary": "E3F2D9",
-        "estimate": "FFF3C4",
-        "unverified": "FFD8A8",
-        "to_fetch": "D6E4FF",
-        "awaiting_answer": "E5D4FF",
-        "n/a": "EEEEEE",
+        ResearchStatus.VERIFIED: "C8E6C9",
+        ResearchStatus.SECONDARY: "E3F2D9",
+        ResearchStatus.ESTIMATE: "FFF3C4",
+        ResearchStatus.UNVERIFIED: "FFD8A8",
+        ResearchStatus.TO_FETCH: "D6E4FF",
+        ResearchStatus.AWAITING_ANSWER: "E5D4FF",
+        ResearchStatus.NOT_APPLICABLE: "EEEEEE",
     }
 )
 
-MARKET_STATUSES = ("open", "conditional", "closed", "undecided", "not_assessed")
+MARKET_STATUSES = tuple(status.value for status in MarketStatus)
 QUESTION_KINDS = ("email", "adviser", "fetch")
 QUESTION_STATUSES = ("draft", "sent", "answered", "dropped")
 OPEN_QUESTION_STATUSES = ("draft", "sent")
@@ -331,57 +324,19 @@ ACCOUNT_REQUIRED = ("yes", "no", "unknown")
 # about it, or "confirmed" (docs/design-markets-data.md, phase 3 E).
 CONFIRMED = "confirmed"
 # What a card's prices include (docs/design-markets-data.md, phase 1 B).
-type CardFuel = Literal["included", "extra", "unknown"]
-CARD_FUEL: tuple[CardFuel, ...] = ("included", "extra", "unknown")
 type CardVat = Literal["included", "excluded", "unknown"]
 CARD_VAT: tuple[CardVat, ...] = ("included", "excluded", "unknown")
-SURCHARGE_BASES = (
-    "percent_of_freight",
-    "percent_of_duties",
-    "percent_of_value",
-    "per_shipment",
-    "per_piece",
-    "per_kg",
-    "per_line",
-)
-RULES = ("allowed", "restricted", "prohibited", "unknown")
-# When a surcharge is charged (docs/design-markets-data.md, all-in cost).
-TRIGGERS = ("always", "duties_paid", "passthrough", "optional", "on_event")
-FUEL_APPLIES = ("yes", "no", "unknown")
 BORDER_RULES = ("always", "above", "never", "unknown")
 BORDER_BASES = ("goods", "goods_plus_freight")
 # Duties and taxes per destination (docs/design-markets-data.md, phase 2).
 # Duties and fees come first: the taxes' goods_freight_duty base includes them.
-type Charge = Literal["duty", "additional_duty", "fee", "import_tax", "other_tax"]
-DUTY_CHARGES: tuple[Charge, ...] = ("duty", "additional_duty", "fee")
-TAX_CHARGES: tuple[Charge, ...] = ("import_tax", "other_tax")
-CHARGES: tuple[Charge, ...] = DUTY_CHARGES + TAX_CHARGES
-COLLECTED = ("border", "seller")
-APPLIES = ("always", "up_to", "above")
-LANDED_BASES = ("percent", "per_line", "per_parcel")
-VALUE_BASES = ("goods", "goods_plus_freight", "goods_freight_duty")
-
-# Minor-unit exponents for the currencies the tables use
-# (AGENTS.md: one table, never "divide by 100"; IDR 0 as decided there).
-EXPONENT: Final = MappingProxyType[str, int](
-    {
-        "USD": 2,
-        "VND": 0,
-        "EUR": 2,
-        "SGD": 2,
-        "MYR": 2,
-        "THB": 2,
-        "PHP": 2,
-        "IDR": 0,
-        "JPY": 0,
-        "KRW": 0,
-        "AUD": 2,
-        "NZD": 2,
-        "CAD": 2,
-        "GBP": 2,
-        "CHF": 2,
-    }
+DUTY_CHARGES: tuple[Charge, ...] = (
+    Charge.DUTY,
+    Charge.ADDITIONAL_DUTY,
+    Charge.FEE,
 )
+TAX_CHARGES: tuple[Charge, ...] = (Charge.IMPORT_TAX, Charge.OTHER_TAX)
+CHARGES: tuple[Charge, ...] = DUTY_CHARGES + TAX_CHARGES
 
 
 @dataclass(frozen=True)
@@ -391,35 +346,25 @@ class FxRates:
 
     usd_per_unit: dict[str, Fraction]  # of each currency
     as_of: str  # the ECB rates' date
-    # The rows given per USD, for a note each (formatted later: date_text is
-    # defined further down).
-    per_usd_rows: list[Row]
+    per_usd_rows: list[FxRate]
 
 
-def read_fx_rates() -> FxRates:
+def read_fx_rates(fx_rows: tuple[FxRate, ...]) -> FxRates:
     """From fx_rates.csv (ECB reference rates per EUR, and rates per USD such
     as the State Bank of Vietnam's for VND), for display only; the same file
     feeds the database (docs/design-quote.md §2)."""
-    with (DATA / "fx_rates.csv").open(encoding="utf-8", newline="") as fh:
-        rows = list(csv.DictReader(fh))
-    per_eur: dict[str, Fraction] = {}
-    per_usd: dict[str, Fraction] = {}
+    rates: dict[str, Fraction] = {}
+    for currency in Currency:
+        converted = chained_rate(fx_rows, currency, Currency.USD)
+        if not isinstance(converted, FxMissing):
+            rates[currency.value] = converted
     as_of = ""
-    usd_rows: list[Row] = []
-    for row in rows:
-        if row["base"] == "EUR":
-            per_eur[row["quote"]] = Fraction(row["rate"])
-            as_of = row["as_of"]
-        elif row["base"] == "USD":
-            per_usd[row["quote"]] = Fraction(row["rate"])
+    usd_rows: list[FxRate] = []
+    for row in fx_rows:
+        if row.base == Currency.EUR:
+            as_of = iso_day(row.as_of)
+        elif row.base == Currency.USD:
             usd_rows.append(row)
-    usd_per_eur = per_eur["USD"]
-    rates: dict[str, Fraction] = {"USD": Fraction(1), "EUR": usd_per_eur}
-    for currency, units in per_eur.items():
-        if currency != "USD":
-            rates[currency] = usd_per_eur / units
-    for currency, units in per_usd.items():
-        rates[currency] = 1 / units
     return FxRates(rates, as_of, usd_rows)
 
 
@@ -427,8 +372,8 @@ def usd_rate_note(fx: FxRates) -> str:
     usd_notes: list[str] = []
     for row in fx.per_usd_rows:
         usd_notes.append(
-            f"{row['quote']} converted at {int(row['rate']):,} per US$"
-            f" ({row['source']}, {date_text(row['as_of'])})"
+            f"{row.quote.value} converted at {int(row.rate):,} per US$"
+            f" ({row.source}, {nato_date(row.as_of)})"
         )
     return (
         f"{', '.join(usd_notes)}; other currencies at the ECB reference rates of"
@@ -451,7 +396,6 @@ OVERVIEW_TOPICS: tuple[str, ...] = (
 ARGC = 2  # program name and command
 COMPARE_WEIGHTS: tuple[str, ...] = ("0.5", "1", "2", "3", "5", "10", "20")
 
-ISO2 = re.compile(r"^[A-Z]{2}$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 INTEGER = re.compile(r"^-?\d+$")
 DECIMAL = re.compile(r"^\d+(\.\d+)?$")
@@ -495,6 +439,7 @@ def fact_text(key: FactKey) -> str:
 class Loaded:
     data: Data
     errors: list[str]
+    loader_errors: list[str]
 
 
 def load() -> Loaded:
@@ -519,7 +464,20 @@ def load() -> Loaded:
                     row[column] = value.strip() if isinstance(value, str) else ""
                 rows.append(row)
             tables[name] = rows
-    return Loaded(Data(tables, read_fx_rates()), errors)
+    loader_errors: list[str] = []
+    fx = FxRates({}, "", [])
+    texts = mor.markets.source.read_texts(DATA)
+    if isinstance(texts, list):
+        for err in texts:
+            loader_errors.append(mor.markets.source.error_text(err))
+    else:
+        parsed = mor.markets.source.parse(texts)
+        if isinstance(parsed, list):
+            for err in parsed:
+                loader_errors.append(mor.markets.source.error_text(err))
+        else:
+            fx = read_fx_rates(parsed.fx_rates)
+    return Loaded(Data(tables, fx), errors, loader_errors)
 
 
 # ---------------------------------------------------------------- checks
@@ -564,18 +522,18 @@ def known_ids(data: Data) -> Known:
     )
 
 
-def check(data: Data) -> list[str]:
+def check(data: Data, loader_errors: Sequence[str] = ()) -> list[str]:
     known = known_ids(data)
-    errors: list[str] = []
-    errors.extend(check_countries(data))
-    errors.extend(check_groups(data, known))
+    errors = list(loader_errors)
     errors.extend(check_questions(data, known))
     errors.extend(check_providers(data))
     errors.extend(check_facts(data, known))
     errors.extend(check_inheritance(data, known))
     errors.extend(check_services(data, known))
     errors.extend(check_rate_cards(data, known))
-    errors.extend(check_zones_and_rates(data, known))
+    errors.extend(
+        check_zones_and_rates(data, known, has_loader_errors=bool(loader_errors))
+    )
     errors.extend(check_surcharges(data, known))
     errors.extend(check_transit(data, known))
     errors.extend(check_restrictions(data, known))
@@ -616,39 +574,17 @@ def pattern(
 
 def check_status_row(table_name: str, i: int, row: Row, known: Known) -> list[str]:
     """Status, question link and checked_on, shared by every sourced table."""
-    errors = one_of(table_name, i, row, "status", STATUSES)
+    errors = one_of(table_name, i, row, "status", ResearchStatus)
     question = row.get("question", "")
     if question and question not in known.questions:
         errors.append(f"{where(table_name, i)}: unknown question {question}")
-    if row["status"] == "awaiting_answer" and "question" in row and not question:
+    if (
+        row["status"] == ResearchStatus.AWAITING_ANSWER
+        and "question" in row
+        and not question
+    ):
         errors.append(f"{where(table_name, i)}: awaiting_answer needs a question")
     errors.extend(check_dates(table_name, i, row, ("checked_on",)))
-    return errors
-
-
-def check_countries(data: Data) -> list[str]:
-    errors: list[str] = []
-    seen: set[str] = set()
-    for i, row in enumerate(table_rows(data, "countries")):
-        if not ISO2.match(row["iso2"]):
-            errors.append(f"{where('countries', i)}: bad iso2 {row['iso2']!r}")
-        if row["iso2"] in seen:
-            errors.append(f"{where('countries', i)}: duplicate iso2 {row['iso2']}")
-        seen.add(row["iso2"])
-        errors.extend(one_of("countries", i, row, "market_status", MARKET_STATUSES))
-    return errors
-
-
-def check_groups(data: Data, known: Known) -> list[str]:
-    errors: list[str] = []
-    seen: set[str] = set()
-    for i, row in enumerate(table_rows(data, "groups")):
-        for member in row["members"].split():
-            if member not in known.iso:
-                errors.append(f"{where('groups', i)}: unknown member {member}")
-        if row["group"] in known.iso or row["group"] in seen:
-            errors.append(f"{where('groups', i)}: group code {row['group']} clashes")
-        seen.add(row["group"])
     return errors
 
 
@@ -735,10 +671,7 @@ def check_services(data: Data, known: Known) -> list[str]:
     for i, row in enumerate(table_rows(data, "services")):
         errors.extend(check_status_row("services", i, row, known))
         errors.extend(known_ref("services", i, row, "carrier", known.providers))
-        errors.extend(known_ref("services", i, row, "origin", known.iso))
-        errors.extend(pattern("services", i, row, ("volumetric_divisor",), INTEGER))
-        weights = ("weight_step_kg", "max_weight_kg")
-        errors.extend(pattern("services", i, row, weights, DECIMAL))
+        errors.extend(pattern("services", i, row, ("weight_step_kg",), DECIMAL))
     return errors
 
 
@@ -746,17 +679,13 @@ def check_rate_cards(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     for i, row in enumerate(table_rows(data, "rate_cards")):
         errors.extend(check_status_row("rate_cards", i, row, known))
-        errors.extend(known_ref("rate_cards", i, row, "service", known.services))
         errors.extend(one_of("rate_cards", i, row, "kind", RATE_CARD_KINDS))
-        errors.extend(one_of("rate_cards", i, row, "currency", EXPONENT))
-        errors.extend(one_of("rate_cards", i, row, "fuel", CARD_FUEL))
         errors.extend(one_of("rate_cards", i, row, "vat", CARD_VAT))
         errors.extend(
             one_of("rate_cards", i, row, "account_required", ACCOUNT_REQUIRED)
         )
         errors.extend(pattern("rate_cards", i, row, ("volume_per_month",), INTEGER))
-        dates = ("effective_from", "effective_to", "received_on", "valid_until")
-        errors.extend(check_dates("rate_cards", i, row, dates))
+        errors.extend(check_dates("rate_cards", i, row, ("received_on", "valid_until")))
     errors.extend(check_supersedes(data, known))
     return errors
 
@@ -799,42 +728,29 @@ class CardZone:
     zone: str
 
 
-def check_zones_and_rates(data: Data, known: Known) -> list[str]:
+def check_zones_and_rates(
+    data: Data, known: Known, *, has_loader_errors: bool = False
+) -> list[str]:
     errors: list[str] = []
     card_zones: dict[str, set[str]] = {}
-    for i, row in enumerate(table_rows(data, "zones")):
-        errors.extend(known_ref("zones", i, row, "rate_card", known.cards))
-        errors.extend(known_ref("zones", i, row, "destination", known.places))
-        errors.extend(one_of("zones", i, row, "status", STATUSES))
+    for row in table_rows(data, "zones"):
         card_zones.setdefault(row["rate_card"], set()).add(row["zone"])
 
-    priced: dict[CardZone, set[str]] = {}  # the weights each has a rate for
+    priced: set[CardZone] = set()
     for i, row in enumerate(table_rows(data, "rates")):
         here = where("rates", i)
         ack = row["ack"]
         if ack and ack != CONFIRMED and ack not in known.questions:
             errors.append(f"{here}: ack {ack!r} is neither {CONFIRMED} nor a question")
         card = row["rate_card"]
-        errors.extend(known_ref("rates", i, row, "rate_card", known.cards))
         if card in known.cards and row["zone"] not in card_zones.get(card, set()):
             errors.append(f"{here}: zone {row['zone']} of {card} has no destinations")
-        if not DECIMAL.match(row["weight_kg"]):
-            errors.append(f"{here}: weight_kg must be a number")
-        amounts = ("amount_minor", "amount_max_minor")
-        errors.extend(pattern("rates", i, row, amounts, INTEGER))
-        if not row["amount_minor"]:
-            errors.append(f"{here}: empty amount_minor")
-        weights = priced.setdefault(CardZone(card, row["zone"]), set())
-        if row["weight_kg"] in weights:
-            errors.append(
-                f"{here}: duplicate rate {card} {row['zone']} {row['weight_kg']}"
-            )
-        weights.add(row["weight_kg"])
+        priced.add(CardZone(card, row["zone"]))
     for card, zones in card_zones.items():
         for zone in sorted(zones):
             if CardZone(card, zone) not in priced:
                 errors.append(f"zones.csv: zone {zone} of {card} has no rates")
-    if not errors:
+    if not errors and not has_loader_errors:
         errors.extend(check_weight_drops(data))
     return errors
 
@@ -875,28 +791,15 @@ def check_surcharges(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     cards = by_key(table_rows(data, "rate_cards"), "rate_card")
     for i, row in enumerate(table_rows(data, "surcharges")):
-        here = where("surcharges", i)
         errors.extend(check_status_row("surcharges", i, row, known))
-        errors.extend(known_ref("surcharges", i, row, "service", known.services))
         card = cards.get(row["rate_card"]) if row["rate_card"] else None
-        if row["rate_card"] and card is None:
-            errors.append(f"{here}: unknown rate_card {row['rate_card']!r}")
-        if card is not None and card["service"] != row["service"]:
-            errors.append(f"{here}: rate_card {row['rate_card']} is of another service")
-        fuel = row["surcharge"] == "fuel"
-        if card is not None and fuel and card["fuel"] == "included":
+        if (
+            card is not None
+            and row["surcharge"] == "fuel"
+            and card["fuel"] == CardFuel.INCLUDED
+        ):
+            here = where("surcharges", i)
             errors.append(f"{here}: fuel row for a card whose prices include fuel")
-        errors.extend(one_of("surcharges", i, row, "basis", SURCHARGE_BASES))
-        errors.extend(one_of("surcharges", i, row, "currency", EXPONENT))
-        amounts = ("amount_minor", "min_amount_minor")
-        errors.extend(pattern("surcharges", i, row, amounts, INTEGER))
-        errors.extend(pattern("surcharges", i, row, ("rate_percent",), DECIMAL))
-        errors.extend(one_of("surcharges", i, row, "trigger", TRIGGERS))
-        errors.extend(one_of("surcharges", i, row, "fuel_applies", FUEL_APPLIES))
-        errors.extend(check_dates("surcharges", i, row, ("valid_until",)))
-        for place in row["destinations"].split():
-            if place not in known.places:
-                errors.append(f"{where('surcharges', i)}: unknown destination {place}")
     return errors
 
 
@@ -904,26 +807,13 @@ def check_transit(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     for i, row in enumerate(table_rows(data, "transit")):
         errors.extend(check_status_row("transit", i, row, known))
-        errors.extend(known_ref("transit", i, row, "service", known.services))
-        errors.extend(known_ref("transit", i, row, "destination", known.places))
-        whole = True
-        for column in ("days_min", "days_max"):
-            if not INTEGER.match(row[column]):
-                errors.append(f"{where('transit', i)}: {column} must be an integer")
-                whole = False
-        if whole and int(row["days_min"]) > int(row["days_max"]):
-            errors.append(f"{where('transit', i)}: days_min is above days_max")
     return errors
 
 
 def check_restrictions(data: Data, known: Known) -> list[str]:
-    table_name = "service_restrictions"
     errors: list[str] = []
-    for i, row in enumerate(table_rows(data, table_name)):
-        errors.extend(check_status_row(table_name, i, row, known))
-        errors.extend(known_ref(table_name, i, row, "service", known.services))
-        errors.extend(known_ref(table_name, i, row, "category", known.categories))
-        errors.extend(one_of(table_name, i, row, "rule", RULES))
+    for i, row in enumerate(table_rows(data, "service_restrictions")):
+        errors.extend(check_status_row("service_restrictions", i, row, known))
     return errors
 
 
@@ -958,7 +848,7 @@ def check_scenarios(data: Data, known: Known) -> list[str]:
         for column in ("goods_value_minor", "hs_lines"):
             if not INTEGER.match(row[column]):
                 errors.append(f"{here}: {column} must be an integer")
-        errors.extend(one_of("scenarios", i, row, "currency", EXPONENT))
+        errors.extend(one_of("scenarios", i, row, "currency", Currency))
         if row["category"]:
             errors.extend(known_ref("scenarios", i, row, "category", known.categories))
     return errors
@@ -979,7 +869,7 @@ def check_border_charges(data: Data, known: Known) -> list[str]:
         if row["rule"] == "above":
             if not INTEGER.match(row["above_minor"]):
                 errors.append(f"{here}: rule above needs an integer above_minor")
-            errors.extend(one_of(table_name, i, row, "currency", data.fx.usd_per_unit))
+            errors.extend(one_of(table_name, i, row, "currency", Currency))
         elif row["above_minor"]:
             errors.append(f"{here}: above_minor is only for rule above")
         of_place = seen.setdefault(row["country"], set())
@@ -988,13 +878,6 @@ def check_border_charges(data: Data, known: Known) -> list[str]:
             errors.append(f"{here}: duplicate border charge {which}")
         of_place.add(row["category"])
     return errors
-
-
-def as_status(value: str) -> Status:
-    for status in STATUSES:
-        if status == value:
-            return status
-    raise ValueError(f"unknown status {value!r}; run check first")
 
 
 def group_members(data: Data) -> dict[str, list[str]]:
@@ -1086,13 +969,8 @@ def rate_for(data: Data, card: str, zone: str, weight: str) -> Row | None:
 
 
 def to_usd_cents(fx: FxRates, amount_minor: int, currency: str) -> int | None:
-    per_unit = fx.usd_per_unit.get(currency)
-    if per_unit is None:
-        return None
-    units = Fraction(amount_minor, 10 ** EXPONENT[currency])
-    cents = units * per_unit * 100
-    # Rounding mode: half up (display only, never booked).
-    return (2 * cents.numerator + cents.denominator) // (2 * cents.denominator)
+    cents = exact_usd_cents(fx, amount_minor, currency)
+    return None if cents is None else round_half_up(cents)
 
 
 def dollars(cents: int) -> int:
@@ -1101,12 +979,12 @@ def dollars(cents: int) -> int:
 
 
 def money(amount_minor: int, currency: str) -> str:
-    exponent = EXPONENT[currency]
-    whole, frac = divmod(abs(amount_minor), 10**exponent)
+    digits = exponent(Currency(currency))
+    whole, frac = divmod(abs(amount_minor), 10**digits)
     sign = "-" if amount_minor < 0 else ""
-    if exponent == 0:
+    if digits == 0:
         return f"{sign}{currency} {whole:,}"
-    return f"{sign}{currency} {whole:,}.{frac:0{exponent}d}"
+    return f"{sign}{currency} {whole:,}.{frac:0{digits}d}"
 
 
 def usd(fx: FxRates, amount_minor: int, currency: str) -> str:
@@ -1159,10 +1037,10 @@ def by_key(rows: Table, key: str) -> dict[str, Row]:
     return result
 
 
-def status_counts(data: Data) -> dict[Status, int]:
-    counts: dict[Status, int] = {status: 0 for status in STATUSES}
+def status_counts(data: Data) -> dict[ResearchStatus, int]:
+    counts: dict[ResearchStatus, int] = {status: 0 for status in ResearchStatus}
     for row in table_rows(data, "facts"):
-        counts[as_status(row["status"])] += 1
+        counts[ResearchStatus(row["status"])] += 1
     return counts
 
 
@@ -1216,15 +1094,15 @@ ALL_IN_DESTINATIONS: tuple[str, ...] = (
     "GB",
 )
 # Worst last: a total takes the worst status of its parts.
-STATUS_RANK: Final = MappingProxyType[Status, int](
+STATUS_RANK: Final = MappingProxyType[ResearchStatus, int](
     {
-        "n/a": 0,
-        "verified": 1,
-        "secondary": 2,
-        "estimate": 3,
-        "unverified": 4,
-        "to_fetch": 5,
-        "awaiting_answer": 6,
+        ResearchStatus.NOT_APPLICABLE: 0,
+        ResearchStatus.VERIFIED: 1,
+        ResearchStatus.SECONDARY: 2,
+        ResearchStatus.ESTIMATE: 3,
+        ResearchStatus.UNVERIFIED: 4,
+        ResearchStatus.TO_FETCH: 5,
+        ResearchStatus.AWAITING_ANSWER: 6,
     }
 )
 
@@ -1242,39 +1120,13 @@ def check_landed_rates(data: Data, known: Known) -> list[str]:
     for i, row in enumerate(table_rows(data, "landed_rates")):
         here = where("landed_rates", i)
         errors.extend(check_status_row("landed_rates", i, row, known))
-        errors.extend(known_ref("landed_rates", i, row, "country", known.places))
-        if row["category"]:
-            errors.extend(
-                known_ref("landed_rates", i, row, "category", known.categories)
-            )
-        errors.extend(one_of("landed_rates", i, row, "charge", CHARGES))
-        errors.extend(one_of("landed_rates", i, row, "collected", COLLECTED))
-        errors.extend(one_of("landed_rates", i, row, "applies", APPLIES))
-        errors.extend(one_of("landed_rates", i, row, "basis", LANDED_BASES))
-        errors.extend(check_dates("landed_rates", i, row, ("effective_from",)))
-        limit = (row["limit_minor"], row["limit_currency"], row["limit_basis"])
-        if row["applies"] == "always":
-            if any(limit):
-                errors.append(f"{here}: a limit needs applies up_to or above")
-        else:
-            errors.extend(pattern("landed_rates", i, row, ("limit_minor",), INTEGER))
-            errors.extend(one_of("landed_rates", i, row, "limit_currency", EXPONENT))
-            errors.extend(one_of("landed_rates", i, row, "limit_basis", BORDER_BASES))
-            if not row["limit_minor"]:
-                errors.append(f"{here}: up_to and above need limit_minor")
         if row["basis"] == "percent":
-            if not DECIMAL.match(row["rate_percent"]):
-                errors.append(f"{here}: percent needs rate_percent")
-            errors.extend(one_of("landed_rates", i, row, "base", VALUE_BASES))
             duty = row["charge"] in DUTY_CHARGES
             if duty and row["base"] == "goods_freight_duty":
                 errors.append(f"{here}: a duty or fee cannot be charged on duty")
             if row["amount_minor"] or row["currency"]:
                 errors.append(f"{here}: percent takes no amount_minor or currency")
         else:
-            if not INTEGER.match(row["amount_minor"]):
-                errors.append(f"{here}: {row['basis']} needs amount_minor")
-            errors.extend(one_of("landed_rates", i, row, "currency", EXPONENT))
             if row["rate_percent"] or row["base"]:
                 errors.append(f"{here}: {row['basis']} takes no rate_percent or base")
         key = BandKey(row["country"], row["category"], row["charge"])
@@ -1346,7 +1198,7 @@ class Part:
 
     label: str
     cents: Fraction | None  # None: the amount is not known
-    status: Status
+    status: ResearchStatus
     note: str
     kind: PartKind
 
@@ -1357,7 +1209,7 @@ class Landed:
 
     charge: Charge
     cents: Fraction | None  # None: the amount is not known
-    status: Status
+    status: ResearchStatus
     payer: Payer
     note: str
 
@@ -1365,7 +1217,7 @@ class Landed:
 @dataclass(frozen=True)
 class Border:
     outcome: BorderOutcome
-    status: Status
+    status: ResearchStatus
     note: str
 
 
@@ -1380,7 +1232,7 @@ class AllIn:
     landed: tuple[Landed, ...]  # duties, fees and taxes, in CHARGES order
     border: Border
     duty_paid: DutyPaid
-    status: Status
+    status: ResearchStatus
 
 
 def all_in_total(result: AllIn) -> Fraction:
@@ -1427,8 +1279,8 @@ def at_border(landed: Iterable[Landed]) -> Fraction | None:
     return total
 
 
-def worst(statuses: Iterable[Status]) -> Status:
-    result: Status = "n/a"
+def worst(statuses: Iterable[ResearchStatus]) -> ResearchStatus:
+    result = ResearchStatus.NOT_APPLICABLE
     for status in statuses:
         if STATUS_RANK[status] > STATUS_RANK[result]:
             result = status
@@ -1439,7 +1291,7 @@ def exact_usd_cents(fx: FxRates, amount_minor: int, currency: str) -> Fraction |
     per_unit = fx.usd_per_unit.get(currency)
     if per_unit is None:
         return None
-    return Fraction(amount_minor, 10 ** EXPONENT[currency]) * per_unit * 100
+    return Fraction(amount_minor, 10 ** exponent(Currency(currency))) * per_unit * 100
 
 
 def round_half_up(value: Fraction) -> int:
@@ -1491,8 +1343,10 @@ def border_for(
 ) -> Border:
     row = border_row(data, code, scenario["category"])
     if row is None:
-        return Border("unknown", "to_fetch", "no border rule in border_charges.csv")
-    status = as_status(row["status"])
+        return Border(
+            "unknown", ResearchStatus.TO_FETCH, "no border rule in border_charges.csv"
+        )
+    status = ResearchStatus(row["status"])
     match row["rule"]:
         case "always":
             return Border("charged", status, "duty or tax at the border at any value")
@@ -1507,15 +1361,19 @@ def border_for(
         data.fx, int(scenario["goods_value_minor"]), scenario["currency"]
     )
     if limit is None or goods is None:
-        return Border("unknown", "to_fetch", "no display rate for the limit")
+        return Border(
+            "unknown", ResearchStatus.TO_FETCH, "no display rate for the limit"
+        )
     value = goods
     if row["basis"] == "goods_plus_freight":
         if freight_with_fuel is None:
-            return Border("unknown", "unverified", "limit includes freight")
+            return Border(
+                "unknown", ResearchStatus.UNVERIFIED, "limit includes freight"
+            )
         value = goods + freight_with_fuel
     limit_text = money(int(row["above_minor"]), row["currency"])
     if abs(value - limit) * 100 <= limit * NEAR_LIMIT_PERCENT:
-        status = worst((status, "estimate"))
+        status = worst((status, ResearchStatus.ESTIMATE))
         limit_text += ", near the limit at the display rate"
     if value > limit:
         return Border("charged", status, f"above {limit_text}")
@@ -1625,7 +1483,7 @@ def landed_lines(
         if found is None:
             continue
         row = found.row
-        status = as_status(row["status"])
+        status = ResearchStatus(row["status"])
         payer = payer_for(row, duty_paid)
         note = row["notes"]
         if not found.decided:
@@ -1633,7 +1491,7 @@ def landed_lines(
                 Landed(
                     charge=charge,
                     cents=None,
-                    status=worst((status, "unverified")),
+                    status=worst((status, ResearchStatus.UNVERIFIED)),
                     payer=payer,
                     note="limit includes freight, which is not known",
                 )
@@ -1689,7 +1547,7 @@ def agree_with_border(landed: list[Landed], border: Border) -> list[Landed]:
             Landed(
                 charge=line.charge,
                 cents=line.cents,
-                status=worst((line.status, "unverified")),
+                status=worst((line.status, ResearchStatus.UNVERIFIED)),
                 payer=line.payer,
                 note=f"{line.note}; border_charges.csv says the border is {said} here",
             )
@@ -1805,16 +1663,16 @@ def all_in(
     )
     if freight is None or goods is None:
         return None
-    card_status = as_status(card["status"])
+    card_status = ResearchStatus(card["status"])
     weight = kg_text(billed)
-    freight_status = worst((card_status, as_status(mapping["status"])))
+    freight_status = worst((card_status, ResearchStatus(mapping["status"])))
     freight_note = f"zone {zone}, {weight} kg, {price_text(rate, card['currency'])}"
     if chargeable > Fraction(scenario["weight_kg"]):
         freight_note += f" (volumetric {kg_text(chargeable)} kg)"
     if mapping["status"] != "verified" and mapping["notes"]:
         freight_note += f"; zone {mapping['status']}: {mapping['notes']}"
     if rate["amount_max_minor"]:
-        freight_status = worst((freight_status, "estimate"))
+        freight_status = worst((freight_status, ResearchStatus.ESTIMATE))
         freight_note += " (low end of the range)"
 
     fees = [
@@ -1855,13 +1713,13 @@ def all_in(
             continue
         if trigger == "passthrough":
             continue  # a duty or tax passed through: the same for every carrier
-        status = as_status(row["status"])
+        status = ResearchStatus(row["status"])
         note = row["applies_when"]
         if trigger == "duties_paid":
             if border.outcome == "free" or duty_paid == "no":
                 continue
             if border.outcome == "unknown":
-                status = worst((status, "unverified"))
+                status = worst((status, ResearchStatus.UNVERIFIED))
                 note = "only if duties or taxes are charged at the border"
         fee = fee_cents(data.fx, row, billed, scenario, freight, goods, border_amount)
         cents = fee.cents
@@ -1870,7 +1728,7 @@ def all_in(
             fuel_base += cents
             fuel_notes.append(row["surcharge"])
         elif row["fuel_applies"] == "unknown":
-            status = worst((status, "unverified"))
+            status = worst((status, ResearchStatus.UNVERIFIED))
             how = f"{how}; fuel on it unknown".lstrip("; ")
         parts.append(
             Part(
@@ -1893,7 +1751,7 @@ def all_in(
         fuel = Part(
             label="fuel",
             cents=None,
-            status="to_fetch",
+            status=ResearchStatus.TO_FETCH,
             note="no fuel row for this service",
             kind="fuel",
         )
@@ -1901,7 +1759,7 @@ def all_in(
         fuel = Part(
             label="fuel",
             cents=None,
-            status=as_status(fuel_row["status"]),
+            status=ResearchStatus(fuel_row["status"]),
             note="rate not known",
             kind="fuel",
         )
@@ -1910,13 +1768,13 @@ def all_in(
         fuel = Part(
             label="fuel",
             cents=fuel_base * fuel_rate,
-            status=as_status(fuel_row["status"]),
+            status=ResearchStatus(fuel_row["status"]),
             note=f"{fuel_row['rate_percent']}% of {on}",
             kind="fuel",
         )
     parts.insert(1, fuel)
 
-    statuses: list[Status] = [part.status for part in parts]
+    statuses: list[ResearchStatus] = [part.status for part in parts]
     statuses.append(border.status)
     return AllIn(
         card=card,
@@ -1946,9 +1804,9 @@ def all_in_text(result: AllIn) -> str:
 
 FUEL_TEXT: Final = MappingProxyType[CardFuel, str](
     {
-        "included": "included",
-        "extra": "charged on top",
-        "unknown": "not stated",
+        CardFuel.INCLUDED: "included",
+        CardFuel.EXTRA: "charged on top",
+        CardFuel.UNKNOWN: "not stated",
     }
 )
 VAT_TEXT: Final = MappingProxyType[CardVat, str](
@@ -1958,13 +1816,6 @@ VAT_TEXT: Final = MappingProxyType[CardVat, str](
         "unknown": "not stated",
     }
 )
-
-
-def fuel_of(card: Row) -> CardFuel:
-    for value in CARD_FUEL:
-        if card["fuel"] == value:
-            return value
-    raise ValueError(f"fuel {card['fuel']!r}; run check first")
 
 
 def vat_of(card: Row) -> CardVat:
@@ -2166,10 +2017,23 @@ def status_class(status: str) -> str:
     return "st-na" if status == "n/a" else f"st-{status}"
 
 
-def chip(status: Status, text: str | None = None) -> Html:
+def chip(status: ResearchStatus, text: str | None = None) -> Html:
     return span(
         {"class": f"chip {status_class(status)}"},
         text if text is not None else STATUS_LABEL[status],
+    )
+
+
+def scroll_table(head_row: Html, body_rows: Child) -> Html:
+    return div(
+        {"class": "scroll"}, table({}, thead({}, head_row), tbody({}, body_rows))
+    )
+
+
+def status_cell(row: Row) -> Html:
+    return td(
+        {"class": status_class(row["status"])},
+        STATUS_LABEL[ResearchStatus(row["status"])],
     )
 
 
@@ -2183,7 +2047,7 @@ def source_link(row: Row) -> Html | str:
 
 def fact_title(resolved: Resolved) -> str:
     row = resolved.fact
-    parts = [f"{STATUS_LABEL[as_status(row['status'])]}"]
+    parts = [f"{STATUS_LABEL[ResearchStatus(row['status'])]}"]
     if row["source"]:
         parts.append(f"Source: {row['source']}")
     if row["research_ref"]:
@@ -2200,7 +2064,7 @@ def fact_title(resolved: Resolved) -> str:
 def section_legend(data: Data) -> Html:
     counts = status_counts(data)
     chips: list[Child] = []
-    for status in STATUSES:
+    for status in ResearchStatus:
         chips.append(chip(status, f"{STATUS_LABEL[status]}: {counts[status]}"))
     return p({}, chips)
 
@@ -2231,7 +2095,7 @@ def section_overview(data: Data) -> Html:
                         "class": f"cell {status_class(row['status'])}",
                         "title": fact_title(resolved),
                     },
-                    row["value"] or STATUS_LABEL[as_status(row["status"])],
+                    row["value"] or STATUS_LABEL[ResearchStatus(row["status"])],
                     div({"class": "via"}, f"via {resolved.via}")
                     if resolved.via
                     else None,
@@ -2259,7 +2123,7 @@ def section_overview(data: Data) -> Html:
             "source; the code links to all facts. "
             "Facts set on a group (EU, ASEAN, GCC) show where they come from.",
         ),
-        div({"class": "scroll"}, table({}, thead({}, head_row), tbody({}, body_rows))),
+        scroll_table(head_row, body_rows),
     )
 
 
@@ -2288,11 +2152,11 @@ def section_details(data: Data) -> Html:
                     ),
                     td(
                         {"class": status_class(row["status"])},
-                        row["value"] or STATUS_LABEL[as_status(row["status"])],
+                        row["value"] or STATUS_LABEL[ResearchStatus(row["status"])],
                     ),
                     td(
                         {},
-                        STATUS_LABEL[as_status(row["status"])],
+                        STATUS_LABEL[ResearchStatus(row["status"])],
                         div({"class": "via"}, f"via {resolved.via}")
                         if resolved.via
                         else None,
@@ -2315,25 +2179,18 @@ def section_details(data: Data) -> Html:
                         f"{country['market_status']} · {len(keys)} facts",
                     ),
                 ),
-                div(
-                    {"class": "scroll"},
-                    table(
+                scroll_table(
+                    tr(
                         {},
-                        thead(
-                            {},
-                            tr(
-                                {},
-                                th({}, "Topic"),
-                                th({}, "Category"),
-                                th({}, "Value"),
-                                th({}, "Status"),
-                                th({}, "Source"),
-                                th({}, "Question"),
-                                th({}, "Notes"),
-                            ),
-                        ),
-                        tbody({}, rows),
+                        th({}, "Topic"),
+                        th({}, "Category"),
+                        th({}, "Value"),
+                        th({}, "Status"),
+                        th({}, "Source"),
+                        th({}, "Question"),
+                        th({}, "Notes"),
                     ),
+                    rows,
                 ),
             )
         )
@@ -2478,7 +2335,10 @@ def section_todo(data: Data, today: date) -> Html:
         q = item.question
         due: Child = date_text(q["due_on"])
         if item.overdue:
-            due = [date_text(q["due_on"]), div({}, chip("unverified", "overdue"))]
+            due = [
+                date_text(q["due_on"]),
+                div({}, chip(ResearchStatus.UNVERIFIED, "overdue")),
+            ]
         status: Child = q["status"]
         if q["sent_on"]:
             status = [q["status"], div({"class": "via"}, date_text(q["sent_on"]))]
@@ -2506,26 +2366,19 @@ def section_todo(data: Data, today: date) -> Html:
             "data rows the answer would settle. Set priority, due_on and "
             "blocked_by in questions.csv.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Priority"),
-                        th({"class": "num"}, "Due"),
-                        th({}, "Id"),
-                        th({}, "To"),
-                        th({}, "Question"),
-                        th({}, "Status"),
-                        th({}, "Blocked by"),
-                        th({"class": "num"}, "Rows"),
-                    ),
-                ),
-                tbody({}, rows),
+                th({}, "Priority"),
+                th({"class": "num"}, "Due"),
+                th({}, "Id"),
+                th({}, "To"),
+                th({}, "Question"),
+                th({}, "Status"),
+                th({}, "Blocked by"),
+                th({"class": "num"}, "Rows"),
             ),
+            rows,
         ),
     )
 
@@ -2562,24 +2415,17 @@ def section_contacts(data: Data) -> Html:
             "that name it (questions.csv, column providers) and the next step, "
             "taken from its most urgent open question.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Provider"),
-                        th({}, "Kind"),
-                        th({}, "Relationship"),
-                        th({"class": "num"}, "Last sent"),
-                        th({}, "Questions"),
-                        th({}, "Next step"),
-                    ),
-                ),
-                tbody({}, rows),
+                th({}, "Provider"),
+                th({}, "Kind"),
+                th({}, "Relationship"),
+                th({"class": "num"}, "Last sent"),
+                th({}, "Questions"),
+                th({}, "Next step"),
             ),
+            rows,
         ),
     )
 
@@ -2608,25 +2454,18 @@ def section_questions(data: Data) -> Html:
             "Emails to send, adviser questions and pages to look up again. 'Rows' "
             "counts the table rows that point to the question.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Id"),
-                        th({}, "Kind"),
-                        th({}, "Status"),
-                        th({}, "To"),
-                        th({}, "Question"),
-                        th({"class": "num"}, "Rows"),
-                        th({}, "Answer"),
-                    ),
-                ),
-                tbody({}, rows),
+                th({}, "Id"),
+                th({}, "Kind"),
+                th({}, "Status"),
+                th({}, "To"),
+                th({}, "Question"),
+                th({"class": "num"}, "Rows"),
+                th({}, "Answer"),
             ),
+            rows,
         ),
     )
 
@@ -2652,7 +2491,7 @@ def section_compare(data: Data, today: date) -> Html:
                     cells.append(td({"class": "num"}, ""))
                     continue
                 status = worst(
-                    (as_status(card["status"]), as_status(mapping["status"]))
+                    (ResearchStatus(card["status"]), ResearchStatus(mapping["status"]))
                 )
                 cells.append(
                     td(
@@ -2667,13 +2506,7 @@ def section_compare(data: Data, today: date) -> Html:
                 )
             rows.append(tr({}, td({}, f"{country['iso2']} {country['name']}"), cells))
         blocks.append(
-            details(
-                {},
-                summary({}, f"{weight} kg"),
-                div(
-                    {"class": "scroll"}, table({}, thead({}, head_row), tbody({}, rows))
-                ),
-            )
+            details({}, summary({}, f"{weight} kg"), scroll_table(head_row, rows))
         )
     return section(
         {},
@@ -2776,15 +2609,9 @@ def section_older(data: Data, today: date) -> Html:
             "card supersedes. The comparisons show only current offers; the rate "
             "cards section below still lists every card.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
-                {},
-                thead(
-                    {}, tr({}, th({}, "Rate card"), th({}, "Why it is not compared"))
-                ),
-                tbody({}, rows or tr({}, td({"colspan": "2"}, "none"))),
-            ),
+        scroll_table(
+            tr({}, th({}, "Rate card"), th({}, "Why it is not compared")),
+            rows or tr({}, td({"colspan": "2"}, "none")),
         ),
     )
 
@@ -2853,29 +2680,20 @@ def section_all_in(data: Data, today: date) -> Html:
                     {},
                     f"{scenario['label']}: {scenario['weight_kg']} kg, goods {goods}",
                 ),
-                div(
-                    {"class": "scroll"}, table({}, thead({}, head_row), tbody({}, rows))
-                ),
+                scroll_table(head_row, rows),
                 div(
                     {"style": "padding:8px 10px"},
                     strong({}, "Freight discount the express list cards need"),
                     " to match the cheapest usable economy line (hover for parts)",
                 ),
-                div(
-                    {"class": "scroll"},
-                    table(
+                scroll_table(
+                    tr(
                         {},
-                        thead(
-                            {},
-                            tr(
-                                {},
-                                th({}, "Destination"),
-                                th({}, "Cheapest usable economy line"),
-                                [th({"class": "num"}, c["rate_card"]) for c in express],
-                            ),
-                        ),
-                        tbody({}, even_rows),
+                        th({}, "Destination"),
+                        th({}, "Cheapest usable economy line"),
+                        [th({"class": "num"}, c["rate_card"]) for c in express],
                     ),
+                    even_rows,
                 ),
             )
         )
@@ -2958,7 +2776,7 @@ class Item:
 
     label: str
     cents: Fraction | None
-    status: Status
+    status: ResearchStatus
     note: str
 
 
@@ -3030,7 +2848,7 @@ def landed_total_text(result: AllIn) -> str:
     return f"{prefix}{usd_cents_text(landed_total(result))}"
 
 
-def landed_status(result: AllIn) -> Status:
+def landed_status(result: AllIn) -> ResearchStatus:
     return worst([result.status, *(line.status for line in result.landed)])
 
 
@@ -3102,21 +2920,14 @@ def section_landed(data: Data, today: date) -> Html:
                     f"{scenario['label']}: {scenario['weight_kg']} kg, {size}, "
                     f"{scenario['category'] or 'any category'}, goods {goods}",
                 ),
-                div(
-                    {"class": "scroll"},
-                    table(
+                scroll_table(
+                    tr(
                         {},
-                        thead(
-                            {},
-                            tr(
-                                {},
-                                th({}, "Destination"),
-                                th({}, "Rate card"),
-                                [th({"class": "num"}, c) for c in LANDED_COLUMNS],
-                            ),
-                        ),
-                        tbody({}, rows),
+                        th({}, "Destination"),
+                        th({}, "Rate card"),
+                        [th({"class": "num"}, c) for c in LANDED_COLUMNS],
                     ),
+                    rows,
                 ),
             )
         )
@@ -3177,36 +2988,26 @@ def section_border_rules(data: Data) -> Html:
                 td({}, row["rule"]),
                 td({"class": "num"}, limit),
                 td({}, row["basis"]),
-                td(
-                    {"class": status_class(row["status"])},
-                    STATUS_LABEL[as_status(row["status"])],
-                ),
+                status_cell(row),
                 td({}, source_link(row)),
                 td({}, row["question"]),
                 td({}, row["notes"]),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
+    return scroll_table(
+        tr(
             {},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Place"),
-                    th({}, "Category"),
-                    th({}, "Duty or tax at the border"),
-                    th({"class": "num"}, "Above"),
-                    th({}, "Value tested"),
-                    th({}, "Status"),
-                    th({}, "Source"),
-                    th({}, "Question"),
-                    th({}, "Notes"),
-                ),
-            ),
-            tbody({}, rows),
+            th({}, "Place"),
+            th({}, "Category"),
+            th({}, "Duty or tax at the border"),
+            th({"class": "num"}, "Above"),
+            th({}, "Value tested"),
+            th({}, "Status"),
+            th({}, "Source"),
+            th({}, "Question"),
+            th({}, "Notes"),
         ),
+        rows,
     )
 
 
@@ -3239,10 +3040,7 @@ def section_carriers(data: Data) -> Html:
             td({}, s["ddp"]),
             td({"class": "num"}, s["volumetric_divisor"]),
             td({"class": "num"}, s["weight_step_kg"]),
-            td(
-                {"class": status_class(s["status"])},
-                STATUS_LABEL[as_status(s["status"])],
-            ),
+            status_cell(s),
             td({}, source_link(s), div({"class": "via"}, s["research_ref"])),
             td({}, s["question"]),
             td({}, s["notes"]),
@@ -3252,48 +3050,34 @@ def section_carriers(data: Data) -> Html:
     return section(
         {},
         h2({"id": "carriers"}, "Providers and services"),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Id"),
-                        th({}, "Provider"),
-                        th({}, "Kind"),
-                        th({}, "Our contact"),
-                        th({}, "Notes"),
-                    ),
-                ),
-                tbody({}, provider_rows),
+                th({}, "Id"),
+                th({}, "Provider"),
+                th({}, "Kind"),
+                th({}, "Our contact"),
+                th({}, "Notes"),
             ),
+            provider_rows,
         ),
         h3({}, "Services"),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Id"),
-                        th({}, "Service"),
-                        th({}, "Origin"),
-                        th({}, "Tier"),
-                        th({}, "DDP"),
-                        th({"class": "num"}, "Divisor"),
-                        th({"class": "num"}, "Step kg"),
-                        th({}, "Status"),
-                        th({}, "Source"),
-                        th({}, "Question"),
-                        th({}, "Notes"),
-                    ),
-                ),
-                tbody({}, service_rows),
+                th({}, "Id"),
+                th({}, "Service"),
+                th({}, "Origin"),
+                th({}, "Tier"),
+                th({}, "DDP"),
+                th({"class": "num"}, "Divisor"),
+                th({"class": "num"}, "Step kg"),
+                th({}, "Status"),
+                th({}, "Source"),
+                th({}, "Question"),
+                th({}, "Notes"),
             ),
+            service_rows,
         ),
     )
 
@@ -3360,19 +3144,19 @@ def section_rate_cards(data: Data) -> Html:
                     span(
                         {"class": "ms"},
                         f"{card['kind']} · {currency} · "
-                        f"{STATUS_LABEL[as_status(card['status'])]}",
+                        f"{STATUS_LABEL[ResearchStatus(card['status'])]}",
                     ),
                 ),
                 div(
                     {"style": "padding:8px 10px"},
                     p(
                         {},
-                        chip(as_status(card["status"])),
+                        chip(ResearchStatus(card["status"])),
                         (
                             f" Valid {date_text(card['effective_from']) or '?'} to "
                             f"{date_text(card['effective_to']) or 'open'}. "
                             f"{offer_text(card)} "
-                            f"Fuel: {FUEL_TEXT[fuel_of(card)]}. "
+                            f"Fuel: {FUEL_TEXT[CardFuel(card['fuel'])]}. "
                             f"VAT: {VAT_TEXT[vat_of(card)]}. "
                         ),
                         source_link(card),
@@ -3381,35 +3165,21 @@ def section_rate_cards(data: Data) -> Html:
                     ),
                     p({"class": "muted"}, card["notes"]) if card["notes"] else None,
                 ),
-                div(
-                    {"class": "scroll"},
-                    table(
+                scroll_table(
+                    tr(
                         {},
-                        thead(
-                            {},
-                            tr(
-                                {},
-                                th({"class": "num"}, currency),
-                                [th({"class": "num"}, f"zone {z}") for z in zones],
-                            ),
-                        ),
-                        tbody({}, rows),
+                        th({"class": "num"}, currency),
+                        [th({"class": "num"}, f"zone {z}") for z in zones],
                     ),
+                    rows,
                 ),
-                div(
-                    {"class": "scroll"},
-                    table(
-                        {},
-                        thead({}, tr({}, th({}, "Zone"), th({}, "Destinations"))),
-                        tbody({}, zone_rows),
-                    ),
-                ),
+                scroll_table(tr({}, th({}, "Zone"), th({}, "Destinations")), zone_rows),
                 ul(
                     {"class": "muted"},
                     [
                         li(
                             {},
-                            chip(as_status(row["status"])),
+                            chip(ResearchStatus(row["status"])),
                             f" {row['destination']} → zone {row['zone']}",
                             f": {row['notes']}" if row["notes"] else "",
                         )
@@ -3460,10 +3230,7 @@ def section_surcharges(data: Data) -> Html:
                 td({}, s["destinations"]),
                 td({}, s["fuel_applies"]),
                 td({}, s["applies_when"]),
-                td(
-                    {"class": status_class(s["status"])},
-                    STATUS_LABEL[as_status(s["status"])],
-                ),
+                status_cell(s),
                 td({}, source_link(s)),
                 td({}, s["question"]),
                 td({}, s["notes"]),
@@ -3472,31 +3239,24 @@ def section_surcharges(data: Data) -> Html:
     return section(
         {},
         h2({"id": "surcharges"}, "Surcharges"),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Service"),
-                        th({}, "Rate card"),
-                        th({}, "Surcharge"),
-                        th({}, "Basis"),
-                        th({"class": "num"}, "Amount"),
-                        th({}, "Charged"),
-                        th({}, "Destinations"),
-                        th({}, "Fuel on it"),
-                        th({}, "When"),
-                        th({}, "Status"),
-                        th({}, "Source"),
-                        th({}, "Question"),
-                        th({}, "Notes"),
-                    ),
-                ),
-                tbody({}, rows),
+                th({}, "Service"),
+                th({}, "Rate card"),
+                th({}, "Surcharge"),
+                th({}, "Basis"),
+                th({"class": "num"}, "Amount"),
+                th({}, "Charged"),
+                th({}, "Destinations"),
+                th({}, "Fuel on it"),
+                th({}, "When"),
+                th({}, "Status"),
+                th({}, "Source"),
+                th({}, "Question"),
+                th({}, "Notes"),
             ),
+            rows,
         ),
     )
 
@@ -3519,7 +3279,7 @@ def section_transit(data: Data) -> Html:
             if row is None:
                 cells.append(td({"class": "num"}, ""))
                 continue
-            label = STATUS_LABEL[as_status(row["status"])]
+            label = STATUS_LABEL[ResearchStatus(row["status"])]
             hover = f"{label}. {row['source']}. {row['notes']}".strip()
             cells.append(
                 td(
@@ -3534,10 +3294,7 @@ def section_transit(data: Data) -> Html:
             td({}, r["service"]),
             td({}, r["category"]),
             td({}, r["rule"]),
-            td(
-                {"class": status_class(r["status"])},
-                STATUS_LABEL[as_status(r["status"])],
-            ),
+            status_cell(r),
             td({}, r["notes"]),
             td({}, r["research_ref"]),
         )
@@ -3551,40 +3308,22 @@ def section_transit(data: Data) -> Html:
             "Business days door to door from HCMC or Hanoi. Destinations are "
             "countries or research regions (see groups.csv).",
         ),
-        div(
-            {"class": "scroll"},
-            table(
-                {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Destination"),
-                        [th({"class": "num"}, s) for s in services],
-                    ),
-                ),
-                tbody({}, rows),
-            ),
+        scroll_table(
+            tr({}, th({}, "Destination"), [th({"class": "num"}, s) for s in services]),
+            rows,
         ),
         h3({}, "Restrictions per product category"),
-        div(
-            {"class": "scroll"},
-            table(
+        scroll_table(
+            tr(
                 {},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Service"),
-                        th({}, "Category"),
-                        th({}, "Rule"),
-                        th({}, "Status"),
-                        th({}, "Notes"),
-                        th({}, "Source"),
-                    ),
-                ),
-                tbody({}, restriction_rows),
+                th({}, "Service"),
+                th({}, "Category"),
+                th({}, "Rule"),
+                th({}, "Status"),
+                th({}, "Notes"),
+                th({}, "Source"),
             ),
+            restriction_rows,
         ),
     )
 
@@ -3608,25 +3347,18 @@ def section_all_countries(data: Data) -> Html:
         details(
             {"id": "countries"},
             summary({}, f"All {len(rows)} countries (ISO 3166-1)"),
-            div(
-                {"class": "scroll"},
-                table(
+            scroll_table(
+                tr(
                     {},
-                    thead(
-                        {},
-                        tr(
-                            {},
-                            th({}, "ISO2"),
-                            th({}, "ISO3"),
-                            th({}, "Name"),
-                            th({}, "Region"),
-                            th({}, "Currency"),
-                            th({}, "Status"),
-                            th({}, "Note"),
-                        ),
-                    ),
-                    tbody({}, rows),
+                    th({}, "ISO2"),
+                    th({}, "ISO3"),
+                    th({}, "Name"),
+                    th({}, "Region"),
+                    th({}, "Currency"),
+                    th({}, "Status"),
+                    th({}, "Note"),
                 ),
+                rows,
             ),
         ),
     )
@@ -3697,7 +3429,7 @@ def build_html(data: Data, today: date) -> str:
 # ---------------------------------------------------------------- workbook
 
 
-def fill(status: Status) -> PatternFill:
+def fill(status: ResearchStatus) -> PatternFill:
     return PatternFill(
         start_color=STATUS_FILL[status],
         end_color=STATUS_FILL[status],
@@ -3707,8 +3439,7 @@ def fill(status: Status) -> PatternFill:
 
 def write_raw(sheet: Worksheet, columns: Sequence[str], rows: Table) -> None:
     sheet.append(list(columns))
-    for cell in sheet[1]:
-        cell.font = Font(bold=True)
+    bold_row(sheet, 1)
     for row in rows:
         sheet.append([row[c] for c in columns])
     sheet.freeze_panes = "A2"
@@ -3717,8 +3448,8 @@ def write_raw(sheet: Worksheet, columns: Sequence[str], rows: Table) -> None:
         for r in range(2, len(rows) + 2):
             cell = sheet.cell(row=r, column=index)
             value = str(cell.value or "")
-            if value in STATUSES:
-                cell.fill = fill(as_status(value))
+            if value in ResearchStatus:
+                cell.fill = fill(ResearchStatus(value))
     for i, column in enumerate(columns, start=1):
         width = (
             14
@@ -3765,7 +3496,7 @@ def sheet_readme(book: Workbook, today: date) -> None:
     )
     sheet.append([])
     sheet.append(["Status", "Meaning"])
-    for status in STATUSES:
+    for status in ResearchStatus:
         sheet.append([status, STATUS_LABEL[status]])
         sheet.cell(row=sheet.max_row, column=1).fill = fill(status)
     sheet.column_dimensions["A"].width = 20
@@ -3796,7 +3527,7 @@ def sheet_overview(book: Workbook, data: Data) -> None:
             resolved = overview_fact(facts, topic)
             if resolved is None:
                 continue
-            status = as_status(resolved.fact["status"])
+            status = ResearchStatus(resolved.fact["status"])
             value = resolved.fact["value"] or STATUS_LABEL[status]
             cell = sheet.cell(row=r, column=j, value=value)
             cell.fill = fill(status)
@@ -3862,7 +3593,9 @@ def sheet_todo(book: Workbook, data: Data, today: date) -> None:
         )
         wrap_row(sheet, sheet.max_row)
         if item.overdue:
-            sheet.cell(row=sheet.max_row, column=2).fill = fill("unverified")
+            sheet.cell(row=sheet.max_row, column=2).fill = fill(
+                ResearchStatus.UNVERIFIED
+            )
     sheet.freeze_panes = "D2"
     set_widths(sheet, TODO_WIDTHS)
 
@@ -3905,14 +3638,14 @@ def sheet_prices(book: Workbook, data: Data, today: date) -> None:
         bold_row(sheet, sheet.max_row)
         for country in compare_countries(data):
             values: list[str] = [f"{country['iso2']} {country['name']}"]
-            statuses: list[Status] = []
+            statuses: list[ResearchStatus] = []
             for card in cards:
                 mapping = current_zone(data, card, country["iso2"], today)
                 rate = None
-                status = as_status(card["status"])
+                status = ResearchStatus(card["status"])
                 if mapping is not None:
                     rate = rate_for(data, card["rate_card"], mapping["zone"], weight)
-                    status = worst((status, as_status(mapping["status"])))
+                    status = worst((status, ResearchStatus(mapping["status"])))
                 values.append(usd_text(data.fx, rate, card["currency"]) if rate else "")
                 statuses.append(status)
             sheet.append(values)
@@ -4032,8 +3765,7 @@ def sheet_landed(book: Workbook, data: Data, today: date) -> None:
                         ]
                     )
                     sheet.cell(row=sheet.max_row, column=8).fill = fill(line.status)
-    for j, width in enumerate((10, 10, 12, 30, 24, 10, 12, 14, 16, 80), start=1):
-        sheet.column_dimensions[get_column_letter(j)].width = width
+    set_widths(sheet, (10, 10, 12, 30, 24, 10, 12, 14, 16, 80))
 
 
 def build_xlsx(data: Data, today: date) -> Workbook:
@@ -4078,7 +3810,7 @@ def main(argv: Sequence[str]) -> int:
     data = loaded.data
     errors = loaded.errors
     if not errors:
-        errors = check(data)
+        errors = check(data, loaded.loader_errors)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

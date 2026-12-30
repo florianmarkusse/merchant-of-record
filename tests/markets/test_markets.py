@@ -8,7 +8,6 @@ import random
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from fractions import Fraction
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -84,7 +83,7 @@ def test_a_rate_that_does_not_parse_names_its_column() -> None:
     row = SG_GST.replace("percent,9,", "percent,nine,", 1)
     errors = parse(market_texts(row))
     assert errors == [
-        SourceError("landed_rates", 2, "rate_percent 'nine' is not a decimal number")
+        SourceError("landed_rates", 2, "not a decimal number - at `$.rate_percent`")
     ]
 
 
@@ -236,6 +235,30 @@ def test_editing_one_rate_changes_the_hash_and_reports_one_line(
         assert len(report) == 1
 
 
+def test_a_changed_live_route_service_changes_the_hash() -> None:
+    services = (
+        "dhl_a,dhl,DHL A,VN,express,yes,5000,0.5,70,verified,DHL,,,,,2026-11-06,,\n"
+        "dhl_b,dhl,DHL B,VN,express,yes,5000,0.5,70,verified,DHL,,,,,2026-11-06,,\n"
+    )
+    base = market_texts(SG_GST)
+    base["services"] += services
+    before = _market(
+        base
+        | {
+            "shipping_routes": base["shipping_routes"]
+            + "SG,dhl_a,,carrier_api,agreed,\n"
+        }
+    )
+    after = _market(
+        base
+        | {
+            "shipping_routes": base["shipping_routes"]
+            + "SG,dhl_b,,carrier_api,agreed,\n"
+        }
+    )
+    assert content_sha256(after) != content_sha256(before)
+
+
 def test_a_return_window_of_no_days_or_nowhere_is_refused() -> None:
     texts = market_texts(SG_GST)
     header = texts["return_windows"]
@@ -334,10 +357,6 @@ def test_a_rate_entered_ahead_takes_over_on_its_date() -> None:
 
     assert seller_rate(date(2026, 12, 31)) == Fraction(9, 100)
     assert seller_rate(date(2027, 1, 1)) == Fraction(10, 100)
-
-
-def test_the_paths_point_at_the_repository() -> None:
-    assert MARKETS_DIR == Path(__file__).resolve().parents[2] / "docs" / "markets"
 
 
 def test_a_new_limit_entered_ahead_replaces_the_old_band_on_its_date() -> None:

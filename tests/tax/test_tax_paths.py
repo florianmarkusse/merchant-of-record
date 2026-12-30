@@ -88,15 +88,6 @@ def test_a_registration_applies_only_from_its_date() -> None:
     assert isinstance(paths.indirect_tax, NotDue)
 
 
-def test_the_limit_itself_is_inside_an_up_to_band_and_a_cent_more_is_not() -> None:
-    at_limit = _paths(_market(), CountryCode("SG"), _sgd(40000))
-    above = _paths(_market(), CountryCode("SG"), _sgd(40001))
-    assert isinstance(at_limit.indirect_tax, NotDue)
-    assert at_limit.indirect_tax.reason == "not_registered"  # inside the band
-    assert isinstance(above.indirect_tax, BorderPaid)
-    assert anything_at_border(above)
-
-
 def test_vat_and_duty_are_decided_separately() -> None:
     paths = _paths(
         _market(), CountryCode("TH"), OrderValue(Money(1000, Currency.USD), None)
@@ -151,15 +142,20 @@ def test_every_sg_order_takes_exactly_the_band_its_value_falls_in(minor: int) ->
         assert paths.indirect_tax.reason == "not_registered"
     else:
         assert isinstance(paths.indirect_tax, BorderPaid)
+        assert anything_at_border(paths)
 
 
 # --- rates per HS code ----------------------------------------------------------
 
 
 def _duty_rate(
-    hs_code: HsCode | None, origin: CountryCode, met: frozenset[PreferenceCondition]
+    hs_code: HsCode | None,
+    origin: CountryCode,
+    met: frozenset[PreferenceCondition],
+    *,
+    hs_rows: str = TH_HS,
 ):
-    market = _market(hs_rows=TH_HS)
+    market = _market(hs_rows=hs_rows)
     paths = _paths(
         market, CountryCode("TH"), OrderValue(Money(5000, Currency.USD), None)
     )
@@ -193,15 +189,11 @@ def test_an_agreement_applies_only_when_every_condition_is_met() -> None:
 
 def test_an_unconfirmed_agreement_rate_is_reported_not_applied() -> None:
     weak = TH_HS.replace("0,,secondary,ASEAN", "0,,unverified,ASEAN")
-    market = _market(hs_rows=weak)
-    paths = _paths(
-        market, CountryCode("TH"), OrderValue(Money(5000, Currency.USD), None)
-    )
-    assert isinstance(paths.duty, BorderPaid)
-    everything = frozenset(PreferenceCondition)
-    line = Line(HsCode("610910"), CountryCode("VN"), everything)
-    found = line_rate(
-        market, CountryCode("TH"), Charge.DUTY, line, paths.duty.rate, ON, None
+    found = _duty_rate(
+        HsCode("610910"),
+        CountryCode("VN"),
+        frozenset(PreferenceCondition),
+        hs_rows=weak,
     )
     assert isinstance(found, Found) and found.rate == Fraction(28, 100)
     assert found.missed[0].unconfirmed
@@ -239,14 +231,8 @@ def test_vat_without_an_hs_rate_takes_the_band_rows_rate() -> None:
 
 def test_an_unconfirmed_standard_hs_rate_is_not_used() -> None:
     weak = TH_HS.replace("6109,duty,,,,30,,secondary", "6109,duty,,,,30,,estimate")
-    market = _market(hs_rows=weak)
-    paths = _paths(
-        market, CountryCode("TH"), OrderValue(Money(5000, Currency.USD), None)
-    )
-    assert isinstance(paths.duty, BorderPaid)
-    line = Line(HsCode("610910"), CountryCode("CN"), frozenset())
-    assert line_rate(
-        market, CountryCode("TH"), Charge.DUTY, line, paths.duty.rate, ON, None
+    assert _duty_rate(
+        HsCode("610910"), CountryCode("CN"), frozenset(), hs_rows=weak
     ) == RateNotConfirmed(3)
 
 

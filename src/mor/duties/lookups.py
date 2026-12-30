@@ -49,8 +49,8 @@ from mor.ids import (
     MarketLoadId,
     new_uuid7,
 )
-from mor.markets.records import Charge, MarketSet
-from mor.markets.store import latest_load, read_market
+from mor.markets.records import Charge
+from mor.markets.store import load_in_force
 from mor.messaging.facts import (
     DutyRateDisagreedV1,
     DutyRateFoundV1,
@@ -382,19 +382,6 @@ async def _set_state(
     )
 
 
-@dataclass(frozen=True)
-class _MarketInForce:
-    load_id: MarketLoadId
-    market: MarketSet
-
-
-async def _market_in_force(conn: Connection) -> _MarketInForce | None:
-    load = await latest_load(conn)
-    if load is None:
-        return None
-    return _MarketInForce(load.id, await read_market(conn, load.id))
-
-
 async def _store_answers(
     conn: Connection,
     lookup: _LookupRow,
@@ -404,7 +391,7 @@ async def _store_answers(
 ) -> None:
     """Each charge's answer next to our own standard row in the load in
     force, and a `duty_rate_disagreed` where both are rates and differ."""
-    in_force = await _market_in_force(conn)
+    in_force = await load_in_force(conn)
     line = Line(lookup.hs_code, lookup.origin, frozenset())
     for rate in rates.rates:
         load_id: MarketLoadId | None = None
@@ -544,7 +531,7 @@ class _VendorAnswerRow:
     own_rate_denominator: int | None
     own_line_no: int | None
     answered_at: datetime
-    comparison: str
+    comparison: Comparison
 
 
 async def vendor_answers(conn: Connection, limit: int) -> list[AnswerRow]:
@@ -592,16 +579,8 @@ async def vendor_answers(conn: Connection, limit: int) -> list[AnswerRow]:
                 note=row.note,
                 own_rate=_fraction(row.own_rate_numerator, row.own_rate_denominator),
                 own_line_no=row.own_line_no,
-                comparison=_comparison(row.comparison),
+                comparison=row.comparison,
                 answered_at=row.answered_at,
             )
         )
     return rows
-
-
-def _comparison(text: str) -> Comparison:
-    match text:
-        case "differs" | "not_a_rate" | "own_none" | "agrees":
-            return text
-        case _:
-            raise AssertionError(f"comparison {text!r} from our own query")

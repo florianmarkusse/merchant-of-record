@@ -38,8 +38,8 @@ from mor.markets.records import (
     MarketSet,
     Percent,
     PreferenceCondition,
-    Scope,
 )
+from mor.markets.rules import places_of
 
 
 @dataclass(frozen=True)
@@ -250,11 +250,7 @@ def _matching_rows(
     is the line's or any, in force on `on`; the destination's own rows, or
     else its groups'."""
     assert line.hs_code is not None
-    places: list[Scope] = [Scope(destination, None)]
-    for group in market.groups:
-        if destination in group.members:
-            places.append(Scope(None, group.code))
-    for place in places:
+    for place in places_of(market, destination):
         found: list[HsRate] = []
         for row in market.hs_rates:
             if (
@@ -279,10 +275,7 @@ def _latest_per_key(rows: list[HsRate]) -> list[HsRate]:
         current = latest.get(key)
         if current is None or _started(row) > _started(current):
             latest[key] = row
-    kept: list[HsRate] = []
-    for row in latest.values():
-        kept.append(row)
-    return kept
+    return list(latest.values())
 
 
 def _started(row: HsRate) -> date:

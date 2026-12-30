@@ -740,7 +740,28 @@ async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
             {"load_id": load_id},
         )
         duty_sources = await cur.fetchall()
-    shipping = await _read_shipping(conn, load_id)
+    async with conn.cursor(row_factory=class_row(RateCard)) as cur:
+        await cur.execute(
+            "SELECT code, service, currency, effective_from, effective_to, fuel,"
+            " status, source FROM rate_card WHERE load_id = %(load_id)s ORDER BY code",
+            {"load_id": load_id},
+        )
+        cards = await cur.fetchall()
+    async with conn.cursor(row_factory=class_row(CardZone)) as cur:
+        await cur.execute(
+            "SELECT rate_card, destination_iso2 AS destination, zone, status"
+            " FROM rate_card_zone WHERE load_id = %(load_id)s"
+            " ORDER BY rate_card, destination_iso2",
+            {"load_id": load_id},
+        )
+        zones = await cur.fetchall()
+    async with conn.cursor(row_factory=class_row(ServiceRestriction)) as cur:
+        await cur.execute(
+            "SELECT service, category, rule, status FROM service_restriction"
+            " WHERE load_id = %(load_id)s ORDER BY service, category",
+            {"load_id": load_id},
+        )
+        restrictions = await cur.fetchall()
     return MarketSet(
         categories=tuple(categories),
         countries=tuple(countries),
@@ -750,15 +771,15 @@ async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
         fx_rates=await read_fx_rates(conn, load_id),
         hs_rates=await _read_hs_rates(conn, load_id),
         duty_sources=tuple(duty_sources),
-        services=shipping.services,
-        rate_cards=shipping.rate_cards,
-        zones=shipping.zones,
-        rates=shipping.rates,
-        surcharges=shipping.surcharges,
-        transit=shipping.transit,
-        restrictions=shipping.restrictions,
-        routes=shipping.routes,
-        fees=shipping.fees,
+        services=await _read_services(conn, load_id),
+        rate_cards=tuple(cards),
+        zones=tuple(zones),
+        rates=await _read_card_rates(conn, load_id),
+        surcharges=await _read_surcharges(conn, load_id),
+        transit=await _read_transit(conn, load_id),
+        restrictions=tuple(restrictions),
+        routes=await _read_routes(conn, load_id),
+        fees=await _read_fees(conn, load_id),
         return_windows=await _read_return_windows(conn, load_id),
         undeliverable=await _read_undeliverable(conn, load_id),
         return_services=await _read_return_services(conn, load_id),
@@ -991,55 +1012,6 @@ async def _read_hs_rates(conn: Connection, load_id: MarketLoadId) -> tuple[HsRat
 
 
 # --- shipping -----------------------------------------------------------------
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Shipping:
-    services: tuple[Service, ...]
-    rate_cards: tuple[RateCard, ...]
-    zones: tuple[CardZone, ...]
-    rates: tuple[CardRate, ...]
-    surcharges: tuple[Surcharge, ...]
-    transit: tuple[Transit, ...]
-    restrictions: tuple[ServiceRestriction, ...]
-    routes: tuple[ShippingRoute, ...]
-    fees: tuple[FeeRule, ...]
-
-
-async def _read_shipping(conn: Connection, load_id: MarketLoadId) -> _Shipping:
-    async with conn.cursor(row_factory=class_row(RateCard)) as cur:
-        await cur.execute(
-            "SELECT code, service, currency, effective_from, effective_to, fuel,"
-            " status, source FROM rate_card WHERE load_id = %(load_id)s ORDER BY code",
-            {"load_id": load_id},
-        )
-        cards = await cur.fetchall()
-    async with conn.cursor(row_factory=class_row(CardZone)) as cur:
-        await cur.execute(
-            "SELECT rate_card, destination_iso2 AS destination, zone, status"
-            " FROM rate_card_zone WHERE load_id = %(load_id)s"
-            " ORDER BY rate_card, destination_iso2",
-            {"load_id": load_id},
-        )
-        zones = await cur.fetchall()
-    async with conn.cursor(row_factory=class_row(ServiceRestriction)) as cur:
-        await cur.execute(
-            "SELECT service, category, rule, status FROM service_restriction"
-            " WHERE load_id = %(load_id)s ORDER BY service, category",
-            {"load_id": load_id},
-        )
-        restrictions = await cur.fetchall()
-    return _Shipping(
-        services=await _read_services(conn, load_id),
-        rate_cards=tuple(cards),
-        zones=tuple(zones),
-        rates=await _read_card_rates(conn, load_id),
-        surcharges=await _read_surcharges(conn, load_id),
-        transit=await _read_transit(conn, load_id),
-        restrictions=tuple(restrictions),
-        routes=await _read_routes(conn, load_id),
-        fees=await _read_fees(conn, load_id),
-    )
 
 
 @dataclass(frozen=True, kw_only=True)

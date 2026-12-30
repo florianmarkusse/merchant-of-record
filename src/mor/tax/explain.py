@@ -109,11 +109,11 @@ class OwnData:
 class ChargeRow:
     charge: Charge
     collected: str  # "at the border, on every order", "not due: …"
-    rate: str | None  # "25% of the price with fees + freight"; None: none yet
-    says: str | None  # who said so
-    own: OwnData | None  # None: the rate is ours, or there is none
-    problem: str | None  # why there is no usable rate yet
-    missed: tuple[str, ...]  # trade agreements not applied, and why
+    rate: str | None = None  # "25% of the price with fees + freight"; None: none yet
+    says: str | None = None  # who said so
+    own: OwnData | None = None  # None: the rate is ours, or there is none
+    problem: str | None = None  # why there is no usable rate yet
+    missed: tuple[str, ...] = ()  # trade agreements not applied, and why
 
 
 @dataclass(frozen=True)
@@ -171,7 +171,6 @@ def explain(
             )
         case TaxPaths():
             pass
-    line = Line(check.hs_code, check.origin, frozenset())
     asks: list[DutyVendorName] = []
     rows: list[DataRow] = []
     charges: list[ChargeRow] = []
@@ -188,7 +187,6 @@ def explain(
                     Charge.IMPORT_TAX,
                     collected,
                     row,
-                    line,
                     on,
                     lookup,
                     asks,
@@ -196,15 +194,13 @@ def explain(
                 )
             )
         case BorderPaid(rate=row):
-            collected = f"at the border, {_band_text(row)}"
             charges.append(
                 _charge(
                     market,
                     check,
                     Charge.IMPORT_TAX,
-                    collected,
+                    f"at the border, {_band_text(row)}",
                     row,
-                    line,
                     on,
                     lookup,
                     asks,
@@ -215,15 +211,18 @@ def explain(
             if row is not None:
                 rows.append(_row_text(row))
             charges.append(
-                _not_due(
-                    Charge.IMPORT_TAX,
-                    "not due: ours to collect on this order, but we are not"
+                ChargeRow(
+                    charge=Charge.IMPORT_TAX,
+                    collected="not due: ours to collect on this order, but we are not"
                     " registered there yet",
                 )
             )
         case NotDue():
             charges.append(
-                _not_due(Charge.IMPORT_TAX, "not due: no band covers this value")
+                ChargeRow(
+                    charge=Charge.IMPORT_TAX,
+                    collected="not due: no band covers this value",
+                )
             )
     match paths.duty:
         case BorderPaid(rate=row):
@@ -236,7 +235,6 @@ def explain(
                         Charge.DUTY,
                         collected,
                         row,
-                        line,
                         on,
                         lookup,
                         asks,
@@ -251,13 +249,15 @@ def explain(
                         collected=collected,
                         rate=value_text(row.amount),
                         says="the country's flat amount",
-                        own=None,
-                        problem=None,
-                        missed=(),
                     )
                 )
         case NotDue():
-            charges.append(_not_due(Charge.DUTY, "not due: no band covers this value"))
+            charges.append(
+                ChargeRow(
+                    charge=Charge.DUTY,
+                    collected="not due: no band covers this value",
+                )
+            )
     for row in paths.other_border:
         rows.append(_row_text(row))
         charges.append(
@@ -266,9 +266,6 @@ def explain(
                 collected=f"at the border, {_band_text(row)}",
                 rate=value_text(row.amount),
                 says="the country's rule",
-                own=None,
-                problem=None,
-                missed=(),
             )
         )
     summary: list[str] = []
@@ -304,18 +301,6 @@ def explain(
 
 def _only(sentence: str) -> Explained:
     return Explained(summary=(sentence,), charges=(), rows=(), ask_vendor=None)
-
-
-def _not_due(charge: Charge, why: str) -> ChargeRow:
-    return ChargeRow(
-        charge=charge,
-        collected=why,
-        rate=None,
-        says=None,
-        own=None,
-        problem=None,
-        missed=(),
-    )
 
 
 def _country_name(market: MarketSet, iso2: CountryCode) -> str:
@@ -375,7 +360,6 @@ def _charge(
     charge: Charge,
     collected: str,
     band_row: LandedRate,
-    line: Line,
     on: date,
     lookup: VendorLookup | None,
     asks: list[DutyVendorName],
@@ -387,11 +371,11 @@ def _charge(
     assert isinstance(band_row.amount, Percent)
     base = BASE_WORDS[band_row.amount.base]
     product = f"HS {check.hs_code} made in {check.origin}"
+    line = Line(check.hs_code, check.origin, frozenset())
     result = line_rate(market, check.country, charge, line, band_row, on, lookup)
     match result:
         case Found(rate=rate, source=source, missed=missed):
-            rate_text = f"{percent_text(rate)} of {base}"
-            missed_text = _missed_text(missed, base, rows)
+            own: OwnData | None = None
             match source:
                 case FromHsRow(row=row):
                     rows.append(
@@ -401,25 +385,9 @@ def _charge(
                             row.status.value,
                         )
                     )
-                    return ChargeRow(
-                        charge=charge,
-                        collected=collected,
-                        rate=rate_text,
-                        says=f"our own row for HS {row.hs_prefix}",
-                        own=None,
-                        problem=None,
-                        missed=missed_text,
-                    )
+                    says = f"our own row for HS {row.hs_prefix}"
                 case FromBandRow():
-                    return ChargeRow(
-                        charge=charge,
-                        collected=collected,
-                        rate=rate_text,
-                        says="the country's standard rate",
-                        own=None,
-                        problem=None,
-                        missed=missed_text,
-                    )
+                    says = "the country's standard rate"
                 case FromVendor(vendor=vendor, answer=answer):
                     rows.append(
                         DataRow(
@@ -429,73 +397,44 @@ def _charge(
                             None,
                         )
                     )
+                    says = f"{vendor}, for {product}"
                     own = _own_data(answer.rate, answer.own_rate, answer.own_line_no)
-                    return ChargeRow(
-                        charge=charge,
-                        collected=collected,
-                        rate=rate_text,
-                        says=f"{vendor}, for {product}",
-                        own=own,
-                        problem=None,
-                        missed=missed_text,
-                    )
-        case RateNeeded(reason=reason):
-            if reason == "no_hs_code":
-                problem = "enter the HS code"
-            else:
-                problem = (
-                    f"we have no rate for {product}; a quote is refused until"
-                    " one exists"
-                )
-            return _no_rate(charge, collected, base, problem)
-        case RateNotConfirmed(line_no=line_no):
-            return _no_rate(
-                charge,
-                collected,
-                base,
-                f"our rate is not confirmed yet (hs_rates.csv line {line_no})",
+            return ChargeRow(
+                charge=charge,
+                collected=collected,
+                rate=f"{percent_text(rate)} of {base}",
+                says=says,
+                own=own,
+                missed=_missed_text(missed, rows),
             )
+        case RateNeeded(reason="no_hs_code"):
+            problem = "enter the HS code"
+        case RateNeeded():
+            problem = (
+                f"we have no rate for {product}; a quote is refused until one exists"
+            )
+        case RateNotConfirmed(line_no=line_no):
+            problem = f"our rate is not confirmed yet (hs_rates.csv line {line_no})"
         case AskVendor(vendor=vendor):
             if vendor not in asks:
                 asks.append(vendor)
-            return _no_rate(
-                charge,
-                collected,
-                base,
-                f"{vendor} has not been asked about {product} yet",
-            )
+            problem = f"{vendor} has not been asked about {product} yet"
         case VendorWaiting():
-            return _no_rate(
-                charge,
-                collected,
-                base,
-                f"asked about {product}; waiting for the answer",
-            )
+            problem = f"asked about {product}; waiting for the answer"
         case VendorUnknownCode():
-            return _no_rate(
-                charge,
-                collected,
-                base,
-                f"the vendor does not know {product}; a quote is refused",
-            )
+            problem = f"the vendor does not know {product}; a quote is refused"
         case VendorNeedsPerson(reason=reason, detail=detail):
-            return _no_rate(charge, collected, base, _needs_person_text(reason, detail))
-
-
-def _no_rate(charge: Charge, collected: str, base: str, problem: str) -> ChargeRow:
+            problem = _needs_person_text(reason, detail)
     return ChargeRow(
         charge=charge,
         collected=collected,
         rate=f"? of {base}",
-        says=None,
-        own=None,
         problem=problem,
-        missed=(),
     )
 
 
 def _missed_text(
-    missed: tuple[MissedPreference, ...], base: str, rows: list[DataRow]
+    missed: tuple[MissedPreference, ...], rows: list[DataRow]
 ) -> tuple[str, ...]:
     said: list[str] = []
     for miss in missed:

@@ -615,15 +615,7 @@ BASE_WORDS: Final = MappingProxyType[Base, str](
 def percent_text(rate: Fraction) -> str:
     """12.5% from Fraction(1, 8); exact rates that are not a short decimal
     are written as a fraction of a percent."""
-    percent = rate * 100
-    if percent.denominator == 1:
-        return f"{percent.numerator}%"
-    for places in range(1, 5):
-        scaled = percent * 10**places
-        if scaled.denominator == 1:
-            whole, rest = divmod(scaled.numerator, 10**places)
-            return f"{whole}.{rest:0{places}d}%"
-    return f"{percent.numerator}/{percent.denominator}%"
+    return f"{decimal_text(rate * 100)}%"
 
 
 def decimal_text(value: Fraction) -> str:
