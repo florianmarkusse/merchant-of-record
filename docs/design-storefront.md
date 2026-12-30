@@ -892,9 +892,12 @@ contract, per merchant country.
   maintaining a PHP extension for now; an optional extension (e.g. for real-time webhooks
   or storefront links) can be added later.
 
-**Decided for BigCommerce** (docs read 29-Dec-2026). Staff register the app and
-connect each shop by store hash and a sealed [store-level API token](https://docs.bigcommerce.com/developer/docs/overview/api-fundamentals/api-accounts).
-Give Products and Information & Settings read-only access. Magento and BigCommerce
+**Decided for BigCommerce** (docs read 29-Dec-2026, Orders V2 read 30-Dec-2026). Staff
+register the app and connect each shop by store hash and a sealed
+[store-level API token](https://docs.bigcommerce.com/developer/docs/overview/api-fundamentals/api-accounts).
+Give Products and Information & Settings read-only access for catalog sync; a separate
+write token with Orders Modify scope enables `RECORDS_ONLY` order copies (`design-in-shop.md`
+§4, §6). Magento and BigCommerce
 share the registration, connection and rotation steps, the non-expiring credential
 probe and hourly comparison (§2, §5). Each adapter knows how to authenticate its
 own reads. BigCommerce uses `X-Auth-Token` at `https://api.bigcommerce.com/stores/{hash}`.

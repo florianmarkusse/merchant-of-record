@@ -8,25 +8,52 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
+from conventions_core import json_utils
 
 from mor.config import Environment
-from mor.ids import ShopAppId, ShopDomain, ShopItemId, ShopProductId
+from mor.ids import (
+    CountryCode,
+    PublicOrderId,
+    ShopAppId,
+    ShopDomain,
+    ShopItemId,
+    ShopOrderId,
+    ShopProductId,
+    ShopVariantId,
+)
+from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.order_copies.records import Keeping
+from mor.order_copies.settings import keepings_of
 from mor.provider_accounts import ProviderAccountKind
-from mor.shops import registry
+from mor.shops import bigcommerce, registry
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
     CatalogPage,
+    CopyCancelled,
+    CopyLine,
+    CopyRefused,
+    CopyRequest,
     ProductGone,
     RateLimited,
+    ShippingAddress,
+    ShopOrder,
+    ShopOrders,
     ShopPool,
     ShopProduct,
     StaticProbeRequest,
 )
-from mor.shops.records import ShopApp, ShopPlatform, SyncMode, TokenMode
-from mor.vendor_failures import UndecodableBody
+from mor.shops.records import (
+    CopyStock,
+    OrderCopies,
+    ShopApp,
+    ShopPlatform,
+    SyncMode,
+    TokenMode,
+)
+from mor.vendor_failures import OutcomeUnknown, UndecodableBody
 
 
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
@@ -235,5 +262,241 @@ def test_a_store_connects_with_each_weight_unit_it_can_be_set_to(unit: str) -> N
                 random.Random(1),
             )
         assert isinstance(grant, AccessGranted), grant
+
+    asyncio.run(run())
+
+
+def _copy_request() -> CopyRequest:
+    return CopyRequest(
+        reference="copy-ref-1",
+        order_number=PublicOrderId("ord_01test"),
+        ships_to=ShippingAddress(
+            name="Lan Nguyen",
+            line1="12 Orchard Rd",
+            line2="Unit 3",
+            city="Singapore",
+            region=None,
+            postcode="238823",
+            country=CountryCode("SG"),
+        ),
+        lines=(
+            CopyLine(
+                platform_variant_id=ShopVariantId("1"),
+                name="Tee (Star)",
+                quantity=2,
+                unit_price=Money(1234, Currency.SGD),
+                takes_stock=False,
+            ),
+            CopyLine(
+                platform_variant_id=ShopVariantId("2"),
+                name="Cap",
+                quantity=1,
+                unit_price=Money(50000, Currency.VND),
+                takes_stock=False,
+            ),
+        ),
+    )
+
+
+def test_bigcommerce_capabilities_and_keepings() -> None:
+    assert registry.order_copies(ShopPlatform.BIGCOMMERCE, None) == OrderCopies(
+        stock=CopyStock.RECORDS_ONLY, guard=DuplicateGuard.COMPENSABLE
+    )
+    assert registry.has_extension(ShopPlatform.BIGCOMMERCE) is False
+    assert keepings_of(APP) == (Keeping.OURS_ALONE, Keeping.ONCE_CONFIRMED)
+
+
+def test_create_find_and_cancel_order_copy() -> None:
+    async def run() -> None:
+        seen_pages: list[str] = []
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            assert request.headers["X-Auth-Token"] == "write-token"
+            assert request.url.host == "api.bigcommerce.com"
+            if (
+                request.method == "POST"
+                and request.url.path == "/stores/abc123/v2/orders"
+            ):
+                sent = json_utils.object_or_empty(json_utils.loads(request.content))
+                assert sent["status_id"] == 11
+                assert sent["external_id"] == "copy-ref-1"
+                assert sent["external_source"] == "BorderTabby"
+                notes = sent["staff_notes"]
+                assert isinstance(notes, str) and "ord_01test" in notes
+                billing = json_utils.object_or_empty(sent["billing_address"])
+                assert billing["first_name"] == "BorderTabby"
+                assert billing["email"] == bigcommerce.ORDER_EMAIL
+                assert billing["country"] == "Singapore"
+                assert billing["country_iso2"] == "SG"
+                shipping = sent["shipping_addresses"]
+                assert json_utils.is_list(shipping) and len(shipping) == 1
+                ship = json_utils.object_or_empty(shipping[0])
+                assert ship["first_name"] == "Lan"
+                assert ship["last_name"] == "Nguyen"
+                assert ship["email"] == bigcommerce.ORDER_EMAIL
+                assert "phone" not in ship
+                assert sent["products"] == [
+                    {
+                        "name": "Tee (Star)",
+                        "quantity": 2,
+                        "price_ex_tax": "12.34",
+                        "price_inc_tax": "12.34",
+                    },
+                    {
+                        "name": "Cap",
+                        "quantity": 1,
+                        "price_ex_tax": "50000",
+                        "price_inc_tax": "50000",
+                    },
+                ]
+                return httpx2.Response(201, content=json.dumps({"id": 401}).encode())
+            if (
+                request.method == "GET"
+                and request.url.path == "/stores/abc123/v2/orders"
+            ):
+                assert request.url.params["email"] == bigcommerce.ORDER_EMAIL
+                assert request.url.params["sort"] == "id:asc"
+                page = request.url.params["page"]
+                seen_pages.append(page)
+                if page == "1":
+                    filler = [
+                        {"id": i, "external_id": "other", "status_id": 11}
+                        for i in range(1, 248)
+                    ]
+                    filler.extend(
+                        [
+                            {"id": 401, "external_id": "copy-ref-1", "status_id": 11},
+                            {"id": 402, "external_id": "copy-ref-1", "status_id": 5},
+                            {"id": 403, "external_id": "other", "status_id": 11},
+                        ]
+                    )
+                    return _reply(filler)
+                if page == "2":
+                    return _reply(
+                        [{"id": 405, "external_id": "copy-ref-1", "status_id": 11}]
+                    )
+                return httpx2.Response(204)
+            if (
+                request.method == "PUT"
+                and request.url.path == "/stores/abc123/v2/orders/405"
+            ):
+                assert json_utils.loads(request.content) == {"status_id": 5}
+                return _reply({"id": 405, "status_id": 5})
+            if (
+                request.method == "PUT"
+                and request.url.path == "/stores/abc123/v2/orders/999"
+            ):
+                return httpx2.Response(404)
+            raise AssertionError(f"unexpected {request.method} {request.url}")
+
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
+            created = await registry.create_copy(
+                http, Environment.TEST, APP, SHOP, "write-token", _copy_request()
+            )
+            assert created == ShopOrder(ShopOrderId("401"), took_stock=False)
+            found = await registry.find_copies(
+                http, Environment.TEST, APP, SHOP, "write-token", "copy-ref-1"
+            )
+            assert found == ShopOrders(
+                (
+                    ShopOrder(ShopOrderId("401"), took_stock=False),
+                    ShopOrder(ShopOrderId("405"), took_stock=False),
+                )
+            )
+            assert seen_pages == ["1", "2"]
+            assert (
+                await registry.cancel_copy(
+                    http,
+                    Environment.TEST,
+                    APP,
+                    SHOP,
+                    "write-token",
+                    ShopOrderId("405"),
+                    put_back=False,
+                )
+                == CopyCancelled()
+            )
+            assert (
+                await registry.cancel_copy(
+                    http,
+                    Environment.TEST,
+                    APP,
+                    SHOP,
+                    "write-token",
+                    ShopOrderId("999"),
+                    put_back=True,
+                )
+                == CopyCancelled()
+            )
+
+    asyncio.run(run())
+
+
+def test_order_copy_errors_and_empty_find() -> None:
+    async def run() -> None:
+        replies = iter(
+            [
+                httpx2.Response(
+                    400,
+                    content=json.dumps(
+                        [{"status": 400, "message": "bad zip"}]
+                    ).encode(),
+                ),
+                httpx2.Response(403),
+                httpx2.Response(429, headers={"X-Rate-Limit-Time-Reset-Ms": "2500"}),
+                httpx2.Response(500),
+                httpx2.Response(204),
+                httpx2.Response(
+                    422,
+                    content=json.dumps({"title": "cannot cancel"}).encode(),
+                ),
+            ]
+        )
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(lambda _request: next(replies))
+        ) as http:
+            req = _copy_request()
+            assert await registry.create_copy(
+                http, Environment.TEST, APP, SHOP, "write-token", req
+            ) == CopyRefused("bad zip")
+            assert isinstance(
+                await registry.create_copy(
+                    http, Environment.TEST, APP, SHOP, "write-token", req
+                ),
+                AccessRefused,
+            )
+            assert await registry.create_copy(
+                http, Environment.TEST, APP, SHOP, "write-token", req
+            ) == RateLimited(timedelta(seconds=3))
+            assert isinstance(
+                await registry.create_copy(
+                    http, Environment.TEST, APP, SHOP, "write-token", req
+                ),
+                OutcomeUnknown,
+            )
+            assert await registry.find_copies(
+                http, Environment.TEST, APP, SHOP, "write-token", "copy-ref-1"
+            ) == ShopOrders(())
+            assert await registry.cancel_copy(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                "write-token",
+                ShopOrderId("405"),
+                put_back=False,
+            ) == CopyRefused("cannot cancel")
+            assert isinstance(
+                await registry.cancel_copy(
+                    http,
+                    Environment.TEST,
+                    APP,
+                    SHOP,
+                    "write-token",
+                    ShopOrderId("not-a-number"),
+                    put_back=False,
+                ),
+                UndecodableBody,
+            )
 
     asyncio.run(run())

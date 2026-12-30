@@ -1,26 +1,46 @@
-"""BigCommerce store-level read-only API (design-storefront §12)."""
+"""BigCommerce store-level REST API: catalog reads and order copies
+(docs/design-storefront.md §12, docs/design-in-shop.md §4, §6)."""
 
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
+from urllib.parse import quote
 
 import httpx2
+import msgspec
 from conventions_core import json_utils
 
 from mor.catalog.records import VariantDetails
-from mor.ids import LanguageCode, ShopDomain, ShopItemId, ShopProductId, ShopVariantId
+from mor.ids import (
+    CountryCode,
+    LanguageCode,
+    ShopDomain,
+    ShopItemId,
+    ShopOrderId,
+    ShopProductId,
+    ShopVariantId,
+)
+from mor.money.amount import format_major
 from mor.money.currency import Currency
 from mor.shops import reading
 from mor.shops.calling import ill_matched, object_of
 from mor.shops.port import (
     AccessRefused,
+    CancelCopyResult,
     CatalogPage,
+    CopyCancelled,
+    CopyRefused,
+    CopyRequest,
+    CreateCopyResult,
+    FindCopiesResult,
     ListedProduct,
     PageResult,
     ProductGone,
     ProductResult,
     ProfileResult,
     RateLimited,
+    ShopOrder,
+    ShopOrders,
     ShopPool,
     ShopProduct,
     ShopProfile,
@@ -29,6 +49,13 @@ from mor.shops.port import (
 from mor.shops.records import ShopApp
 from mor.vendor_calls import answer_to
 from mor.vendor_failures import CallFailure, Unavailable, UndecodableBody
+
+
+ORDER_EMAIL = "orders@bordertabby.com"
+_AWAITING_FULFILLMENT = 11
+_CANCELLED_STATUS = 5
+_ORDERS_PER_PAGE = 250
+_MAX_FIND_PAGES = 100
 
 
 def _grams_of(unit: str | None) -> Fraction | None:
@@ -349,3 +376,291 @@ async def read_page(
         next_page=str(int(number) + 1) if int(number) < total else None,
         prices_include_tax=config.profile.prices_include_tax,
     )
+
+
+# --- order copies (Orders V2 REST, docs/design-in-shop.md §4, §6) --------------------
+
+
+@dataclass(frozen=True)
+class _PersonName:
+    first: str
+    last: str
+
+
+def _split_name(full_name: str) -> _PersonName:
+    parts = full_name.strip().split(None, 1)
+    if len(parts) == 2:
+        return _PersonName(parts[0], parts[1])
+    if len(parts) == 1:
+        return _PersonName(parts[0], "-")
+    return _PersonName("Buyer", "-")
+
+
+def _country_name(code: CountryCode) -> str:
+    match str(code):
+        case "ID":
+            return "Indonesia"
+        case "MY":
+            return "Malaysia"
+        case "PH":
+            return "Philippines"
+        case "SG":
+            return "Singapore"
+        case "TH":
+            return "Thailand"
+        case "VN":
+            return "Vietnam"
+        case _:
+            return str(code)
+
+
+class _AddressOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    first_name: str
+    last_name: str
+    company: str
+    street_1: str
+    street_2: str
+    city: str
+    state: str
+    zip: str
+    country: str
+    country_iso2: CountryCode
+    email: str
+
+
+class _CustomLineOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """Custom line item: records the merchant's amount without touching store stock."""
+
+    name: str
+    quantity: int
+    price_ex_tax: str
+    price_inc_tax: str
+
+
+class _CreateOrderOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    status: int = msgspec.field(name="status_id")
+    reference: str = msgspec.field(name="external_id")
+    external_source: str
+    staff_notes: str
+    billing_address: _AddressOut
+    shipping_addresses: tuple[_AddressOut, ...]
+    products: tuple[_CustomLineOut, ...]
+
+
+class _CancelOrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    status: int = msgspec.field(name="status_id")
+
+
+def _error_detail(response: httpx2.Response) -> str:
+    try:
+        parsed = json_utils.loads(response.content)
+    except ValueError:
+        return f"status {response.status_code}"
+    if json_utils.is_list(parsed) and parsed:
+        first = json_utils.object_or_empty(parsed[0])
+        message = first.get("message")
+        if isinstance(message, str) and message != "":
+            return message
+    body = json_utils.object_or_empty(parsed)
+    for key in ("title", "message"):
+        value = body.get(key)
+        if isinstance(value, str) and value != "":
+            return value
+    return f"status {response.status_code}"
+
+
+async def _send_orders(
+    http: httpx2.AsyncClient,
+    store: _Store,
+    method: str,
+    path: str,
+    body: bytes | None = None,
+) -> httpx2.Response | AccessRefused | RateLimited | CallFailure:
+    if (
+        re.fullmatch("[a-z0-9]+", store.domain) is None
+        or re.fullmatch("[!-~]+", store.token) is None
+    ):
+        return AccessRefused("invalid store hash or token")
+    headers = {"X-Auth-Token": store.token, "Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = http.build_request(
+        method,
+        f"https://api.bigcommerce.com/stores/{store.domain}/{path}",
+        headers=headers,
+        content=body,
+    )
+    answer = await answer_to(http, store.app.timeout, request)
+    if not isinstance(answer, httpx2.Response):
+        return answer
+    if answer.status_code in (401, 403):
+        return AccessRefused("unauthorized")
+    if answer.status_code == 429:
+        delay = answer.headers.get("X-Rate-Limit-Time-Reset-Ms", "")
+        if re.fullmatch("[0-9]{1,9}", delay):
+            return RateLimited(reading.wait_of(int(delay) / 1000))
+        return RateLimited(reading.retry_after(answer.headers.get("Retry-After")))
+    return answer
+
+
+async def create_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    request: CopyRequest,
+) -> CreateCopyResult:
+    """Create a records-only order copy via BigCommerce Orders V2 (`POST /v2/orders`).
+    Custom line items carry the merchant's exact amounts without altering store stock,
+    and `POST /v2/orders` sends no customer emails."""
+    to = request.ships_to
+    buyer = _split_name(to.name)
+    country = _country_name(to.country)
+    postcode = to.postcode if to.postcode else "-"
+    billing = _AddressOut(
+        first_name="BorderTabby",
+        last_name="-",
+        company="BorderTabby",
+        street_1=to.line1,
+        street_2=to.line2 or "",
+        city=to.city,
+        state=to.region or "",
+        zip=postcode,
+        country=country,
+        country_iso2=to.country,
+        email=ORDER_EMAIL,
+    )
+    shipping = _AddressOut(
+        first_name=buyer.first,
+        last_name=buyer.last,
+        company="",
+        street_1=to.line1,
+        street_2=to.line2 or "",
+        city=to.city,
+        state=to.region or "",
+        zip=postcode,
+        country=country,
+        country_iso2=to.country,
+        email=ORDER_EMAIL,
+    )
+    lines: list[_CustomLineOut] = []
+    for line in request.lines:
+        unit = format_major(line.unit_price)
+        lines.append(
+            _CustomLineOut(
+                name=line.name,
+                quantity=line.quantity,
+                price_ex_tax=unit,
+                price_inc_tax=unit,
+            )
+        )
+    payload = _CreateOrderOut(
+        status=_AWAITING_FULFILLMENT,
+        reference=request.reference,
+        external_source="BorderTabby",
+        staff_notes=f"BorderTabby order {request.order_number}",
+        billing_address=billing,
+        shipping_addresses=(shipping,),
+        products=tuple(lines),
+    )
+    response = await _send_orders(
+        http,
+        _Store(app, shop_domain, write_key),
+        "POST",
+        "v2/orders",
+        msgspec.json.encode(payload),
+    )
+    if not isinstance(response, httpx2.Response):
+        return response
+    if response.status_code in (400, 422):
+        return CopyRefused(_error_detail(response))
+    if response.status_code not in (200, 201):
+        return UndecodableBody(f"status {response.status_code}")
+    body = object_of(response.content)
+    if isinstance(body, UndecodableBody):
+        return body
+    order_id = _identifier(body.get("id"))
+    if order_id is None:
+        return UndecodableBody("order id")
+    return ShopOrder(ShopOrderId(order_id), took_stock=False)
+
+
+async def cancel_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    shop_order_id: ShopOrderId,
+    *,
+    put_back: bool,
+) -> CancelCopyResult:
+    """Cancel an order copy (`PUT /v2/orders/{id}` with `status_id=5`). `put_back` is
+    unused because BigCommerce copies are `RECORDS_ONLY` (custom line items take no
+    stock)."""
+    _ = put_back
+    if re.fullmatch("[1-9][0-9]*", shop_order_id) is None:
+        return UndecodableBody("order id")
+    response = await _send_orders(
+        http,
+        _Store(app, shop_domain, write_key),
+        "PUT",
+        f"v2/orders/{shop_order_id}",
+        msgspec.json.encode(_CancelOrderOut(_CANCELLED_STATUS)),
+    )
+    if not isinstance(response, httpx2.Response):
+        return response
+    if response.status_code in (200, 204, 404):
+        return CopyCancelled()
+    if response.status_code in (400, 422):
+        return CopyRefused(_error_detail(response))
+    return UndecodableBody(f"status {response.status_code}")
+
+
+async def find_copies(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    reference: str,
+) -> FindCopiesResult:
+    """Find non-cancelled copies with `external_id == reference`, oldest first. Filters
+    by our own billing email (`ORDER_EMAIL`) so only our copies are scanned."""
+    store = _Store(app, shop_domain, write_key)
+    encoded_email = quote(ORDER_EMAIL, safe="")
+    matches: list[ShopOrder] = []
+    for page in range(1, _MAX_FIND_PAGES + 1):
+        response = await _send_orders(
+            http,
+            store,
+            "GET",
+            f"v2/orders?email={encoded_email}&sort=id:asc&limit={_ORDERS_PER_PAGE}&page={page}",
+        )
+        if not isinstance(response, httpx2.Response):
+            return response
+        if response.status_code == 204:
+            return ShopOrders(tuple(matches))
+        if response.status_code != 200:
+            return UndecodableBody(f"status {response.status_code}")
+        try:
+            rows = json_utils.loads(response.content)
+        except ValueError as error:
+            return UndecodableBody(f"json: {error}")
+        if not json_utils.is_list(rows):
+            return UndecodableBody("orders list")
+        for item in rows:
+            row = json_utils.object_or_empty(item)
+            order_id = _identifier(row.get("id"))
+            status_id = row.get("status_id")
+            if order_id is None or not reading.is_count(status_id):
+                return UndecodableBody("order row")
+            if row.get("external_id") == reference and status_id != _CANCELLED_STATUS:
+                matches.append(ShopOrder(ShopOrderId(order_id), took_stock=False))
+        if len(rows) < _ORDERS_PER_PAGE:
+            return ShopOrders(tuple(matches))
+    return UndecodableBody("too many order pages")

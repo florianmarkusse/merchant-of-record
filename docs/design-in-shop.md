@@ -5,7 +5,9 @@ shop, when their label is booked, and their pages (§4, `mor.order_copies`); the
 own address (§3, `mor.hosts`); the extension's protocol, on the fake shop (§2,
 `mor.extension`); WooCommerce's extension (`extensions/woocommerce/`) and Magento's
 extension (`extensions/magento/`), both sharing `extensions/php/` and
-`mor.shops.extension_copies`. It adds to
+`mor.shops.extension_copies`; and BigCommerce order copies over Orders V2 REST
+(`mor.shops.bigcommerce`, `RECORDS_ONLY` + `COMPENSABLE`, in-shop checkout deferred like
+Shopify until BigCommerce answers §6). It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
 §1 and §8 (nothing is changed in the shop), §7 (every order from the shop's stock waits)
 and §12 (read-only).
@@ -38,7 +40,7 @@ hosted one, or never opening it, changes nothing in the shop.
 |---|---|---|---|
 | WooCommerce | yes | extension | by the extension |
 | Magento | yes | extension | by the extension |
-| BigCommerce | yes | script and app, ask first (§6) | REST |
+| BigCommerce | yes | held off (§6) | REST (`RECORDS_ONLY`, `COMPENSABLE`) |
 | Shopify | yes | **never**: its terms (S §12) | **never**: the same |
 | Haravan | yes | not known | not known |
 
@@ -346,7 +348,22 @@ Read on 30-Dec-2026.
   pause new payment integrations in the public marketplace, want an app that changes the
   checkout to use its Checkout SDK, and storefront scripts to come through its Scripts API.
   A [merchant of record](https://www.bigcommerce.com/apps/go-global-ecommerce) is listed.
-  Ask whether sending buyers abroad to our checkout is allowed, also from a private app.
+  In-shop checkout is held off like Shopify (`has_extension = False`) until BigCommerce
+  answers whether redirecting buyers abroad to our checkout is allowed (also from a private
+  app) and a test store is available.
+  - **Order copies** are built in `mor.shops.bigcommerce` over Orders V2 REST
+    (`POST /v2/orders`, `PUT /v2/orders/{id}` with `status_id=5`, `GET /v2/orders?email=…`
+    scanning `external_id == reference` and excluding cancelled), with
+    `CopyStock.RECORDS_ONLY` and `DuplicateGuard.COMPENSABLE`:
+    - Custom line items record the merchant's exact amounts without altering store stock
+      (BigCommerce has no per-cancel `put_back` flag and skips stock deduction on catalog
+      items only via the `M-MIG` migration flag). Orders therefore book labels via
+      `once_confirmed` or set-aside stock, never `once_taken`.
+    - `POST /v2/orders` sends no customer emails; billing and shipping both carry our
+      `orders@bordertabby.com` address and no buyer phone number.
+    - Not yet tried on a real BigCommerce store (verify `POST /v2/orders` country/address
+      validation, `GET /v2/orders?email=…` pagination/204, and zero emails once a test
+      store is opened).
 
 **To check in the step that needs it, on a real install:** what an order does to stock on
 each platform, whether it sends emails, and whether the shop's cart blocks let us put our

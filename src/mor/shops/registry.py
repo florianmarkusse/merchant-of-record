@@ -189,7 +189,9 @@ def order_copies(
                 stock=CopyStock.TAKES_STOCK, guard=DuplicateGuard.VENDOR_CONSTRAINT
             )
         case ShopPlatform.BIGCOMMERCE:
-            return None  # not built yet
+            return OrderCopies(
+                stock=CopyStock.RECORDS_ONLY, guard=DuplicateGuard.COMPENSABLE
+            )
 
 
 def has_extension(platform: ShopPlatform) -> bool:
@@ -200,7 +202,7 @@ def has_extension(platform: ShopPlatform) -> bool:
         case ShopPlatform.SHOPIFY:
             return False  # its terms forbid it (docs/design-in-shop.md §1)
         case ShopPlatform.BIGCOMMERCE:
-            return False  # not built yet
+            return False  # held like Shopify until BigCommerce answers (§6)
 
 
 async def create_copy(
@@ -223,7 +225,11 @@ async def create_copy(
             return await woocommerce.create_copy(
                 http, app, shop_domain, write_key, request
             )
-        case ShopPlatform.SHOPIFY | ShopPlatform.BIGCOMMERCE:
+        case ShopPlatform.BIGCOMMERCE:
+            return await bigcommerce.create_copy(
+                http, app, shop_domain, write_key, request
+            )
+        case ShopPlatform.SHOPIFY:
             raise AssertionError(f"{app.platform} takes no orders from us")
 
 
@@ -252,7 +258,11 @@ async def cancel_copy(
             return await woocommerce.cancel_copy(
                 http, app, shop_domain, write_key, shop_order_id, put_back=put_back
             )
-        case ShopPlatform.SHOPIFY | ShopPlatform.BIGCOMMERCE:
+        case ShopPlatform.BIGCOMMERCE:
+            return await bigcommerce.cancel_copy(
+                http, app, shop_domain, write_key, shop_order_id, put_back=put_back
+            )
+        case ShopPlatform.SHOPIFY:
             raise AssertionError(f"{app.platform} takes no orders from us")
 
 
@@ -270,12 +280,11 @@ async def find_copies(
             return await dev_client.find_copies(
                 http, app, shop_domain, write_key, reference
             )
-        case (
-            ShopPlatform.SHOPIFY
-            | ShopPlatform.BIGCOMMERCE
-            | ShopPlatform.MAGENTO
-            | ShopPlatform.WOOCOMMERCE
-        ):
+        case ShopPlatform.BIGCOMMERCE:
+            return await bigcommerce.find_copies(
+                http, app, shop_domain, write_key, reference
+            )
+        case ShopPlatform.SHOPIFY | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             raise AssertionError(f"{app.platform} takes no orders from us")
 
 
