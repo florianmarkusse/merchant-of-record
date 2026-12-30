@@ -5,7 +5,7 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 13f are built and not deployed: `mor.catalog` and
+Steps 1 to 13g are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -16,8 +16,9 @@ CSP; registered via `python -m mor.shops add-magento` and `connect-magento`),
 `mor.shops.bigcommerce` (read-only, a store-level API token per shop on the same
 `static_credential` and `polling`; registered via `add-bigcommerce` and
 `connect-bigcommerce`; tried on no real store yet),
-`mor.shops.woocommerce` (read-only, a shop's Read key on the same two; registered via
-`add-woocommerce` and `connect-woocommerce`; its reads were tried on a real 11.4.2, connecting
+`mor.shops.woocommerce` (read-only catalog sync on the same two, plus order copies via
+`mor.shops.extension_copies` and its PHP plugin in `extensions/woocommerce/`; registered via
+`add-woocommerce` and `connect-woocommerce`; its reads and extension were tried on a real 11.4.2, connecting
 one from the command line was not), `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it) and
 `mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
@@ -40,15 +41,19 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13g**, WooCommerce's extension. 13f is done, and 13g starts from what it left:
-the protocol is I §2, with what an extension has to do; the fake shop's extension
-(`handle_buy_abroad` and `handle_cart` in `mor.dev_vendors.shop`) is the one to copy;
-`extensions/protocol/signed_requests.json` has signed examples for the PHP tests. The new one
-joins `tests.extension.support.EXTENSIONS`, so `tests/extension/test_protocol.py` runs
-against it, and `mor.shops.registry.has_extension` says yes for its platform, which shows
-the merchant the page with its key. The country in the cart is the shop's own list: we
-refuse one that we do not serve, with a sentence. A shop's extension is not told which
-countries we serve; that comes with our prices on its pages (I §2, Later).
+**Next: step 13h**, Magento's extension. 13g is done, and 13h can reuse its shared core:
+- `extensions/php/` holds the platform-independent PHP protocol (`Signing.php`,
+  `CheckoutClient.php`, `Money.php`, `CopyWire.php`, plus `tests/bridge.php` and
+  `tests/run.php` verified against `extensions/protocol/signed_requests.json`).
+- `mor.shops.extension_copies` is the shared Python client for our extensions' order-copy
+  REST endpoints (`POST {base}/orders` and `POST {base}/orders/{id}/cancel`, authenticated
+  with `BorderTabby-Write-Key`).
+- `tests.extension.support.php_extension(...)` drives `extensions/php/tests/bridge.php` over
+  stdio so Magento joins `EXTENSIONS` in one line, and `tests/extension/test_php.py` runs
+  `php -l` across `extensions/` plus each extension's PHP test runner.
+- `mor.shops.registry.has_extension` and `order_copies` switch on the merchant's Selling and
+  Keeping pages for Magento once wired. What was verified on a real WooCommerce 11.4.2
+  install (stock locking, zero emails, Cart Block `ExperimentalOrderMeta`) is in I §6.
 
 A merchant's own address is `mor.hosts` with its page `mor.web.shop_address`, and
 `mor.web.hosts` picks the app that answers at a host. A new link to a buyer's checkout or order starts from
@@ -515,6 +520,8 @@ Done.
 ### 13g. WooCommerce's extension
 
 Tier: heavy — the first PHP here. I §2, §4, §6; tried on a real install.
+
+Done.
 
 ### 13h. Magento's extension
 
