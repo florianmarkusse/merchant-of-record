@@ -112,6 +112,14 @@ def test_smtp_is_required_in_prod_optional_in_test_and_off_in_dev(name: str) -> 
         load_settings({"ENVIRONMENT": "test", "SECRET_KEYS": DEV_SECRET_KEYS}).smtp
         is None
     )
+    with pytest.raises(ValueError, match="SMTP_HOST"):
+        load_settings(
+            {
+                "ENVIRONMENT": "test",
+                "SECRET_KEYS": DEV_SECRET_KEYS,
+                "SELF_URL": "https://sandbox.example",
+            }
+        )
     assert load_settings({"ENVIRONMENT": "test", **env}).smtp == SmtpSettings(
         host="mail.example",
         port=587,

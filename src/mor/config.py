@@ -113,9 +113,12 @@ def _egress_ips(env: Mapping[str, str]) -> tuple[str, ...]:
 SMTP_FIELDS = ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM")
 
 
-def _smtp(env: Mapping[str, str], environment: Environment) -> SmtpSettings | None:
-    """Required in prod; optional in test (if any SMTP_* var is set, all are
-    required; if none are set, falls back to logs/emails.log); never used in dev."""
+def _smtp(
+    env: Mapping[str, str], environment: Environment, self_url: str
+) -> SmtpSettings | None:
+    """Required in prod and on any https:// test server; optional on local http://
+    test (if any SMTP_* var is set, all are required; if none are set, falls back to
+    logs/emails.log); never used in dev."""
     if environment == Environment.DEV:
         return None
     given: dict[str, str] = {}
@@ -123,7 +126,11 @@ def _smtp(env: Mapping[str, str], environment: Environment) -> SmtpSettings | No
         value = env.get(name, "")
         if value != "":
             given[name] = value
-    if environment == Environment.TEST and not given:
+    if (
+        environment == Environment.TEST
+        and not self_url.startswith("https://")
+        and not given
+    ):
         return None
     for name in SMTP_FIELDS:
         if name not in given:
@@ -189,6 +196,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         storefront_origin=_storefront_origin(env, environment, self_url),
         secret_keys=parse_secret_keys(raw_keys),
         egress_ips=_egress_ips(env),
-        smtp=_smtp(env, environment),
+        smtp=_smtp(env, environment, self_url),
         staff_sign_in_required=_staff_sign_in_required(env, environment),
     )

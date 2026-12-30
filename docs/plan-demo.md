@@ -49,12 +49,13 @@ checkout hosts), each via CNAME to `to-<random>.bordertabby.com`.
 
 ## Where this stands
 
-Step 1 is done: `ENVIRONMENT=test` supports optional SMTP (using SMTP when all five
-`SMTP_*`/`EMAIL_FROM` vars are set, falling back to `logs/emails.log` when unset, refusing
-partial sets), and two-factor staff sign-in (6-digit email code + sealed TOTP with replay
-protection and 12-hour sessions) guards `/staff/*` and the `/_fake/` control panel in
-`test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with `python -m mor.staff` for
-CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` / `BorderTabby Dev` issuers).
+Step 1 is done: `ENVIRONMENT=test` requires SMTP on any `https://` server (such as
+`https://sandbox.bordertabby.com`) and falls back to `logs/emails.log` on local `http://`
+when unset (refusing partial sets), and two-factor staff sign-in (6-digit email code +
+sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and the `/_fake/`
+control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
+`python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
+`BorderTabby Dev` issuers).
 **Next: step 2** (BorderTabby sandbox VPS deploy at `sandbox.bordertabby.com`).
 
 Step 2 waits on provisioning VPS 1 and DNS records; step 3 on VPS 2 and DNS; step 6 on

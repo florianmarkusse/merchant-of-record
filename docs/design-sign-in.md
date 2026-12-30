@@ -49,12 +49,13 @@ code ─────▶ right, unused, in time ─▶ sign_in_session + cookie
 
 ## 4. Email
 
-`mor.emails` sends through the conventions' `email-kit`. Prod does not start without a mail
-server (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`). In `test`,
-SMTP is optional: when all five settings are given, mail goes out over SMTP (used on the
-sandbox VPS); when none are set, mail is written to `logs/emails.log` so local runs and
-tests stay offline (a partial set is refused at startup). In `dev`, nothing leaves the
-machine. The buyers' emails (`README.md`, Notify) come to use the same.
+`mor.emails` sends through the conventions' `email-kit`. Prod and any `https://` `test`
+server do not start without a mail server (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
+`SMTP_PASSWORD`, `EMAIL_FROM`). On local `http://` `test`, SMTP is optional: when all five
+settings are given, mail goes out over SMTP; when none are set, mail is written to
+`logs/emails.log` so local runs and browser tests stay offline (a partial set is refused at
+startup). In `dev`, nothing leaves the machine. The buyers' emails (`README.md`, Notify)
+come to use the same.
 
 ## 5. The merchant's pages
 
