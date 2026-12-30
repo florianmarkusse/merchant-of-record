@@ -143,7 +143,7 @@ Slices of their own, placed when needed:
   disputes, merchant webhooks, payouts, Shopify.
 - `design-merchant-surfaces.md`: payment links, the rest of the API, buyer
   pages, the dashboard.
-- `design-in-shop.md` (proposed): selling inside the merchant's own shop, at its own
+- `design-in-shop.md` (to be built, 13a to 13g of the plan): selling inside the merchant's own shop, at its own
   address, with orders copied back.
 - `design-storefront.md` (being built): the storefront we host for merchants on
   Shopify, Haravan and others, and the apps that feed it.

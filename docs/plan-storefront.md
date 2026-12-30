@@ -39,10 +39,9 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: the owner's reply to `design-in-shop.md`** (proposed 30-Dec-2026), before any code:
-selling inside the merchant's own shop, its own address, and orders copied back, on one
-engine with an adapter per platform. Its §7 becomes the steps here once agreed. The owner
-postponed Haravan (13) until after those; its docs are still to be read, also for whether
+**Next: step 13a**, the merchant's sign-in, of `design-in-shop.md` (I below): selling inside
+the merchant's own shop, at its own address, with orders copied back. The owner postponed
+Haravan (14) until after it; its docs are still to be read, also for whether
 trying it needs a test store the owner sets up. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
 connecting and rotating a shop's token (`add_static_app`, `connect_static_shop`). A
@@ -401,9 +400,44 @@ only while all of them were classified with the same one (S §4, §5, §7, §12)
 
 Done.
 
-### 13. Haravan
+### 13a. A merchant signs in to us
 
-Postponed by the owner on 30-Dec-2026, until after the steps of `design-in-shop.md`.
+Tier: heavy — authentication of people outside.
+
+I §4: WooCommerce, Magento and BigCommerce merchants see the pages that Shopify's admin
+shows, behind a sign-in of ours. Design it first, with staff sign-in (`README.md`), and ask
+the owner.
+
+### 13b. Order copies, on the fake shop
+
+Tier: heavy — a flow with a vendor call, how stock is counted, and when a label is booked.
+
+I §1, §4: what a platform allows, the copy with its guard, cancelling it, and the setting
+for when a label is booked. The fake offers each kind; the fuzzers draw them.
+
+### 13c. The merchant's own address
+
+Tier: heavy — hosts, certificates and cookies. I §3.
+
+### 13d. The extension's protocol, on the fake shop
+
+Tier: heavy — a signed contract that every extension keeps. I §2, §5.
+
+### 13e. WooCommerce's extension
+
+Tier: heavy — the first PHP here. I §2, §4, §6; tried on a real install.
+
+### 13f. Magento's extension
+
+Tier: heavy. As 13e, with stock taken by Magento's own reservations.
+
+### 13g. BigCommerce
+
+Tier: heavy. Once BigCommerce has answered (I §6).
+
+### 14. Haravan
+
+Postponed by the owner on 30-Dec-2026, until after 13a to 13g.
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
 inventory and webhooks.

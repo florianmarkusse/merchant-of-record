@@ -1,16 +1,19 @@
 # Selling inside the merchant's own shop
 
-Status: **proposed on 30-Dec-2026, waiting for the owner's reply; nothing here is built.** It
-adds to `design-storefront.md` (S). Once agreed, the parts of S it overturns are rewritten:
-§1 and §8 (nothing is changed in the shop), §6 (one checkout host) and §12 (read-only).
+Status: revised with the owner's answers of 30-Dec-2026, nothing here is built. It adds to
+`design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
+§1 and §8 (nothing is changed in the shop), §6 (one checkout host), §7 (every order from
+the shop's stock waits) and §12 (read-only).
 
 Decided with the owner: Haravan comes last; paid orders are written back to the shop, and
 stay on our platform too; the storefront we host stays; what varies is a small adapter on
-one engine.
+one engine. The shop's coupons and gift cards are put off. A copied order has the delivery
+address, and the buyer's emails come from us. Whether an order waits for the merchant's
+word is the merchant's setting, where its platform can take the stock.
 
-## 1. One engine, five choices
+## 1. One engine, six choices
 
-A merchant's setup is five choices, each with one engine and a closed set of values. No
+A merchant's setup is six choices, each with one engine and a closed set of values. No
 engine asks which platform it is on: it reads what the platform can do.
 
 | Choice | Values | Engine | Adapter |
@@ -20,6 +23,7 @@ engine asks which platform it is on: it reads what the platform can do.
 | Which address | ours, the merchant's own | one table of hosts (§3) | none |
 | Where the order is also kept | `ours_alone`, `in_shop_too` | order copies (§4) | create, cancel an order |
 | What such a copy does to stock | `takes_stock`, `records_only` | takings (S §7) | none, a fact of the platform |
+| When the label is booked | `once_confirmed`, `once_taken` | order confirmation (S §7) | none |
 
 They are independent: a merchant may use the hosted storefront at its own address and
 have its orders copied, or sell inside its shop and have the hosted one too.
@@ -91,12 +95,17 @@ order_paid ──▶ order_copy `asked` ──▶ create it in the shop ─┬�
 order cancelled or refunded ──▶ cancel the copy, its stock put back
 ```
 
-- **What it says.** The merchant sells to us, and we sell to the buyer. So the copy's
-  customer is us, its amounts are what the merchant receives, without the buyer's fees and
-  taxes, and it bears our order number. A merchant's books then show the sale it made.
-- **No buyer's name, address, email or phone.** The merchant sends with the label from our
-  platform and needs none of them in the shop. This also keeps the shop from writing to
-  our buyer as if it were the seller.
+- **What it says.** The merchant sells to us, and we sell to the buyer. So the copy is
+  billed to us, its amounts are what the merchant receives, without the buyer's fees and
+  taxes, and it bears our order number with a link to the order on our platform.
+- **It has the buyer's name and delivery address**, as its shipping address, so the
+  merchant sees where its goods go and who asks about them.
+- **Its email address is ours, and it has no phone number.** The shop, and what else is
+  installed there, writes to an order's email address by itself: the buyer would get a
+  second confirmation, from another seller and with another amount. Order emails come from
+  us alone. The buyer's own contact details are on our platform, with the order.
+- **What the copy holds of a buyer is deleted there too** when we delete it here. The
+  merchant's contract names what it may use the address for.
 - **The duplicate guard.** An extension keeps our order id under a unique constraint and
   answers a repeat with the same order: `vendor_constraint`. Where we call the platform's
   own REST and it has no such guard, the operation is `compensable` (a second copy is
@@ -106,10 +115,33 @@ order cancelled or refunded ──▶ cancel the copy, its stock put back
   Where a copy takes stock, the taking ends with the first read of that pool that began
   after the copy was made. Until then both may count, which sells too few and never too
   many. Where a copy only records, nothing changes from today.
-- **The merchant still confirms on our platform** in the first version. The shop's count
-  is what the wait exists to doubt, and a copy does not make it right.
+- **When the label is booked** is the merchant's setting:
+  - `once_confirmed`, the default: the order waits for the merchant's word, as today.
+  - `once_taken`: the label is booked as soon as the shop has taken the goods from its own
+    stock. Only where the copy `takes_stock`. The extension takes them and makes the copy
+    in one database transaction of the shop, under its own stock rules, so a home buyer and
+    ours never both get the last one. Where too few are left it makes no copy and says so,
+    and that order waits for the merchant's word instead.
+  - It makes our number as right as the shop's, not as the shelf. A merchant that also
+    sells from a counter the shop does not know of keeps the first. One that finds nothing
+    on the shelf still says so on our platform until the parcel is picked up, and the
+    buyer is refunded.
+  - Shopify has no copies, so only the first. A merchant there that does not want to wait
+    sets a number aside for us, which books at once already (S §7).
 - **Write access** is asked for only when a merchant turns copies on. Reading keeps its
   own read-only key.
+
+### When something is wrong with the goods
+
+The buyer writes to the merchant, whose support address is on its order page already, and
+the merchant answers for its product. What moves money or goods happens on our platform:
+a refund, a return with its label, a dispute. We took the payment and owe the tax, so a
+refund made in the shop pays nobody back: the copy says so, with the link. The copy
+follows what we did (refunded, returned), and never the other way round.
+
+So **a merchant must be able to sign in to us**. Today its pages open only inside a shop
+platform's admin, which WooCommerce, Magento and BigCommerce shops do not have from us. They
+get the same pages behind a sign-in of ours, and the extension links there.
 
 ## 5. Code and tests
 
@@ -120,7 +152,7 @@ order cancelled or refunded ──▶ cancel the copy, its stock put back
   their platforms load nothing else: a new language here, kept to what §2 and §4 say.
 - **One suite of protocol tests runs against every extension** and against the fake shop's,
   so all behave alike. The fake offers each value of §1, lost answers and repeats.
-- **The fuzzers draw the five choices**, instead of a machine per variant. New invariants:
+- **The fuzzers draw the six choices**, instead of a machine per variant. New invariants:
   each paid order has one copy at most, and exactly one after draining where copies are
   on; a cancelled order has no open copy; nothing is oversold with copies of either kind;
   the paid amount is the same whichever way the buyer came in.
@@ -155,12 +187,4 @@ sells, and the merchant's home tax on its sale to us (S §12).
 
 ## 7. Order of the work
 
-The engine comes first, on the fake shop, then one adapter at a time.
-
-1. The capability record and order copies.
-2. The merchant's own address.
-3. The extension's protocol, with the fake shop's extension.
-4. WooCommerce's extension.
-5. Magento's extension.
-6. BigCommerce, once it has answered.
-7. Haravan.
+The engine comes first, on the fake shop, then one adapter at a time. The steps are 13a to 13g of `plan-storefront.md`.
