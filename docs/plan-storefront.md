@@ -5,7 +5,7 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 13h are built and not deployed: `mor.catalog` and
+Steps 1 to 13i are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -15,9 +15,10 @@ comparison, MSI stock with legacy fallback, and `media_origin` per-storefront `i
 CSP, plus order copies via `mor.shops.extension_copies` and its Magento 2 PHP extension in
 `extensions/magento/`; registered via `python -m mor.shops add-magento` and
 `connect-magento`; tried on no real store yet),
-`mor.shops.bigcommerce` (read-only, a store-level API token per shop on the same
-`static_credential` and `polling`; registered via `add-bigcommerce` and
-`connect-bigcommerce`; tried on no real store yet),
+`mor.shops.bigcommerce` (catalog sync on the same `static_credential` and `polling`, plus
+`RECORDS_ONLY` + `COMPENSABLE` order copies over Orders V2 REST; in-shop checkout held
+off like Shopify per I §6; registered via `add-bigcommerce` and `connect-bigcommerce`;
+tried on no real store yet),
 `mor.shops.woocommerce` (read-only catalog sync on the same two, plus order copies via
 `mor.shops.extension_copies` and its PHP plugin in `extensions/woocommerce/`; registered via
 `add-woocommerce` and `connect-woocommerce`; its reads and extension were tried on a real 11.4.2, connecting
@@ -43,16 +44,17 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13i**, BigCommerce (waiting on BigCommerce's answer per I §6). 13h is done:
-- `extensions/magento/` holds the Magento 2 module (`BorderTabby_Extension`), reusing
-  `extensions/php/` (`Signing.php`, `CheckoutClient.php`, `Money.php`, `CopyWire.php`)
-  and `mor.shops.extension_copies` (`POST /bordertabby/v1/orders` and `…/cancel`).
-- `mor.shops.registry.has_extension` and `order_copies` are enabled for Magento,
-  `tests.extension.support.EXTENSIONS` runs the protocol suite against it, and
-  `tests/extension/test_php.py` lints `*.php`/`*.phtml` and runs `extensions/magento/tests/run.php`.
-- Still to verify once a real Magento 2 store is available: MSI reservation behavior,
-  zero emails on direct `OrderRepositoryInterface::save()`, and the cart layout in
-  `checkout.cart.methods` (I §6).
+**Next: step 13j**, Apple Pay and Google Pay (after the demo and Stripe's answer per
+`design-wallets.md` §5), or **step 14**, Haravan. 13i is done:
+- `mor.shops.bigcommerce` implements `create_copy`, `cancel_copy` and `find_copies` over
+  Orders V2 REST (`POST /v2/orders` with custom line items, `PUT /v2/orders/{id}` with
+  `status_id=5`, `GET /v2/orders?email=orders@bordertabby.com` scanning `external_id`).
+- `mor.shops.registry.order_copies` returns `OrderCopies(stock=CopyStock.RECORDS_ONLY,
+  guard=DuplicateGuard.COMPENSABLE)` for BigCommerce; `has_extension` stays `False`
+  (treated like Shopify until BigCommerce answers I §6 and a test store is available).
+- Still to verify once a real BigCommerce test store is opened: `weight_units` values,
+  `POST /v2/orders` address/country validation, `GET /v2/orders?email=…` pagination/204,
+  and zero customer emails on Orders V2 creation.
 
 A merchant's own address is `mor.hosts` with its page `mor.web.shop_address`, and
 `mor.web.hosts` picks the app that answers at a host. A new link to a buyer's checkout or order starts from
@@ -99,11 +101,10 @@ count, and nothing is held back as after "out of stock" (S §7), so the next buy
 for the same missing one until the merchant corrects its count, as its page asks. The same
 holds for an order it confirmed itself and then cancels.
 
-Waiting on the owner, blocking 13i alone: asking BigCommerce whether we may send buyers
-abroad to our own checkout, also from a private app (I §6).
-
-Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
-docs do not list what `weight_units` may say, so look at that first); sending Shopify the questions in
+Waiting on the owner, blocking no step: asking BigCommerce whether we may send buyers
+abroad to our own checkout (also from a private app, I §6) if we ever enable in-shop
+checkout there; a BigCommerce test store to try steps 11 and 13i on (its docs do not list
+what `weight_units` may say, so look at that first); sending Shopify the questions in
 `research/shopify-merchant-of-record.md` §4 and §8, and trying step 9's `refresh_token` mode
 against a real custom-distribution app in a store outside the Partner organization
 BorderTabby (the owner makes both, as an app's distribution cannot be changed later;
@@ -534,7 +535,10 @@ Done.
 
 Tier: heavy — its rules on checkouts, and orders without a guard known.
 
-Once BigCommerce has answered (I §6).
+`RECORDS_ONLY` + `COMPENSABLE` order copies over Orders V2 REST; in-shop checkout held
+off like Shopify (`has_extension = False`) per I §6.
+
+Done.
 
 ### 13j. Apple Pay and Google Pay
 
