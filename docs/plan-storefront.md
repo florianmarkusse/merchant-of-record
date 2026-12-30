@@ -39,8 +39,13 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13a**, the merchant's sign-in, which starts with a design for the owner to
-agree to. 13a to 13g build I: selling inside the merchant's own shop, at its own address,
+**Next: step 13b**, the merchant's pages behind the sign-in that 13a built (`mor.people`,
+`mor.web.sign_in`, `mor.emails`, migration `0093`; `design-sign-in.md`, agreed with the
+owner). `/merchant` names a person's merchants and links nowhere yet. `sign_in.signed_in`
+says who asks, `mor.people.access` what they may see; `ActorKind` has no kind for a person
+yet. The pages were written for Shopify's script: a refused form is a page of its own
+(`shop_layout.refused_form`), which without the script loses what was typed.
+13a to 13h build I: selling inside the merchant's own shop, at its own address,
 with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
 connecting and rotating a shop's token (`add_static_app`, `connect_static_shop`). A
@@ -53,7 +58,7 @@ tried nowhere: a configurable's disabled options (`status` 2) are not left out, 
 sell them; and its product lists seem to leave out `stock_item`, so goods it does not
 count (`manage_stock` off) may be read as counted.
 
-Waiting on the owner, blocking 13g alone: asking BigCommerce whether we may send buyers
+Waiting on the owner, blocking 13h alone: asking BigCommerce whether we may send buyers
 abroad to our own checkout, also from a private app (I §6).
 
 Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
@@ -411,14 +416,22 @@ Done.
 
 Tier: heavy — authentication of people outside.
 
-I §4: WooCommerce, Magento and BigCommerce merchants see the pages that Shopify's admin
-shows, behind a sign-in of ours. Design it first, with staff sign-in (`README.md`), and ask
-the owner. The pages are `mor.web.shop_pages`, `shop_storefront`, `shop_quantities` and
-`shop_orders`, and who is asking comes from `mor.web.shop_session`: from Shopify's script
-alone now, so without JavaScript nobody is known. A merchant may have several shops, and
-one of a hosted storefront only has none. The numbers it sets aside need this too.
+`design-sign-in.md` §1 to §4: people, whom staff give a merchant's pages, the code by
+email, the session, and the page that says which merchants a person has.
 
-### 13b. Order copies, on the fake shop
+Done.
+
+### 13b. The merchant's pages, signed in
+
+Tier: heavy — who may enter what of a shop, with a second way to be known.
+
+`design-sign-in.md` §5: the pages of `mor.web.shop_pages`, `shop_storefront`,
+`shop_quantities` and `shop_orders` under `/merchant/…`, without JavaScript, and a person
+inviting colleagues. Who is asking comes from `mor.web.shop_session`: from Shopify's
+script alone now. A merchant may have several shops, and one of a hosted storefront only
+has none. The numbers it sets aside need this too.
+
+### 13c. Order copies, on the fake shop
 
 Tier: heavy — a flow with a vendor call, how stock is counted, and when a label is booked.
 
@@ -427,25 +440,28 @@ for when a label is booked. What is sold from a number set aside only records. T
 offers each kind; the fuzzers draw them. The taking's end changes in
 `mor.catalog.quantities.supplies_of`, and who waits in `mor.orders.confirmations`.
 
-### 13c. The merchant's own address
+### 13d. The merchant's own address
 
 Tier: heavy — hosts, certificates and cookies. I §3.
 
-### 13d. The extension's protocol, on the fake shop
+### 13e. The extension's protocol, on the fake shop
 
-Tier: heavy — a signed contract that every extension keeps. I §2, §5.
+Tier: heavy — a signed contract that every extension keeps.
 
-### 13e. WooCommerce's extension
+I §2, §5: from the shop's cart to our checkout. The shop's pages keep its own prices; ours on
+them are postponed (I §2, Later).
+
+### 13f. WooCommerce's extension
 
 Tier: heavy — the first PHP here. I §2, §4, §6; tried on a real install.
 
-### 13f. Magento's extension
+### 13g. Magento's extension
 
 Tier: heavy — a second extension, whose stock is reserved in Magento's own way.
 
-As 13e. I §2, §4, §6.
+As 13f. I §2, §4, §6.
 
-### 13g. BigCommerce
+### 13h. BigCommerce
 
 Tier: heavy — its rules on checkouts, and orders without a guard known.
 
@@ -453,7 +469,7 @@ Once BigCommerce has answered (I §6).
 
 ### 14. Haravan
 
-Postponed by the owner on 30-Dec-2026, until after 13a to 13g.
+Postponed by the owner on 30-Dec-2026, until after 13a to 13h.
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
 inventory and webhooks.
