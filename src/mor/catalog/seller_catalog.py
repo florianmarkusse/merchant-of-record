@@ -11,6 +11,7 @@ from mor.catalog.needs import (
     Carrier,
     SellerFacts,
     skus_given_twice,
+    skus_without_one_code,
     variants_alike,
 )
 from mor.catalog.quantities import supplies_of
@@ -44,6 +45,7 @@ class SellerCatalog:
     facts: SellerFacts
     products: list[Product]
     given_twice: dict[MerchantSku, tuple[Carrier, ...]]
+    without_one_code: dict[MerchantSku, tuple[Carrier, ...]]
     shops: list[ComparedShop]
     makers: dict[MakerId, Maker]
     codes: dict[ProductId, ProductClassification]
@@ -76,6 +78,10 @@ async def read_seller_catalog(
     for shop in shops:
         if shop.state == ConnectionState.UNINSTALLED:
             left.add(shop.connection_id)
+    decisions = await product_codes_in_force(conn, seller.id)
+    product_codes: dict[ProductId, HsCode] = {}
+    for product_id, decision in decisions.items():
+        product_codes[product_id] = decision.hs_code
     return SellerCatalog(
         seller=seller,
         facts=SellerFacts(
@@ -94,9 +100,10 @@ async def read_seller_catalog(
         ),
         products=products,
         given_twice=given_twice,
+        without_one_code=skus_without_one_code(products, product_codes),
         shops=shops,
         makers=await makers_of(conn, seller.id),
-        codes=await product_codes_in_force(conn, seller.id),
+        codes=decisions,
         sku_codes=sku_codes,
         suggestions=await suggestions_in_force(conn, seller.id),
         choices=await choices_in_force(conn, seller.id),

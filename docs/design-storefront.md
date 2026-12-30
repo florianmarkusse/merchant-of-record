@@ -99,7 +99,8 @@ variant             id, product_id, platform_variant_id, position, option values
                     merchant_hs_code, stock_pool_id
 stock_pool          id, connection_id (empty for goods made by hand), platform_item_id
                     (what the shop counts), quantity (empty: the shop does not count it);
-                    each variant draws on one, and several may on the same (§7)
+                    each variant draws on one, and several may on the same, of one
+                    product or of several (§7)
                     UNIQUE (connection_id, platform_item_id)
 maker               id, merchant_id, name, address; a correction is a new row
 catalog_defaults    merchant_id, origin_country, maker_id
@@ -167,7 +168,7 @@ merchant sees which of these is missing:
 2. the category is one we offer (apparel only today);
 3. weight and country of origin are known, and one of the merchant's boxes takes it;
 4. **we have classified it** (`design-shipments.md` §4);
-5. it has a `merchant_sku`, which none of the merchant's other products carries, and option
+5. it has a `merchant_sku`, which no other goods of the merchant's carry, and option
    values that no other variant of its product has;
 6. the maker's name and address are known (merchant contract, term 33);
 7. its merchant said how to read its price, where the shop's prices include tax (below);
@@ -188,8 +189,15 @@ merchant sees which of these is missing:
   prefixes) needs that choice. API lines go on naming their own.
 - **A SKU left out or given twice is stored**, since a shop allows both, and is a thing
   the variant lacks. Twice means by more than one of the merchant's products, inactive ones
-  too. Variants of one product may share a SKU: the code is set per product, and an
-  order's line names the options chosen.
+  too, whose variants with it do not all draw on one stock pool. Variants of one product
+  may share a SKU: the code is set per product, and an order's line names the options
+  chosen.
+- **One good in several listings is sold in each.** A shop may list one physical good as
+  several products (Magento, §12). Its one stock pool says that it is one good, so its SKU
+  names no other and is not given twice. Each listing has its own title, price and
+  category. The SKU has a code only while all these products were classified with the same
+  one: otherwise it has none, and the staff page lists it with each product's code. A
+  listing that joins later therefore stops the good's sale until it is classified too.
 - **A choice given twice is stored too, and neither variant is sold.** Two variants of a
   product may have the same option values, on any platform, as where one stands for any
   size and another for "M" (WooCommerce, §12). A buyer could not tell them apart, and
@@ -223,8 +231,8 @@ merchant sees which of these is missing:
 - **Classifying is our bottleneck**: a person does it per SKU today, and a shop brings
   hundreds. A code is set per product and applied to each of its SKUs, as sizes and
   colours share one. Each SKU still gets its own `sku_classification` row, so orders
-  explain themselves as before. A SKU that another product carries too gets none, as the
-  code would hold for that one as well.
+  explain themselves as before. A SKU that other goods carry too gets none, as the
+  code would hold for those as well.
 - **A SKU's code follows its product.** One that joins a product we classified gets that
   code. One that ends up on a product we have not classified, while its code was decided
   for another, has none any more: a row without a code withdraws it, as we would else
@@ -265,6 +273,12 @@ merchant sees which of these is missing:
 - **One reader per product.** The effect holds the product's advisory lock from the read
   to the write, so an older answer never overwrites a newer one. A change during the read
   brings its own webhook, which runs after it.
+- **A stock pool of several products** is counted by each one's read. News of its stock
+  reads them all, so an older answer that lands last is followed by a newer one. A listing
+  that did not draw on the pool before is not found by that news, so where its count
+  differs from the one we hold, that one stays and the product is read again. What we
+  read last of a product does not say how its pools are counted now, as another product's
+  read may have changed that: a read and a comparison look at the counts we hold too.
 - **The guard** is the platform's delivery id, which `shop_inbox` is unique on, and not
   on the body's hash as the other inboxes are: a shop uninstalled twice may send the
   same bytes, and the second must count. Where none is documented (Haravan), a
@@ -433,7 +447,9 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
     some of its variants on a shared one beside others with their own. The cart and the
     payment add up the lines that draw on one pool. A number the merchant sets stays
     each variant's own, also one set for the whole shop. The pages say which variants
-    share a count. A pool says nothing of SKUs.
+    share a count. The variants may be of several products, where a shop lists one good
+    several times: a number set by hand is then still each listing's own. A pool is also
+    what says that a SKU on several products names one good (§4).
   - **Against a pool counts** what was taken from it, by a variant that is gone since too,
     and what a variant that draws on it now took while it drew on another. So neither
     deleting a variant nor counting otherwise frees what is still being paid for. Until
@@ -706,7 +722,9 @@ The fuzzers' invariants, after draining with faults off:
 - our catalog equals the shop's;
 - we never sold more of a variant than the merchant set, or than its shop had for us: as
   each payment took its goods, there was enough beside those that still count, by the same
-  number or from the same stock pool;
+  number or from the same stock pool, whichever product of the shop's lists it;
+- the SKU of one good in several listings has a code exactly when all of them were
+  classified with the same one;
 - a payment is refused as sold out only when something is, and a merchant's number only
   when what it was shown changed;
 - no payment waits for its buyer past its time;
@@ -826,7 +844,10 @@ contract, per merchant country.
   instead of nightly so stock stays fresh.
 - **Catalog, stock & tax:** syncs `configurable` parents (resolving attribute option
   labels and `/configurable-products/{sku}/children`) and individually visible `simple`
-  products (`visibility != 1`), keyed by `entity_id`. Uses MSI salable quantity
+  products (`visibility != 1`), keyed by `entity_id`. One simple product may be both, and an
+  option of several configurables (`catalog_product_super_link` is unique on the pair,
+  read 30-Dec-2026). So an option's variant is named by its parent's id and its own
+  (`20-21`), and its pool by its own: one good in several listings (§4). Uses MSI salable quantity
   (`/V1/inventory/stock-resolver/website/{code}` and
   `/V1/inventory/get-product-salable-quantity/{sku}/{stockId}`) with fallback to legacy
   `extension_attributes.stock_item` (`manage_stock = false` → not counted;

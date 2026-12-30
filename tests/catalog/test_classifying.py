@@ -242,10 +242,10 @@ def test_a_sku_of_two_products_gets_no_code(
         product = await _add(catalog, SMALL, MEDIUM)
         await _add(catalog, MEDIUM)
         page = await _page(catalog, product)
-        assert "a SKU no other product has" in words(page)
+        assert "a SKU no other goods have" in words(page)
         sent = await _send(catalog, product, CODE, shown_on(page))
         assert _note(sent) == (
-            "now 620449, for 1 SKU; not for DRESS-M, which another product has too"
+            "now 620449, for 1 SKU; not for DRESS-M, which other goods have too"
         )
         assert await _codes(catalog) == {"DRESS-S": CODE}
 

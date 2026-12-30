@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import itertools
 import json
 import random
 import uuid
@@ -15,7 +16,9 @@ from urllib.parse import quote
 import httpx2
 import pytest
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import one_value
 
+from mor.catalog.synced import write_product
 from mor.config import Environment, Settings
 from mor.db.connect import connect
 from mor.ids import (
@@ -64,6 +67,7 @@ from mor.shops.records import (
     TokenMode,
 )
 from mor.shops.store import lock_connection, media_origins_of
+from mor.shops.syncing import name_product
 from mor.shops.woocommerce import WooCommerceCredentials
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 from tests.helpers import KEYS
@@ -72,6 +76,7 @@ from tests.shops.support import (
     Shops,
     connect_static,
     install,
+    open_app,
     the_connection,
     uninstall,
     with_shops,
@@ -460,6 +465,92 @@ def test_read_configurable_product_and_legacy_stock_fallback() -> None:
         )
 
     asyncio.run(run())
+
+
+def _configurable(number: int, sku: str) -> dict[str, object]:
+    return {
+        "id": number,
+        "sku": sku,
+        "name": f"Tee {sku}",
+        "type_id": "configurable",
+        "status": 1,
+        "visibility": 4,
+        "weight": 0.4,
+        "media_gallery_entries": [],
+        "extension_attributes": {
+            "configurable_product_options": [
+                {"attribute_id": "141", "label": "Size", "position": 0}
+            ]
+        },
+        "custom_attributes": [],
+    }
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(("10", "20", "30"))))
+def test_a_simple_product_alone_and_in_two_configurables_is_one_good_in_three_listings(
+    database_url: str, order: tuple[str, ...]
+) -> None:
+    """Read in any order, each is written, and all draw on the one pool."""
+    tee = _simple_product(10, qty=8)
+    by_id = {
+        "10": tee,
+        "20": _configurable(20, "SET-A"),
+        "30": _configurable(30, "SET-B"),
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path == "/rest/V1/store/storeConfigs":
+            return _json_response(_store_configs())
+        if path == "/rest/V1/products":
+            value = "searchCriteria[filter_groups][0][filters][0][value]"
+            item = by_id[request.url.params[value]]
+            return _json_response({"items": [item], "total_count": 1})
+        if path == "/rest/V1/products/attributes/141":
+            return _json_response({"attribute_code": "size", "options": []})
+        if path.endswith("/children"):
+            return _json_response([tee])
+        return httpx2.Response(404)
+
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        assert (await open_app(shops)).status_code == 200
+        connection = await the_connection(shops)
+        rng = shops.rng
+        async with _client(handler) as http, await connect(shops.url) as conn:
+            for number in order:
+                platform = ShopProductId(number)
+                found = await magento.read_product(
+                    http, APP, SHOP, ENCODED, platform, NOW, rng
+                )
+                assert isinstance(found, ShopProduct), found
+                async with transaction(conn):
+                    await write_product(
+                        conn,
+                        connection.merchant_id,
+                        connection.id,
+                        await name_product(conn, connection.id, platform, NOW, rng),
+                        found,
+                        STAFF,
+                        NOW,
+                        rng,
+                    )
+            listings = await one_value(
+                conn,
+                """
+                SELECT string_agg(
+                         concat(v.platform_variant_id, ' of ', s.platform_item_id, ': ',
+                                s.quantity),
+                         ', ' ORDER BY v.platform_variant_id, v.id)
+                       AS listings
+                FROM variant v JOIN stock_pool s ON s.id = v.stock_pool_id
+                """,
+                {},
+                str,
+            )
+        assert listings == "10 of 10: 8, 20-10 of 10: 8, 30-10 of 10: 8"
+
+    asyncio.run(with_shops(database_url, "signed", body))
 
 
 def test_read_page_skips_hidden_children_and_paginates() -> None:

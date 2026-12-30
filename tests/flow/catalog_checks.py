@@ -9,6 +9,7 @@ from postgresql_kit.rows import fetch_all, has_row, one_value
 
 from mor.db.connect import Connection
 from mor.ids import (
+    HsCode,
     MerchantId,
     MerchantSku,
     ProductClassificationId,
@@ -114,24 +115,27 @@ async def _check_products(conn: Connection) -> None:
 class _SkuRow:
     merchant_id: MerchantId
     merchant_sku: MerchantSku
-    carriers: int
-    product_id: ProductId
+    product_ids: list[ProductId]
+    pools: int
 
 
 @dataclass(frozen=True)
-class _CodeRow:
+class _DecidedRow:
     decided_by: ProductClassificationId | None
+    hs_code: HsCode
 
 
 async def _check_codes(conn: Connection) -> None:
-    """The code of a SKU that one product alone carries is that product's, and none
-    where that has none: we would else sell goods under a code set for others. Nothing
-    in these runs sets the code of a SKU by itself."""
+    """The code of a SKU that one product alone carries, or several that list one good
+    from one pool, is the one they all have, and none where they differ or one has none:
+    we would else sell goods under a code set for others. Nothing in these runs sets the
+    code of a SKU by itself."""
     skus = await fetch_all(
         conn,
         """
-        SELECT p.merchant_id, v.merchant_sku, count(DISTINCT p.id) AS carriers,
-               min(p.id::text)::uuid AS product_id
+        SELECT p.merchant_id, v.merchant_sku,
+               array_agg(DISTINCT p.id ORDER BY p.id) AS product_ids,
+               count(DISTINCT v.stock_pool_id) AS pools
         FROM variant v JOIN product p ON p.id = v.product_id
         WHERE v.merchant_sku IS NOT NULL
         GROUP BY p.merchant_id, v.merchant_sku
@@ -141,21 +145,26 @@ async def _check_codes(conn: Connection) -> None:
         _SkuRow,
     )
     for sku in skus:
-        if sku.carriers != 1:
+        if len(sku.product_ids) > 1 and sku.pools > 1:
             continue
-        decided = await fetch_all(
-            conn,
-            """
-            SELECT id AS decided_by FROM product_classification
-            WHERE product_id = %(product)s ORDER BY number DESC LIMIT 1
-            """,
-            {"product": sku.product_id},
-            _CodeRow,
-        )
+        decided: list[_DecidedRow] = []
+        for product_id in sku.product_ids:
+            decided.extend(
+                await fetch_all(
+                    conn,
+                    """
+                    SELECT id AS decided_by, hs_code FROM product_classification
+                    WHERE product_id = %(product)s ORDER BY number DESC LIMIT 1
+                    """,
+                    {"product": product_id},
+                    _DecidedRow,
+                )
+            )
         in_force = await fetch_all(
             conn,
             """
-            SELECT product_classification_id AS decided_by FROM sku_classification
+            SELECT product_classification_id AS decided_by, hs_code
+            FROM sku_classification
             WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s
               AND hs_code IS NOT NULL
               AND number = (
@@ -165,9 +174,16 @@ async def _check_codes(conn: Connection) -> None:
             ORDER BY id
             """,
             {"merchant": sku.merchant_id, "sku": sku.merchant_sku},
-            _CodeRow,
+            _DecidedRow,
         )
-        assert decided == in_force, (sku, decided, in_force)
+        all_agree = len(decided) == len(sku.product_ids)
+        for decision in decided:
+            all_agree = all_agree and decision.hs_code == decided[0].hs_code
+        if all_agree:
+            assert len(in_force) == 1, (sku, decided, in_force)
+            assert in_force[0] in decided, (sku, decided, in_force)
+        else:
+            assert in_force == [], (sku, decided, in_force)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -326,6 +342,15 @@ async def catalog_reached(conn: Connection) -> set[str]:
         reached.add("kept news matched")
     if await _some(
         conn,
+        """
+        SELECT count(*) FROM outbox o JOIN outbox_delivery d ON d.message_id = o.id
+        WHERE o.message_type = 'product_doubted' AND o.actor_id = 'shop_product_read'
+          AND d.not_before = o.created_at  -- or it was asked too often
+        """,
+    ):
+        reached.add("a new listing counted its good otherwise")
+    if await _some(
+        conn,
         "SELECT count(*) FROM catalog_run WHERE state = 'finished'",
     ):
         reached.add("a run finished")
@@ -381,11 +406,31 @@ async def catalog_reached(conn: Connection) -> set[str]:
         SELECT count(*) FROM (
           SELECT p.merchant_id, v.merchant_sku FROM variant v
           JOIN product p ON p.id = v.product_id WHERE v.merchant_sku IS NOT NULL
-          GROUP BY p.merchant_id, v.merchant_sku HAVING count(DISTINCT p.id) > 1
+          GROUP BY p.merchant_id, v.merchant_sku
+          HAVING count(DISTINCT p.id) > 1 AND count(DISTINCT v.stock_pool_id) > 1
         ) AS twice
         """,
     ):
         reached.add("a SKU given twice")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM (
+          SELECT p.merchant_id, v.merchant_sku FROM variant v
+          JOIN product p ON p.id = v.product_id
+          JOIN sku_classification k ON k.merchant_id = p.merchant_id
+            AND k.merchant_sku = v.merchant_sku
+          WHERE k.hs_code IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM sku_classification n
+            WHERE n.merchant_id = k.merchant_id AND n.merchant_sku = k.merchant_sku
+              AND n.number > k.number
+          )
+          GROUP BY p.merchant_id, v.merchant_sku
+          HAVING count(DISTINCT p.id) > 1 AND count(DISTINCT v.stock_pool_id) = 1
+        ) AS listed
+        """,
+    ):
+        reached.add("one good's listings have one code")
     if await _some(
         conn,
         """

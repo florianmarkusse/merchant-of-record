@@ -17,6 +17,7 @@ from postgresql_kit.rows import (
 )
 
 import tests.disputes.support
+import tests.flow.catalog_actions
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
@@ -48,6 +49,7 @@ from mor.ids import (
     JournalKey,
     MerchantId,
     MerchantSku,
+    ShopProductId,
 )
 from mor.ledger.account import DisputeBorne, MerchantPayable
 from mor.ledger.entry import build_entry, credit, debit
@@ -131,7 +133,7 @@ from tests.refunds.support import (
 )
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
-from tests.shops.catalog import goods, put, set_stock
+from tests.shops.catalog import goods, one_listing, put, set_stock
 from tests.shops.pages import enter, fetch
 from tests.shops.support import (
     SHOP,
@@ -996,7 +998,7 @@ async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
     shell = f"/shops/{shops.app.id}?shop={SHOP}"
     pages = [await _open(setup, ADMIN, "opening", "Opening…", shell)]
     pages.append(
-        await _in_admin(shops, "products", "a SKU twice", "we cannot tell them apart")
+        await _in_admin(shops, "products", "a SKU twice", "which goods are meant")
     )
     pages.append(await _in_admin(shops, "boxes", "none", "You gave no boxes yet"))
     pages.append(await _in_admin(shops, "defaults", "none", "You gave no maker yet"))
@@ -1230,6 +1232,22 @@ async def _synced_shop_pages(setup: Setup) -> list[PageState]:
     pages = [await _open(setup, route, "a shop connected", "Not compared yet")]
     await work(shops)
     pages.append(await _open(setup, route, "a SKU twice", "SKUs given twice"))
+    for name in ("p-3", "p-4"):
+        await put(shops, one_listing(name, "TEE"))
+    await work(shops)
+    async with await connect(setup.url) as conn:
+        tee = await tests.flow.catalog_actions.product_in(
+            conn, SHOP, ShopProductId("p-3")
+        )
+        assert tee is not None
+        shown = await tests.flow.catalog_actions.shown_now(conn, tee)
+        assert shown is not None
+        code = HsCode("610910")
+        await tests.flow.catalog_actions.classify(
+            conn, tee, code, shown, setup.clock[0], setup.rng
+        )
+    waits = "One good, not one HS code"
+    pages.append(await _open(setup, route, "listings without one code", waits))
     await set_taxes(shops, included=True)
     await compare_now(shops)
     asks = "the merchant has not said how to read them"

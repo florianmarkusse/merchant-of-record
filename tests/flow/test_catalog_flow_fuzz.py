@@ -17,7 +17,8 @@ merchant changes the same product, removes our app, asks for its deletion too, o
 worker runs. Its storefront goes live or pauses, and a buyer fills a cart there, starts
 a checkout from it and pays, then or some steps later; the PSP says how that ended, or
 its buyer leaves it open. Two buyers want the last one, or each another variant of one
-stock pool, and the shop then counts them otherwise. The merchant sets how many it
+stock pool, of one product or of two that list the same good, and the shop then counts
+them otherwise. The merchant sets how many it
 lets us sell, on a form it was shown now or before. Staff change its address, on what
 they saw now or before. An order from the shop's own stock waits for its merchant, which
 has it or not; it or the buyer cancels, 2 days pass, or the buyer's bank takes the money
@@ -87,6 +88,7 @@ from tests.flow import reach
 from tests.flow.catalog_actions import (
     BRANDS,
     CODES,
+    LISTED,
     PRODUCTS,
     SKUS,
     STAFF,
@@ -215,9 +217,11 @@ from tests.helpers import (
 )
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.catalog import (
+    Goods,
     Size,
     check_same_as_the_shop,
     delete,
+    one_listing,
     put,
     set_stock,
     size,
@@ -286,9 +290,21 @@ type Then = Literal[
 ]
 # What there is one of: by the merchant's number, or as its shop counts it.
 type How = Literal[
-    "its number", "its shop's number", "stock", "a shared pool", "a pool each"
+    "its number",
+    "its shop's number",
+    "stock",
+    "a shared pool",
+    "a pool each",
+    "two listings",
 ]
-FROM_POOLS: tuple[How, ...] = ("stock", "a shared pool", "a shared pool", "a pool each")
+FROM_POOLS: tuple[How, ...] = (
+    "stock",
+    "a shared pool",
+    "a shared pool",
+    "a pool each",
+    "two listings",
+    "two listings",
+)
 HOWS: tuple[How, ...] = ("its number", "its shop's number", *FROM_POOLS)
 # What an order may meet in a step of its own.
 type Event = Literal["a word", "its time is up", "sold again", "its bank moves"]
@@ -315,6 +331,9 @@ MILESTONES = (
     "a code withdrawn",
     "a code followed a SKU",
     "a SKU given twice",
+    "one good's listings have one code",
+    "one good sold from two listings",
+    "a new listing counted its good otherwise",
     "a choice given twice",
     "classified",
     "changed since it was shown",
@@ -391,20 +410,37 @@ class _Shop:
     untold: bool = False
 
 
-def _for_sale(shop: ShopDomain, how: How, stock: int) -> tuple[Size, ...]:
-    """The variants of the product its storefront sells, whose SKUs nothing else has."""
+def _for_sale(
+    shop: ShopDomain, how: How, stock: int, picks: random.Random
+) -> list[Goods]:
+    """What its storefront sells, whose SKUs nothing else has: a product, or the two
+    that list one good."""
     small = size(PRODUCTS[0], "0", MerchantSku(f"ABROAD-{shop}"))
     medium = size(PRODUCTS[0], "1", MerchantSku(f"ABROAD-M-{shop}"))
+    sizes: tuple[Size, ...]
     match how:
         case "its number" | "its shop's number" | "stock":
-            return (replace(small, stock=stock),)
+            sizes = (replace(small, stock=stock),)
         case "a shared pool":
-            return (
+            sizes = (
                 replace(small, pool="all", stock=stock),
                 replace(medium, pool="all", stock=stock),
             )
         case "a pool each":
-            return (replace(small, stock=stock), replace(medium, stock=stock))
+            sizes = (replace(small, stock=stock), replace(medium, stock=stock))
+        case "two listings":
+            listings: list[Goods] = []
+            for product in PRODUCTS[:2]:
+                one = replace(
+                    size(product, "0", small.sku),
+                    pool="abroad",
+                    across=True,
+                    stock=stock,
+                )
+                drawn = new_goods(product, picks)
+                listings.append(replace(drawn, active=True, sizes=(one,)))
+            return listings
+    return [replace(new_goods(PRODUCTS[0], picks), active=True, sizes=sizes)]
 
 
 def _what_may_follow(word: Word | Literal["its time is up"]) -> tuple[Then, ...]:
@@ -687,6 +723,33 @@ class CatalogFlow(RuleBasedStateMachine):
 
         self.run(step())
 
+    @rule(shop=strategies.sampled_from(SHOPS), picks=run_rngs())
+    def a_good_sells_while_another_listing_of_it_is_first_read(
+        self, shop: ShopDomain, picks: random.Random
+    ) -> None:
+        """Walked whole: the news of its stock finds the listing that we know, and the
+        answer about the new one is from before the sale."""
+
+        async def step() -> None:
+            known, new = picks.sample(PRODUCTS, 2)
+            if new in (await shop_has(self.worker, shop)).products:
+                await delete(self.world, new, "once", shop)
+                self._changed(shop)
+            await put(self.world, one_listing(known, LISTED), "once", shop)
+            self._changed(shop)
+            await self._catch_up()
+            await put(self.world, one_listing(new, LISTED), "once", shop)
+            for candidate in await self._due_now((ConsumerName.SHOP_INBOX_DECODE,)):
+                await self._deliver(candidate)
+            for read in await self._due_now((ConsumerName.SHOP_PRODUCT_READ,)):
+                self.during, self.picks = "sold", picks
+                self.shop_during, self.product_during = shop, new
+                await self._deliver(read)
+                self.during, self.shop_during = "nothing", None
+            await self._catch_up()
+
+        self.run(step())
+
     @rule(
         shop=strategies.sampled_from(SHOPS),
         product=strategies.sampled_from(PRODUCTS),
@@ -927,6 +990,7 @@ class CatalogFlow(RuleBasedStateMachine):
                 "one of its variants goes",
                 "counted otherwise",
                 "counted otherwise",
+                "another came in",
             )
         ),
     )
@@ -934,9 +998,10 @@ class CatalogFlow(RuleBasedStateMachine):
         self, shop: ShopDomain, picks: random.Random, how: How, then: str
     ) -> None:
         """Walked whole: both check out, one pays, and the other can only once that
-        payment ended without money, or no more once the shop took it away or counts it
-        otherwise. Of a shared pool each wants another variant, and a third buyer both
-        at once. A form for its number was open all the while."""
+        payment ended without money or its shop got another, or no more once the shop
+        took it away or counts it otherwise. Of a shared pool each wants another
+        variant, and a third buyer both at once. A form for its number was open all the
+        while."""
 
         async def step() -> None:
             wanted = await self._sells_one(shop, how)
@@ -985,6 +1050,11 @@ class CatalogFlow(RuleBasedStateMachine):
                         await self._lose_the_first(shop, how, wanted)
                     if then == "counted otherwise":
                         await self._count_otherwise(shop, how, wanted[0])
+                    if then == "another came in":
+                        left = await stock_for(self.worker, wanted[0], 1)
+                        platform = ShopVariantId(f"{PRODUCTS[0]}-0")
+                        await set_stock(self.world, platform, left, "once", shop)
+                        await self._read_the_change(shop)
                     await self._catch_up()
                     now = self.clock[0]
                     for session_id in sessions:
@@ -1499,12 +1569,9 @@ class CatalogFlow(RuleBasedStateMachine):
         await self._catch_up()
         if not await is_held_back(self.worker, variant_id):
             return
-        changed = replace(
-            new_goods(PRODUCTS[0], picks),
-            title="Sold as before",
-            sizes=_for_sale(shop, how, await self._count_of(variant_id)),
-        )
-        await put(self.world, changed, "once", shop)
+        for changed in _for_sale(shop, how, await self._count_of(variant_id), picks):
+            again = replace(changed, title="Sold as before")
+            await put(self.world, again, "once", shop)
         self._changed(shop)
         await self._read_the_change(shop)
         assert await is_held_back(self.worker, variant_id), "sold on, uncorrected"
@@ -1536,14 +1603,13 @@ class CatalogFlow(RuleBasedStateMachine):
     async def _lose_the_first(
         self, shop: ShopDomain, how: How, wanted: list[VariantId]
     ) -> None:
-        """While somebody may be paying for it. The others stay as they are counted."""
+        """While somebody may be paying for it. The others stay as they are counted, in
+        its product or in the other listing of the good."""
         if len(wanted) == 1:
             return
-        rest = replace(
-            new_goods(PRODUCTS[0], random.Random(0)),
-            active=True,
-            sizes=_for_sale(shop, how, await self._count_of(wanted[0]))[1:],
-        )
+        count = await self._count_of(wanted[0])
+        first = _for_sale(shop, how, count, random.Random(0))[0]
+        rest = replace(first, sizes=first.sizes[1:])
         await put(self.world, rest, "once", shop)
         self._changed(shop)
         await self._read_the_change(shop)
@@ -1566,12 +1632,13 @@ class CatalogFlow(RuleBasedStateMachine):
         """Each variant alone from now, or both together, and as many as before."""
         count = await self._count_of(variant_id)
         other: How = "a pool each" if how == "a shared pool" else "a shared pool"
-        counted = replace(
-            new_goods(PRODUCTS[0], random.Random(0)),
-            active=True,
-            sizes=_for_sale(shop, other, count),
-        )
-        await put(self.world, counted, "once", shop)
+        if how == "two listings":
+            for listing in _for_sale(shop, how, count, random.Random(0)):
+                alone = replace(listing.sizes[0], pool=None)
+                await put(self.world, replace(listing, sizes=(alone,)), "once", shop)
+        else:
+            for counted in _for_sale(shop, other, count, random.Random(0)):
+                await put(self.world, counted, "once", shop)
         self._changed(shop)
         await self._read_the_change(shop)
         moved = await has_row(
@@ -1609,8 +1676,8 @@ class CatalogFlow(RuleBasedStateMachine):
 
     async def _sells_one(self, shop: ShopDomain, how: How) -> list[VariantId]:
         """The shop's storefront is live with one of a variant, by the merchant's number
-        or the shop's stock, or one of two that share it. Empty: something else keeps
-        it from being sold."""
+        or the shop's stock, or one of two that share it, in one product or two.
+        Empty: something else keeps it from being sold."""
         await self._faults_off()
         await self._install(shop)
         await self._open(shop)
@@ -1623,22 +1690,26 @@ class CatalogFlow(RuleBasedStateMachine):
                 if not there:
                     return []
                 self.entered.add(connection.merchant_id)
-        one = replace(
-            new_goods(PRODUCTS[0], random.Random(0)),
-            active=True,
-            sizes=_for_sale(shop, how, 5),
-        )
-        await put(self.world, one, "once", shop)
+        on_sale = _for_sale(shop, how, 5, random.Random(0))
+        for product in on_sale:
+            await put(self.world, product, "once", shop)
         self._changed(shop)
         await self._read_the_change(shop)
-        await self._classify_the_shops(shop, PRODUCTS[0], CODES[0])
+        for product in on_sale:
+            platform_product_id = product.platform_product_id
+            await self._classify_the_shops(shop, platform_product_id, CODES[0])
         await self._move_storefront(shop, "go live")
-        product_id = await product_in(self.worker, shop, PRODUCTS[0])
-        if product_id is None:
-            return []
-        found = await variants_of(self.worker, product_id)
-        if len(found) != len(one.sizes):
-            return []
+        found: list[VariantId] = []
+        for product in on_sale:
+            product_id = await product_in(
+                self.worker, shop, product.platform_product_id
+            )
+            if product_id is None:
+                return []
+            variants = await variants_of(self.worker, product_id)
+            if len(variants) != len(product.sizes):
+                return []
+            found.extend(variants)
         variant_id = found[0]
         for connection in await connections(self.worker):
             if connection.shop_domain != shop:
@@ -1648,7 +1719,7 @@ class CatalogFlow(RuleBasedStateMachine):
                     own, whole_shops = 1, None
                 case "its shop's number":
                     own, whole_shops = None, 1
-                case "stock" | "a shared pool" | "a pool each":
+                case "stock" | "a shared pool" | "a pool each" | "two listings":
                     own, whole_shops = None, None
                     left = await stock_for(self.worker, variant_id, 1)
                     platform = ShopVariantId(f"{PRODUCTS[0]}-0")

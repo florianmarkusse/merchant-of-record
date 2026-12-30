@@ -14,7 +14,9 @@
 Nothing a webhook says is believed: they come late, twice and in any order. The worker
 holds the product's advisory lock from the read to the write, so an older answer never
 overwrites a newer one, and a change during the read brings its own webhook, which reads
-after it. Reading changes nothing at the shop, so it has no duplicate guard.
+after it. Several products may draw on one stock pool, each read by itself: the news of
+its stock reads them all, so the last of those reads is of after the change. Reading
+changes nothing at the shop, so it has no duplicate guard.
 
 A shop that is not connected is not read: connecting it starts a comparison."""
 
@@ -43,7 +45,7 @@ from postgresql_kit.rows import (
 )
 
 from mor.audit import Actor, ActorKind
-from mor.catalog.synced import remove_product, write_product
+from mor.catalog.synced import are_counted_so, remove_product, write_product
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
@@ -292,7 +294,7 @@ async def complete_read(
         {"product": product_id},
         str,
     )
-    if held == digest:
+    if held == digest and await are_counted_so(conn, call.connection_id, result.pools):
         return Done(Stale())  # only we write it, and we hold the product's lock
     written = await write_product(
         conn,
@@ -309,6 +311,8 @@ async def complete_read(
         await append_fact(
             conn, ProductVariantsAddedV1(product_id=product_id), READER, now, rng
         )
+    if written.counted_otherwise:
+        await doubt_product(conn, product_id, READER, now, rng)
     return Done(Applied())
 
 
@@ -349,7 +353,8 @@ async def products_with_item(
     connection_id: ShopConnectionId,
     platform_item_id: ShopItemId,
 ) -> list[ProductId]:
-    """Those with a variant that draws on it: one, on the platforms there are."""
+    """Those with a variant that draws on it: several where a shop lists one good
+    several times (Magento)."""
     found = await all_values(
         conn,
         """

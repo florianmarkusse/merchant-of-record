@@ -18,6 +18,7 @@ class Size:
     platform_variant_id: ShopVariantId
     sku: MerchantSku | None
     pool: str | None = None  # that it shares with the product's others that name it
+    across: bool = False  # the shop's other products share that pool by its name too
     stock: int | None = (
         5  # its pool's: the same for each that shares it; None: not counted
     )
@@ -56,6 +57,8 @@ def item_of(product: Goods, each: Size) -> ShopItemId:
     """What the shop counts its stock of, which is no variant's id."""
     if each.pool is None:
         return ShopItemId(f"item-{each.platform_variant_id}")
+    if each.across:
+        return ShopItemId(f"pool-{each.pool}")
     return ShopItemId(f"pool-{product.platform_product_id}-{each.pool}")
 
 
@@ -81,6 +84,15 @@ def sharing(product: Goods, stock: int | None) -> Goods:
     for each in product.sizes:
         sizes.append(replace(each, pool="all", stock=stock))
     return replace(product, sizes=tuple(sizes))
+
+
+def one_listing(product: str, sku: str, stock: int | None = 5) -> Goods:
+    """One of the shop's listings of the one good with that SKU, however many list it:
+    each has a variant of its own, and all draw on the good's pool."""
+    one = replace(size(product, sku, sku), pool=sku, across=True, stock=stock)
+    return Goods(
+        platform_product_id=ShopProductId(product), title=f"In {product}", sizes=(one,)
+    )
 
 
 async def put(

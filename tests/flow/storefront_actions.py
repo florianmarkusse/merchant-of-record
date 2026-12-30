@@ -418,11 +418,15 @@ async def _unsellable_lines(conn: Connection, session: CheckoutSession) -> int:
               WHERE k.merchant_id = p.merchant_id AND k.merchant_sku = l.merchant_sku
               ORDER BY k.number DESC LIMIT 1
             )
-            AND NOT EXISTS (
+            AND NOT (EXISTS (
               SELECT 1 FROM variant o JOIN product q ON q.id = o.product_id
               WHERE q.merchant_id = p.merchant_id AND o.merchant_sku = v.merchant_sku
                 AND q.id <> p.id AND q.state <> 'removed'
-            )
+            ) AND EXISTS (
+              SELECT 1 FROM variant o JOIN product q ON q.id = o.product_id
+              WHERE q.merchant_id = p.merchant_id AND o.merchant_sku = v.merchant_sku
+                AND o.stock_pool_id <> v.stock_pool_id
+            ))
             AND NOT EXISTS (
               SELECT 1 FROM variant o
               WHERE o.product_id = p.id AND o.option_values = v.option_values

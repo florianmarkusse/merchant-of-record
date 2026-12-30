@@ -21,7 +21,7 @@ enter what a merchant does, some turns after they are shown the form, let its st
 go live or pause, and buy there: a cart, a checkout from it, the pay step, and what they
 do at the PSP. Where the shops do not leave, there is one of the goods that sell abroad
 for two buyers with a checkout each, by the merchant's number or by stock, which two
-variants may share. As staff
+variants may share, of one product or of two that list the same good. As staff
 they give it another address, some turns after they opened its page.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
@@ -41,6 +41,7 @@ from datetime import timedelta
 
 from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import one_value
 
 from mor.catalog.classifying import ChangedSince, Classified
 from mor.db.connect import Connection, connect
@@ -55,6 +56,7 @@ from mor.ids import (
     ShopVariantId,
     StorefrontId,
     StorefrontSlug,
+    VariantId,
 )
 from mor.messaging.routing import ConsumerName
 from mor.orders.confirmations import TIME_TO_CONFIRM
@@ -87,6 +89,7 @@ from tests.flow import reach
 from tests.flow.catalog_actions import (
     BRANDS,
     CODES,
+    LISTED,
     PRODUCTS,
     SKUS,
     STAFF,
@@ -166,6 +169,7 @@ from tests.shops.catalog import (
     Goods,
     check_same_as_the_shop,
     delete,
+    one_listing,
     put,
     set_stock,
     sharing,
@@ -194,6 +198,9 @@ SHOPS = (
     ShopDomain("silk.example"),
     ShopDomain("wool.example"),
 )
+# Of what sells abroad: a product, or the two that list the same good.
+LISTINGS = (ShopProductId("abroad"), ShopProductId("abroad-too"))
+KINDS = ("alone", "a shared pool", "a shared pool", "two listings", "two listings")
 LEAST_ACTIONS = 8
 MOST_ACTIONS = 18
 LEAST_VISITS = 5
@@ -288,6 +295,9 @@ MILESTONES = (
     "a code withdrawn",
     "a code followed a SKU",
     "a product removed",
+    "one good's listings have one code",
+    "one good sold from two listings",
+    "a new listing counted its good otherwise",
     "a token renewed",
     "a worker died at its call",
     "told and read, so the same",
@@ -375,10 +385,12 @@ async def _move_a_sku(state: _World, shop: ShopDomain) -> None:
 
 async def _sell_a_new_product(state: _World, shop: ShopDomain) -> None:
     """The news of its stock may come between the answer to its first read and the
-    write of that, when we know no such variant."""
+    write of that, when we know no such variant, or only another listing of the good."""
     state.new_products += 1
     product = ShopProductId(f"n-{state.new_products}")
     goods = _one_size(product, None, state.rng)
+    if state.rng.randrange(2) == 0:
+        goods = one_listing(product, LISTED)
     await put(state.shops, goods, "once", shop)
     for _ in range(state.rng.choice(TURNS_BETWEEN)):
         await postgresql_scheduler.gate(state.run.schedule, "turn: before it sells")
@@ -737,6 +749,8 @@ async def _pays(state: _World, rng: random.Random) -> None:
             now, ids = state.run.clock[0], stream(state.run)
             session_id = rng.choice(sessions)
             state.met.add(await pay_for(conn, session_id, now, ids, alone=False))
+            # Now, as a shop that is deleted later takes its variants along.
+            state.met |= await takings_reached(conn)
 
 
 async def _answers_at_the_psp(state: _World, rng: random.Random) -> None:
@@ -799,10 +813,21 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
     paid and carts to check out."""
     rng = state.rng
     for shop in SHOPS[:2]:
-        abroad = _one_size(ShopProductId("abroad"), MerchantSku(f"ABROAD-{shop}"), rng)
-        if rng.randrange(2) == 0:
+        abroad = _one_size(LISTINGS[0], MerchantSku(f"ABROAD-{shop}"), rng)
+        kind = rng.choice(KINDS)
+        if kind == "a shared pool":
             other = size("abroad", "1", f"SECOND-PRINT-{shop}")
             abroad = sharing(replace(abroad, sizes=(*abroad.sizes, other)), 1)
+        elif kind == "two listings":
+            for product in LISTINGS:
+                one = one_listing(product, f"ABROAD-{shop}", 1).sizes
+                await put(
+                    state.shops,
+                    replace(abroad, platform_product_id=product, sizes=one),
+                    "once",
+                    shop,
+                )
+            continue
         await put(state.shops, abroad, "once", shop)
     async with await open_ours(state.run) as conn:
         await _read_setup_goods(state, conn)
@@ -819,7 +844,7 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
                 state.carts.append(cart_id)
         for cart_id in state.carts[:2]:
             state.met.add(await check_out(conn, cart_id, now, ids))
-        state.leaving = rng.randrange(2) == 0
+        state.leaving = rng.randrange(3) == 0
         if state.leaving:
             for shop in SHOPS[:2]:
                 state.installed.remove(shop)
@@ -828,24 +853,33 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
             renewal = (ConsumerName.SHOP_ACCESS_RENEW,)
             await run_all_but(state.run, conn, state.shops.wired.http, renewal)
         else:
-            await _leave_one(state, conn, merchant_id)
+            await _leave_one(conn, state, merchant_id)
 
 
-async def _leave_one(state: _World, conn: Connection, merchant_id: MerchantId) -> None:
+async def _leave_one(conn: Connection, state: _World, merchant_id: MerchantId) -> None:
     """One of the first shop's goods is left, and two buyers have a checkout for it, or
-    each for another variant that draws on its pool."""
+    each for another variant that draws on its pool, which may have one for each."""
     now, ids = state.run.clock[0], stream(state.run)
-    shop, platform = SHOPS[0], ShopProductId("abroad")
-    product_id = await product_in(conn, shop, platform)
-    assert product_id is not None, "read just now"
-    wanted = await variants_of(conn, product_id)
+    shop = SHOPS[0]
+    wanted: list[VariantId] = []
+    for product in LISTINGS:
+        product_id = await product_in(conn, shop, product)
+        if product_id is not None:
+            wanted.extend(await variants_of(conn, product_id))
     assert wanted, "read just now"
-    if len(wanted) == 1 and state.rng.randrange(2) == 0:
+    if len(wanted) == 1 and state.rng.randrange(3) != 0:
         for connection in await connections(conn):
             if connection.shop_domain == shop:
                 await set_number(conn, connection.id, wanted[0], 1, now, ids)
     else:
-        await set_stock(state.shops, ShopVariantId(f"{platform}-0"), 1, "once", shop)
+        platform = await one_value(
+            conn,
+            "SELECT platform_variant_id FROM variant WHERE id = %(variant)s",
+            {"variant": wanted[0]},
+            str,
+        )
+        left = 1 if len(wanted) == 1 else state.rng.choice((1, 2, 2))
+        await set_stock(state.shops, ShopVariantId(platform), left, "once", shop)
         await _read_setup_goods(state, conn)
     before = set(await quoted_sessions(conn))
     for variant_id in (wanted[0], wanted[-1]):

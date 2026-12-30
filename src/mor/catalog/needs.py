@@ -23,6 +23,7 @@ from mor.ids import (
     HsCode,
     MakerId,
     MerchantSku,
+    ProductId,
     ShopConnectionId,
     VariantId,
 )
@@ -63,7 +64,7 @@ class SellerFacts:
     shops: Mapping[ShopConnectionId, ShopPrices]  # how each one's prices are read
     left: Set[ShopConnectionId]  # the shops that removed our app
     supplies: Mapping[VariantId, Supply]  # what there is of each for our buyers
-    shared: Set[MerchantSku]  # on more than one product (`skus_given_twice`)
+    shared: Set[MerchantSku]  # by different goods (`skus_given_twice`)
     alike: Set[VariantId]  # as another of their product (`variants_alike`)
 
 
@@ -139,22 +140,51 @@ class Carrier:
 def skus_given_twice(
     products: list[Product],
 ) -> dict[MerchantSku, tuple[Carrier, ...]]:
-    """Each SKU that more than one of the merchant's products carries, in order, with
-    all their variants that do, its inactive products' included: which product a code
-    means is not known. Only the merchant can mend it, in its shop. Within one it does
-    no harm: the code is the product's, and an order names the options chosen."""
+    """Each SKU that more than one of the merchant's products carries, not all of them
+    from one stock pool, in order, with all their variants that do, its inactive
+    products' included: which product a code means is not known. Only the merchant can
+    mend it, in its shop. From one pool they are listings of one good. Within one
+    product it does no harm: the code is the product's, and an order names the options
+    chosen."""
+    twice: dict[MerchantSku, tuple[Carrier, ...]] = {}
+    for sku, carriers in _on_several_products(products).items():
+        if not _is_one_good(carriers):
+            twice[sku] = carriers
+    return twice
+
+
+def _on_several_products(
+    products: list[Product],
+) -> dict[MerchantSku, tuple[Carrier, ...]]:
     carriers: dict[MerchantSku, list[Carrier]] = {}
     for product in products:
         for variant in product.variants:
             sku = variant.details.merchant_sku
             if sku is not None:
                 carriers.setdefault(sku, []).append(Carrier(product, variant))
-    twice: dict[MerchantSku, tuple[Carrier, ...]] = {}
+    several: dict[MerchantSku, tuple[Carrier, ...]] = {}
     for sku in sorted(carriers):
-        products_of_it = {carrier.product.id for carrier in carriers[sku]}
-        if len(products_of_it) > 1:
-            twice[sku] = tuple(carriers[sku])
-    return twice
+        if len({carrier.product.id for carrier in carriers[sku]}) > 1:
+            several[sku] = tuple(carriers[sku])
+    return several
+
+
+def _is_one_good(carriers: tuple[Carrier, ...]) -> bool:
+    return len({carrier.variant.stock_pool_id for carrier in carriers}) == 1
+
+
+def skus_without_one_code(
+    products: list[Product], codes: Mapping[ProductId, HsCode]
+) -> dict[MerchantSku, tuple[Carrier, ...]]:
+    """Each SKU of one good in several listings of which some have a code of ours in
+    `codes`, by their product, and not all of them the same: it has none until they do
+    (`mor.catalog.classifying.follow_the_products`). Staff mend it."""
+    waiting: dict[MerchantSku, tuple[Carrier, ...]] = {}
+    for sku, carriers in _on_several_products(products).items():
+        given = {codes.get(carrier.product.id) for carrier in carriers}
+        if _is_one_good(carriers) and len(given) > 1:
+            waiting[sku] = carriers
+    return waiting
 
 
 def variants_alike(products: list[Product]) -> frozenset[VariantId]:

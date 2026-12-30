@@ -237,6 +237,17 @@ async def takings_reached(conn: Connection) -> set[str]:
     if await has_row(
         conn,
         """
+        SELECT 1 FROM stock_taking k
+        JOIN stock_taking t ON t.stock_pool_id = k.stock_pool_id
+        JOIN variant v ON v.id = k.variant_id JOIN variant w ON w.id = t.variant_id
+        WHERE v.product_id <> w.product_id
+        """,
+        {},
+    ):
+        reached.add("one good sold from two listings")
+    if await has_row(
+        conn,
+        """
         SELECT 1 FROM outbox o JOIN payment_attempt a ON a.id = o.aggregate_id
         WHERE o.message_type = 'payment_cancel_wanted' AND a.state = 'cancelled'
           AND o.actor_id = 'payments'

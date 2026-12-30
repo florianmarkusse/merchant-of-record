@@ -23,6 +23,7 @@ from mor.ids import (
     MerchantSku,
     ProductClassificationId,
     ProductId,
+    StockPoolId,
     new_uuid7,
 )
 from mor.merchants.classifications import classify, withdraw
@@ -53,7 +54,9 @@ class ProductClassification:
 @dataclass(frozen=True)
 class Classified:
     skus: tuple[MerchantSku, ...]
-    left_out: tuple[MerchantSku, ...]  # another product carries them too
+    left_out: tuple[MerchantSku, ...]  # other goods carry them too
+    # One good in several listings, not all of them with this code yet: it has none.
+    waiting: tuple[MerchantSku, ...]
 
 
 @dataclass(frozen=True)
@@ -108,23 +111,17 @@ async def classify_product(
 ) -> Classified | ChangedSince:
     """The product's code from now, and a `sku_classification` for each of its SKUs.
     A SKU that another product carries too gets none, as the code would hold for
-    that one as well. Decided under the merchant's lock, which numbers the SKUs'
-    rows, and the product's, against what `shown` says the person saw. The caller
-    knows the product is the merchant's."""
+    that one as well, unless both list the same good (`_settle_code`). Decided under
+    the merchant's lock, which numbers the SKUs' rows, and the product's, against what
+    `shown` says the person saw. The caller knows the product is the merchant's."""
     await lock_merchant(conn, merchant_id)
     product_known = await lock_product(conn, product_id)
     if not product_known:
         return ChangedSince()  # deleted with its shop since the caller read it
-    products = await products_of(conn, merchant_id)
     product: Product | None = None
-    others: set[MerchantSku] = set()
-    for found in products:
+    for found in await products_of(conn, merchant_id):
         if found.id == product_id:
             product = found
-            continue
-        for variant in found.variants:
-            if variant.details.merchant_sku is not None:
-                others.add(variant.details.merchant_sku)
     if product is None:
         return ChangedSince()  # its shop removed it since the caller read it
     suggestions = (await suggestions_in_force(conn, merchant_id)).get(product_id, [])
@@ -171,29 +168,43 @@ async def classify_product(
                 "suggestion": suggestion.id,
             },
         )
-    skus: list[MerchantSku] = []
-    left_out: list[MerchantSku] = []
+    carried: list[MerchantSku] = []  # each once, in the order of its variants
     for variant in product.variants:
         sku = variant.details.merchant_sku
-        if sku is None or sku in skus or sku in left_out:
-            continue
-        if sku in others:
+        if sku is not None and sku not in carried:
+            carried.append(sku)
+    carriers = await carriers_of(conn, merchant_id, carried)
+    skus: list[MerchantSku] = []
+    left_out: list[MerchantSku] = []
+    waiting: list[MerchantSku] = []
+    for sku in carried:
+        if not carriers[sku].one_good:
             left_out.append(sku)
-            continue
-        await classify(
-            conn, merchant_id, sku, hs_code, actor, now, rng, decided_by=decision_id
-        )
-        skus.append(sku)
-    return Classified(tuple(skus), tuple(left_out))
+        elif await _settle_code(
+            conn, merchant_id, sku, carriers[sku].product_ids, actor, now, rng
+        ):
+            skus.append(sku)
+        else:
+            waiting.append(sku)
+    return Classified(tuple(skus), tuple(left_out), tuple(waiting))
 
 
-type Carriers = dict[MerchantSku, frozenset[ProductId]]
+@dataclass(frozen=True)
+class CarriedBy:
+    """Which of a merchant's products carry a SKU."""
+
+    product_ids: frozenset[ProductId]
+    one_good: bool  # one product at most, or listings that draw on one stock pool
+
+
+type Carriers = dict[MerchantSku, CarriedBy]
 
 
 @dataclass(frozen=True)
 class _CarrierRow:
     merchant_sku: MerchantSku
     product_id: ProductId
+    stock_pool_id: StockPoolId
 
 
 async def carriers_of(
@@ -204,17 +215,24 @@ async def carriers_of(
     rows = await fetch_all(
         conn,
         """
-        SELECT DISTINCT v.merchant_sku, p.id AS product_id
+        SELECT DISTINCT v.merchant_sku, p.id AS product_id, v.stock_pool_id
         FROM variant v JOIN product p ON p.id = v.product_id
         WHERE p.merchant_id = %(merchant)s AND v.merchant_sku = ANY(%(skus)s)
-        ORDER BY v.merchant_sku, p.id
+        ORDER BY v.merchant_sku, p.id, v.stock_pool_id
         """,
         {"merchant": merchant_id, "skus": skus},
         _CarrierRow,
     )
-    carriers: Carriers = dict.fromkeys(skus, frozenset())
+    product_ids: dict[MerchantSku, set[ProductId]] = {}
+    pool_ids: dict[MerchantSku, set[StockPoolId]] = {}
     for row in rows:
-        carriers[row.merchant_sku] |= {row.product_id}
+        product_ids.setdefault(row.merchant_sku, set()).add(row.product_id)
+        pool_ids.setdefault(row.merchant_sku, set()).add(row.stock_pool_id)
+    carriers: Carriers = {}
+    for sku in skus:
+        theirs = product_ids.get(sku, set())
+        one_good = len(theirs) <= 1 or len(pool_ids[sku]) == 1
+        carriers[sku] = CarriedBy(frozenset(theirs), one_good)
     return carriers
 
 
@@ -249,6 +267,53 @@ class _Decision:
     hs_code: HsCode
 
 
+async def _settle_code(
+    conn: Connection,
+    merchant_id: MerchantId,
+    sku: MerchantSku,
+    product_ids: frozenset[ProductId],
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> bool:
+    """The code of a SKU that names one good, in one listing or several: the one that
+    all these products were classified with, and none while they differ or one has
+    none. A code set for the SKU alone holds while none of them has one. Whether it now
+    has the products' code. Under the merchant's lock."""
+    decisions = await fetch_all(
+        conn,
+        """
+        SELECT DISTINCT ON (product_id) id, hs_code FROM product_classification
+        WHERE product_id = ANY(%(products)s)
+        ORDER BY product_id, number DESC
+        """,
+        {"products": sorted(product_ids)},
+        _Decision,
+    )
+    newest = await _newest_code(conn, merchant_id, sku)
+    codes = {decision.hs_code for decision in decisions}
+    if len(decisions) == len(product_ids) and len(codes) == 1:
+        by = {decision.id for decision in decisions}
+        if newest is None or newest.decided_by not in by:
+            decision = decisions[0]
+            await classify(
+                conn,
+                merchant_id,
+                sku,
+                decision.hs_code,
+                actor,
+                now,
+                rng,
+                decided_by=decision.id,
+            )
+        return True
+    if newest is None or newest.hs_code is None:
+        return False
+    if decisions or newest.decided_for is not None:
+        await withdraw(conn, merchant_id, sku, actor, now, rng)
+    return False
+
+
 async def follow_the_products(
     conn: Connection,
     merchant_id: MerchantId,
@@ -258,41 +323,15 @@ async def follow_the_products(
     rng: random.Random,
 ) -> None:
     """The codes of the SKUs in `before`, after a product that carries or carried them
-    was written. One that now names another product alone, by joining it or by the end
-    of a clash, gets that product's code. Where that has none, a code set for the other
-    product no longer holds. Under the merchant's lock."""
+    was written. One that now names another product, or one good in other listings, by
+    joining it or by the end of a clash, gets their code. Where they have none, a code
+    set for another product no longer holds. Under the merchant's lock."""
     after = await carriers_of(conn, merchant_id, sorted(before))
     for sku in sorted(before):
-        if after[sku] == before[sku] or len(after[sku]) != 1:
+        now_by = after[sku]
+        if now_by == before[sku] or not now_by.product_ids or not now_by.one_good:
             continue
-        (product_id,) = after[sku]
-        newest = await _newest_code(conn, merchant_id, sku)
-        decision = await fetch_one(
-            conn,
-            """
-            SELECT id, hs_code FROM product_classification
-            WHERE product_id = %(product)s ORDER BY number DESC LIMIT 1
-            """,
-            {"product": product_id},
-            _Decision,
-        )
-        if decision is not None:
-            if newest is None or newest.decided_by != decision.id:
-                await classify(
-                    conn,
-                    merchant_id,
-                    sku,
-                    decision.hs_code,
-                    actor,
-                    now,
-                    rng,
-                    decided_by=decision.id,
-                )
-            continue
-        if newest is None or newest.hs_code is None or newest.decided_for is None:
-            continue
-        if newest.decided_for != product_id:
-            await withdraw(conn, merchant_id, sku, actor, now, rng)
+        await _settle_code(conn, merchant_id, sku, now_by.product_ids, actor, now, rng)
 
 
 @dataclass(frozen=True, kw_only=True)

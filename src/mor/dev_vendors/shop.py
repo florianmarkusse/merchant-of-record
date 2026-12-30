@@ -44,7 +44,9 @@ What the merchant and its shop do, called by the seed, the tests and a person:
     POST S/products             {"product", ..., "pools", "variants", "push"?}: a new
                                 product, or the next version of one. A pool is what it
                                 counts, {"item", "stock"}, null where it counts none;
-                                each variant names its pool's item, alone or with others
+                                each variant names its pool's item, alone or with
+                                others, of other products too, whose count it then sets:
+                                "inventory/update" tells of that beside its own webhook
     POST S/products/{product}/delete  {"push"?}
     POST S/stock                {"variant", "stock", "push"?}: of the pool it draws on,
                                 and no new version; null: the shop counts it no more
@@ -892,13 +894,18 @@ async def handle_put_product(
                 int,
             )
             await _remove_variants(conn, at, asked.product)
+            recounted = await _set_pools(conn, at, asked.pools)
             await _add_variants(conn, at, asked)
+            await _remove_idle_pools(conn, at)
             if not shop.installed or at.flavour == "static":
                 return Response(status_code=204)
             about = "products/create" if version == 1 else "products/update"
             news = ProductNews(asked.product, version)
-            webhook = await _hold(conn, at, about, news)
-        await _push(conn, app, webhook, asked.push, outgoing)
+            webhooks = [await _hold(conn, at, about, news)]
+            for each in recounted:
+                webhooks.append(await _hold(conn, at, "inventory/update", each))
+        for webhook in webhooks:
+            await _push(conn, app, webhook, asked.push, outgoing)
     return Response(status_code=204)
 
 
@@ -923,6 +930,7 @@ async def handle_delete_product(
             if app is None or shop is None:
                 return _error(404, "unknown_shop")
             await _remove_variants(conn, at, product)
+            await _remove_idle_pools(conn, at)
             deleted = await has_row(
                 conn,
                 """
@@ -949,13 +957,6 @@ async def handle_delete_product(
 
 
 async def _remove_variants(conn: FakeConnection, at: _At, product: str) -> None:
-    """And the pools they drew on."""
-    named = {
-        "flavour": at.flavour,
-        "app": at.app,
-        "shop": at.shop,
-        "product": product,
-    }
     await conn.execute(
         """
         WITH old AS (
@@ -968,40 +969,80 @@ async def _remove_variants(conn: FakeConnection, at: _At, product: str) -> None:
         WHERE v.flavour = old.flavour AND v.app = old.app AND v.shop = old.shop
           AND v.variant = old.variant
         """,
-        named,
+        {
+            "flavour": at.flavour,
+            "app": at.app,
+            "shop": at.shop,
+            "product": product,
+        },
     )
+
+
+async def _set_pools(
+    conn: FakeConnection, at: _At, pools: list[Pool]
+) -> list[StockNews]:
+    """With the product's own variants gone: news of each count that changed under a
+    variant of another product."""
+    recounted: list[StockNews] = []
+    for pool in pools:
+        named = {
+            "flavour": at.flavour,
+            "app": at.app,
+            "shop": at.shop,
+            "item": pool.item,
+            "stock": pool.stock,
+        }
+        changes = await has_row(
+            conn,
+            """
+            SELECT 1 FROM shop_fake_pool p
+            WHERE p.flavour = %(flavour)s AND p.app = %(app)s AND p.shop = %(shop)s
+              AND p.item = %(item)s AND p.stock IS DISTINCT FROM %(stock)s::integer
+              AND EXISTS (
+                SELECT 1 FROM shop_fake_variant v
+                WHERE v.flavour = p.flavour AND v.app = p.app AND v.shop = p.shop
+                  AND v.item = p.item
+              )
+            """,
+            named,
+        )
+        if changes:
+            recounted.append(StockNews(pool.item, pool.stock))
+        await conn.execute(
+            """
+            INSERT INTO shop_fake_pool (flavour, app, shop, item, stock)
+            VALUES (%(flavour)s, %(app)s, %(shop)s, %(item)s, %(stock)s)
+            ON CONFLICT (flavour, app, shop, item) DO UPDATE
+            SET stock = EXCLUDED.stock
+            """,
+            named,
+        )
+    return recounted
+
+
+async def _remove_idle_pools(conn: FakeConnection, at: _At) -> None:
+    """Those that no variant draws on any more."""
     await conn.execute(
         """
-        WITH old AS (
-          SELECT flavour, app, shop, item FROM shop_fake_pool
-          WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
-            AND product = %(product)s
-          ORDER BY flavour, app, shop, item FOR UPDATE
+        WITH idle AS (
+          SELECT p.flavour, p.app, p.shop, p.item FROM shop_fake_pool p
+          WHERE p.flavour = %(flavour)s AND p.app = %(app)s AND p.shop = %(shop)s
+            AND NOT EXISTS (
+              SELECT 1 FROM shop_fake_variant v
+              WHERE v.flavour = p.flavour AND v.app = p.app AND v.shop = p.shop
+                AND v.item = p.item
+            )
+          ORDER BY p.flavour, p.app, p.shop, p.item FOR UPDATE
         )
-        DELETE FROM shop_fake_pool p USING old
-        WHERE p.flavour = old.flavour AND p.app = old.app AND p.shop = old.shop
-          AND p.item = old.item
+        DELETE FROM shop_fake_pool p USING idle
+        WHERE p.flavour = idle.flavour AND p.app = idle.app AND p.shop = idle.shop
+          AND p.item = idle.item
         """,
-        named,
+        {"flavour": at.flavour, "app": at.app, "shop": at.shop},
     )
 
 
 async def _add_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> None:
-    for pool in asked.pools:
-        await conn.execute(
-            """
-            INSERT INTO shop_fake_pool (flavour, app, shop, product, item, stock)
-            VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, %(item)s, %(stock)s)
-            """,
-            {
-                "flavour": at.flavour,
-                "app": at.app,
-                "shop": at.shop,
-                "product": asked.product,
-                "item": pool.item,
-                "stock": pool.stock,
-            },
-        )
     for position, variant in enumerate(asked.variants):
         await conn.execute(
             """

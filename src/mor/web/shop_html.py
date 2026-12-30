@@ -370,7 +370,7 @@ def _need_text(need: Need) -> str:
         case Need.SKU:
             return "a SKU, in your shop"
         case Need.UNIQUE_SKU:
-            return "a SKU no other product has, in your shop"
+            return "a SKU no other goods have, in your shop"
         case Need.UNIQUE_CHOICE:
             return "options no other variant of it has, in your shop"
         case Need.CLASSIFICATION:
@@ -452,8 +452,9 @@ def _given_twice(view: View) -> Child:
         h2({}, "SKUs given twice"),
         p(
             {},
-            "More than one product has each of these, and we cannot tell them apart, so"
-            " they are not sold abroad. Give each product its own SKUs in your shop.",
+            "More than one product has each of these, and your shop counts their stock"
+            " apart, so we cannot tell which goods are meant and do not sell them"
+            " abroad. Give each product its own SKUs in your shop.",
         ),
         ul({}, items),
     )

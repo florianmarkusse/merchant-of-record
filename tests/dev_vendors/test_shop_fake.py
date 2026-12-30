@@ -27,23 +27,22 @@ from tests.shops.support import (
 )
 
 
+SHIRT_SIZE = {
+    "variant": "v-1",
+    "option_values": ["M"],
+    "sku": "LIN-M",
+    "price_minor": 890_000,
+    "currency": "VND",
+    "weight_g": 210,
+    "item": "i-1",
+}
 SHIRT = {
     "product": "p-1",
     "title": "Linen shirt",
     "description": "<p>Woven.</p>",
     "product_type": "Shirts",
     "active": True,
-    "variants": [
-        {
-            "variant": "v-1",
-            "option_values": ["M"],
-            "sku": "LIN-M",
-            "price_minor": 890_000,
-            "currency": "VND",
-            "weight_g": 210,
-            "item": "i-1",
-        }
-    ],
+    "variants": [SHIRT_SIZE],
     "pools": [{"item": "i-1", "stock": 5}],
 }
 
@@ -161,6 +160,19 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
                 f"{base}/{of_the_shop}", headers=headers
             )
             assert told.json()["taxes_included"] is True
+        # Another product with a variant of the same pool counts it anew.
+        beside = {
+            **SHIRT,
+            "product": "p-0",
+            "pools": [{"item": "i-1", "stock": 4}],
+            "variants": [{**SHIRT_SIZE, "variant": "v-0"}],
+        }
+        await at_the_platform(shops, f"{base}/products", beside)
+        read = await shops.wired.control.get(f"{base}/products/p-1", headers=headers)
+        assert read.json()["pools"] == [{"item": "i-1", "stock": 4}]
+        await at_the_platform(shops, f"{base}/products/p-0/delete", {"push": "held"})
+        read = await shops.wired.control.get(f"{base}/products/p-1", headers=headers)
+        assert read.json()["pools"] == [{"item": "i-1", "stock": 4}]
         unknown = {**SHIRT, "pools": []}
         refused = await shops.wired.control.post(f"{base}/products", json=unknown)
         assert (refused.status_code, refused.json()["error"]) == (400, "unknown_item")
@@ -193,12 +205,12 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         limited = await shops.wired.control.get(f"{base}/products", headers=headers)
         assert (limited.status_code, limited.headers["retry-after"]) == (429, "30")
         stored = "SELECT count(*) FROM shop_inbox WHERE topic = "
-        assert await count_rows(shops.url, stored + "'products/create'") == 1
+        assert await count_rows(shops.url, stored + "'products/create'") == 2
         assert await count_rows(shops.url, stored + "'products/delete'") == 0
         assert await count_rows(shops.url, stored + "'products/update'") == 0
-        assert await release_webhooks(shops) == 5
+        assert await release_webhooks(shops) == 6
         assert await count_rows(shops.url, stored + "'products/update'") == 1
-        assert await count_rows(shops.url, stored + "'inventory/update'") == 1
+        assert await count_rows(shops.url, stored + "'inventory/update'") == 2
 
     asyncio.run(with_shops(database_url, "signed", body))
 

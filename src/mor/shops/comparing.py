@@ -45,6 +45,7 @@ from postgresql_kit.rows import (
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.shop_prices import record_tax_setting
+from mor.catalog.synced import are_counted_so
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
@@ -61,7 +62,13 @@ from mor.messaging.store import append_fact
 from mor.sealed import SecretKeys
 from mor.shops import registry
 from mor.shops.apps import read_app
-from mor.shops.port import AccessRefused, CatalogPage, PageResult, RateLimited
+from mor.shops.port import (
+    AccessRefused,
+    CatalogPage,
+    PageResult,
+    RateLimited,
+    ShopProduct,
+)
 from mor.shops.records import CatalogRunState, ConnectionState, ShopApp, SyncMode
 from mor.shops.store import lock_connection, lock_state, record_media_origin
 from mor.shops.syncing import (
@@ -370,9 +377,9 @@ class _SeenRow:
 
 
 async def _differs(
-    conn: Connection, run: LockedRun, product_id: ProductId, digest: str | None
+    conn: Connection, run: LockedRun, product_id: ProductId, listed: ShopProduct | None
 ) -> bool:
-    """Marks the product as seen by this run. `digest`: None where we cannot read what
+    """Marks the product as seen by this run. `listed`: None where we cannot read what
     the page says of it; reading it alone then says why."""
     seen = await fetch_one(
         conn,
@@ -384,7 +391,9 @@ async def _differs(
         _SeenRow,
     )
     assert seen is not None, "named just before"
-    return digest is None or seen.read_digest != digest
+    if listed is None or seen.read_digest != digest_of(listed):
+        return True
+    return not await are_counted_so(conn, run.connection_id, listed.pools)
 
 
 async def _doubt_missing(
@@ -455,8 +464,7 @@ async def complete_page(
         product_id = await name_product(
             conn, run.connection_id, listed.platform_product_id, now, rng
         )
-        digest = None if listed.product is None else digest_of(listed.product)
-        if await _differs(conn, run, product_id, digest):
+        if await _differs(conn, run, product_id, listed.product):
             differing += 1
             await doubt_product(conn, product_id, COMPARER, now, rng)
     missing = 0

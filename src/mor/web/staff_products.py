@@ -166,7 +166,7 @@ def _need_text(need: Need) -> str:
         case Need.SKU:
             return "a SKU"
         case Need.UNIQUE_SKU:
-            return "a SKU no other product has"
+            return "a SKU no other goods have"
         case Need.UNIQUE_CHOICE:
             return "options no other variant of it has"
         case Need.CLASSIFICATION:
@@ -298,7 +298,43 @@ def _given_twice(given_twice: dict[MerchantSku, tuple[Carrier, ...]]) -> Child:
     return div(
         {},
         h3({}, "SKUs given twice"),
-        p({}, "Not sold until the merchant gives each product its own, in its shop."),
+        p(
+            {},
+            "Its shop counts their stock apart, so they are different goods. Not sold"
+            " until the merchant gives each product its own, in its shop.",
+        ),
+        ul({}, items),
+    )
+
+
+def _without_one_code(catalog: SellerCatalog) -> Child:
+    if not catalog.without_one_code:
+        return None
+    items: list[Child] = []
+    for sku, carriers in catalog.without_one_code.items():
+        said: list[Child] = [strong({}, sku), ": "]
+        named: set[ProductId] = set()
+        for carrier in carriers:
+            product = carrier.product
+            if product.id in named:
+                continue
+            if named:
+                said.append(", ")
+            named.add(product.id)
+            code = catalog.codes.get(product.id)
+            said.append(
+                a({"href": _address(product.id)}, main_text(product.details).title)
+            )
+            said.append(" (no code yet)" if code is None else f" ({code.hs_code})")
+        items.append(li({}, said))
+    return div(
+        {},
+        h3({}, "One good, not one HS code"),
+        p(
+            {},
+            "Several products list the same good, from one stock. Its SKU has no HS"
+            " code, and is not sold, until each of them is classified with the same.",
+        ),
         ul({}, items),
     )
 
@@ -391,6 +427,7 @@ def render_list(catalogs: list[SellerCatalog], note: str | None) -> Html:
                 h2({}, f"{seller.display_name} ({merchant_public_id(seller.id)})"),
                 _shops(catalog),
                 _given_twice(catalog.given_twice),
+                _without_one_code(catalog),
                 grid(
                     (
                         "Product",
@@ -488,12 +525,15 @@ async def set_code(
                 "not classified: something here changed since you opened the page,"
                 " look again",
             )
-        case Classified(skus=skus, left_out=left_out):
+        case Classified(skus=skus, left_out=left_out, waiting=waiting):
             count = "1 SKU" if len(skus) == 1 else f"{len(skus)} SKUs"
             note = f"now {hs_code}, for {count}"
             if left_out:
+                note += f"; not for {', '.join(left_out)}, which other goods have too"
+            if waiting:
                 note += (
-                    f"; not for {', '.join(left_out)}, which another product has too"
+                    f"; {', '.join(waiting)} has none until each product that lists"
+                    " it has the same code"
                 )
             return back_to(_address(product_id), note)
 

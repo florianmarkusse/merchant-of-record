@@ -45,7 +45,8 @@ from mor.shops.port import ShopPool, ShopProduct
 
 @dataclass(frozen=True)
 class Written:
-    added_variants: bool  # or counts one of them otherwise: news may wait for that item
+    added_variants: bool  # or draws on another pool: news may wait for that item
+    counted_otherwise: bool  # a pool it is new to, which another product draws on
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -151,12 +152,15 @@ async def write_product(
     ids: dict[ShopVariantId, VariantId] = {}
     for variant in held:
         ids[variant.platform_variant_id] = variant.id
-    added = False
+    added, counted_otherwise = False, False
     pools: dict[ShopItemId, StockPool] = {}
     for counted in read.pools:
-        pool = await _write_pool(conn, connection_id, counted, actor, now, rng)
+        pool = await _write_pool(
+            conn, connection_id, product_id, counted, actor, now, rng
+        )
         pools[counted.platform_item_id] = pool.pool
         added = added or pool.is_new_here
+        counted_otherwise = counted_otherwise or pool.counted_otherwise
     variants: list[Variant] = []
     for position, variant in enumerate(read.variants):
         pool_id = pools[variant.platform_item_id].id
@@ -212,7 +216,7 @@ async def write_product(
         variants=tuple(variants),
     )
     await suggest_merchant_code(conn, product, now, rng)
-    return Written(added)
+    return Written(added, counted_otherwise)
 
 
 async def remove_product(
@@ -270,22 +274,25 @@ async def _remove_variant(conn: Connection, variant_id: VariantId) -> None:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _PoolRow:
     id: StockPoolId
     quantity: int | None
-    drawn_on: bool
+    drawn_on: bool  # by any variant
+    drawn_on_here: bool  # by one of this product's
 
 
 @dataclass(frozen=True)
 class _WrittenPool:
     pool: StockPool
-    is_new_here: bool  # no variant drew on it until now
+    is_new_here: bool  # no variant of the product drew on it until now
+    counted_otherwise: bool  # and it kept the count that another product's read gave
 
 
 async def _write_pool(
     conn: Connection,
     connection_id: ShopConnectionId,
+    product_id: ProductId,
     read: ShopPool,
     actor: Actor,
     now: datetime,
@@ -293,17 +300,29 @@ async def _write_pool(
 ) -> _WrittenPool:
     """Before the variants that draw on it. It keeps its id while nothing does, so what
     was taken from it goes on counting once its shop brings a variant back; of such a
-    one, too, the shop says anew what there is."""
+    one, too, the shop says anew what there is.
+
+    News of a pool's stock finds the products known to draw on it. One that others draw
+    on and this product did not may have been counted anew while this product was read,
+    and the news of that passed it by. So a count that differs is not taken: the
+    product is known from now, and is read again."""
     held = await fetch_one(
         conn,
         """
         SELECT s.id, s.quantity, EXISTS (
                  SELECT 1 FROM variant v WHERE v.stock_pool_id = s.id
-               ) AS drawn_on
+               ) AS drawn_on, EXISTS (
+                 SELECT 1 FROM variant v
+                 WHERE v.stock_pool_id = s.id AND v.product_id = %(product)s
+               ) AS drawn_on_here
         FROM stock_pool s
         WHERE s.connection_id = %(connection)s AND s.platform_item_id = %(item)s
         """,
-        {"connection": connection_id, "item": read.platform_item_id},
+        {
+            "connection": connection_id,
+            "product": product_id,
+            "item": read.platform_item_id,
+        },
         _PoolRow,
     )
     if held is None:
@@ -320,7 +339,11 @@ async def _write_pool(
                 "quantity": pool.quantity,
             },
         )
-        return _WrittenPool(pool, is_new_here=True)
+        return _WrittenPool(pool, is_new_here=True, counted_otherwise=False)
+    is_new_here = not held.drawn_on_here
+    if is_new_here and held.drawn_on and held.quantity != read.quantity:
+        kept = StockPool(held.id, held.quantity)
+        return _WrittenPool(kept, is_new_here=True, counted_otherwise=True)
     if held.quantity != read.quantity:
         await conn.execute(
             "UPDATE stock_pool SET quantity = %(quantity)s WHERE id = %(id)s",
@@ -328,7 +351,30 @@ async def _write_pool(
         )
     if held.quantity != read.quantity or not held.drawn_on:
         await release_pool(conn, held.id, actor, now)
-    return _WrittenPool(StockPool(held.id, read.quantity), not held.drawn_on)
+    return _WrittenPool(
+        StockPool(held.id, read.quantity), is_new_here, counted_otherwise=False
+    )
+
+
+async def are_counted_so(
+    conn: Connection, connection_id: ShopConnectionId, pools: tuple[ShopPool, ...]
+) -> bool:
+    """Whether we hold each of these with the count read. A product's own digest does
+    not say so: another product's read may have counted a pool of its since."""
+    held = await fetch_all(
+        conn,
+        """
+        SELECT platform_item_id, quantity FROM stock_pool
+        WHERE connection_id = %(connection)s AND platform_item_id = ANY(%(items)s)
+        ORDER BY id
+        """,
+        {
+            "connection": connection_id,
+            "items": [pool.platform_item_id for pool in pools],
+        },
+        ShopPool,
+    )
+    return set(held) == set(pools)
 
 
 async def _id_of(

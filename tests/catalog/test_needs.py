@@ -15,6 +15,7 @@ from mor.catalog.needs import (
     customs_facts,
     needs_of,
     skus_given_twice,
+    skus_without_one_code,
     variants_alike,
 )
 from mor.catalog.quantities import Supply
@@ -284,6 +285,28 @@ def test_a_sku_is_given_twice_where_two_products_carry_it_and_not_within_one(
         first,
         second,
     ]
+
+
+def test_one_good_in_two_products_is_not_given_twice_and_needs_one_code(
+    rng: random.Random,
+) -> None:
+    alone, in_a_set = _product(rng, SIZE_S), _product(rng, SIZE_S, dress_size("M"))
+    listed = replace(in_a_set.variants[0], stock_pool_id=alone.pools[0].id)
+    in_a_set = replace(in_a_set, variants=(listed, in_a_set.variants[1]))
+    products = [alone, in_a_set]
+    assert skus_given_twice(products) == {}
+    one, other = HsCode("620449"), HsCode("610910")
+    for codes, waits in (
+        ({}, False),
+        ({alone.id: one}, True),
+        ({alone.id: one, in_a_set.id: other}, True),
+        ({alone.id: one, in_a_set.id: one}, False),
+    ):
+        assert (SKU in skus_without_one_code(products, codes)) == waits
+    # A third that its shop counts apart: which goods the SKU names is not known.
+    products.append(_product(rng, SIZE_S))
+    assert list(skus_given_twice(products)) == [SKU]
+    assert skus_without_one_code(products, {alone.id: one}) == {}
 
 
 def test_two_variants_of_a_product_with_the_same_options_are_alike(

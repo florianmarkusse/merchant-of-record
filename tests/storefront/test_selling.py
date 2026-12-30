@@ -13,7 +13,7 @@ from mor.catalog.shop_prices import record_tax_setting
 from mor.checkout.records import AfterPayment, CheckoutSession
 from mor.checkout.sessions import session_by_id
 from mor.db.connect import Connection, connect
-from mor.ids import CheckoutSessionId, MerchantId, MerchantSku
+from mor.ids import CheckoutSessionId, HsCode, MerchantId, MerchantSku, VariantId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.flow import NotPayable, pay
@@ -30,15 +30,18 @@ from mor.storefront.selling import (
     TooHeavy,
 )
 from mor.storefront.settings import pause
-from tests.flow.catalog_actions import STAFF, known_products
+from tests.flow.catalog_actions import STAFF, classify, known_products, shown_now
 from tests.flow.storefront_actions import (
     CART_URL,
+    cart_of_one,
     first_option,
     pay_for,
+    put_in_the_cart,
+    variants_of,
 )
 from tests.helpers import KEYS
 from tests.races import second_waits
-from tests.shops.catalog import delete, goods, put, with_stock
+from tests.shops.catalog import delete, goods, one_listing, put, with_stock
 from tests.shops.support import (
     Shops,
     install,
@@ -257,5 +260,64 @@ def test_what_bears_on_a_sale_waits_for_a_checkout_that_is_being_made(
                 await record_tax_setting(conn, connection.id, include_tax=True)
 
         await second_waits(shops.url, buys, changes)
+
+    run_shops(database_url, body)
+
+
+# --- one good in several listings ----------------------------------------------------
+
+
+def test_the_last_one_of_a_good_is_sold_once_whichever_listing_a_buyer_took(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        merchant_id = await live_shop(
+            shops,
+            one_listing("p-1", "TEE", stock=1),
+            one_listing("p-2", "TEE", stock=1),
+        )
+        now, rng = shops.clock[0], shops.rng
+        sessions: list[CheckoutSessionId] = []
+        async with await connect(shops.url) as conn:
+            listings: list[VariantId] = []
+            for product_id in await known_products(conn):
+                listings.extend(await variants_of(conn, product_id))
+            assert len(listings) == 2
+            for variant_id in listings:
+                cart_id = await cart_of_one(conn, merchant_id, variant_id, now, rng)
+                started = await check_out(shops, cart_id)
+                assert isinstance(started, CheckoutSession), started
+                await quote(shops, started.id)
+                sessions.append(started.id)
+            both = await cart_of_one(conn, merchant_id, listings[0], now, rng)
+            await put_in_the_cart(conn, both, listings[1], 1, now)
+            assert isinstance(await check_out(shops, both), LinesRefused)
+            first, second = sessions
+            assert await pay_for(conn, first, now, rng) == "a checkout can be paid"
+            assert await pay_for(conn, second, now, rng) == "no payment: sold out"
+
+    run_shops(database_url, body)
+
+
+def test_a_good_is_not_sold_while_its_listings_have_different_codes(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        merchant_id = await live_shop(
+            shops, one_listing("p-1", "TEE"), one_listing("p-2", "TEE")
+        )
+        now, rng = shops.clock[0], shops.rng
+        async with await connect(shops.url) as conn:
+            product_id = (await known_products(conn))[0]
+            shown = await shown_now(conn, product_id)
+            assert shown is not None
+            await classify(conn, product_id, HsCode("610910"), shown, now, rng)
+            (variant_id,) = await variants_of(conn, product_id)
+            cart_id = await cart_of_one(conn, merchant_id, variant_id, now, rng)
+        refused = await check_out(shops, cart_id)
+        assert isinstance(refused, LinesRefused)
+        (line,) = refused.lines
+        assert isinstance(line, NotSellable)
+        assert line.needs == (Need.CLASSIFICATION,)
 
     run_shops(database_url, body)

@@ -3,6 +3,11 @@ API over OAuth 1.0a (HMAC-SHA256). Docs read on 29-Dec-2026. Strictly read-only:
 store configuration, products (simple and configurable), attributes and inventory (MSI
 with legacy `stock_item` fallback).
 
+A simple product may be listed alone and be an option of several configurables at once
+(`catalog_product_super_link` is unique on the pair, read on 30-Dec-2026). Listed alone,
+its variant has its `entity_id`; as an option, its parent's and its own (`20-21`). Each
+draws on the pool named by its own, as it is one physical good.
+
 How a call ends, beside `mor.vendor_calls`:
 - 401: `AccessRefused` (integration revoked, deactivated or bad credentials);
 - 429: `RateLimited`, using `Retry-After` (default 60 s);
@@ -571,6 +576,7 @@ async def _build_simple_variant(
     raw: Mapping[str, object],
     config: _StoreConfig,
     stock_number: _MagentoStock | None,
+    configurable: int | None,  # the id of the one it is an option of
     option_values: tuple[str, ...],
     fallback_weight_g: int | None,
     fallback_origin: CountryCode | None,
@@ -594,8 +600,11 @@ async def _build_simple_variant(
     weight_g = reading.weight_grams(raw.get("weight"), config.weight_unit_grams)
     origin = _origin_of(attrs)
     platform_item_id = ShopItemId(str(entity_id))
+    variant_key = str(entity_id)
+    if configurable is not None:
+        variant_key = f"{configurable}-{entity_id}"
     variant = ShopVariant(
-        platform_variant_id=ShopVariantId(str(entity_id)),
+        platform_variant_id=ShopVariantId(variant_key),
         platform_item_id=platform_item_id,
         details=VariantDetails(
             option_values=option_values,
@@ -646,6 +655,7 @@ async def _build_product(
             raw,
             config,
             stock_number,
+            None,
             (),
             None,
             None,
@@ -723,6 +733,7 @@ async def _build_product(
             child,
             config,
             stock_number,
+            entity_id,
             tuple(values),
             parent_weight_g,
             parent_origin,

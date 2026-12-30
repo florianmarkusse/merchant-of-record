@@ -47,6 +47,8 @@ PRODUCTS = (
     ShopProductId("p-4"),
 )
 SKUS = (MerchantSku("A"), MerchantSku("B"), MerchantSku("C"))
+# Of one good that several products of a shop list, from one pool.
+LISTED = MerchantSku("LISTED")
 CODES = (HsCode("620449"), HsCode("610910"), HsCode("420222"))
 OWN_CODES = ("6204.49", "610910", None)
 MOST_SIZES = 3
@@ -75,6 +77,8 @@ def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods
                 hs_code=picks.choice(OWN_CODES),
             )
         )
+    if picks.random() < 0.4:
+        sizes.append(_one_listing(platform_product_id, picks))
     drawn = Goods(
         platform_product_id=platform_product_id,
         title=picks.choice(("Linen shirt", "Shirt")),
@@ -87,6 +91,20 @@ def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods
     # Two of its variants are the same choice, each with its own price and stock.
     sizes[1] = replace(sizes[1], called=name_of(sizes[0]))
     return replace(drawn, sizes=tuple(sizes))
+
+
+def _one_listing(platform_product_id: ShopProductId, picks: random.Random) -> Size:
+    """Mostly as the other products list the good, and now and then under a SKU that
+    other goods have, or counted apart from them."""
+    return Size(
+        platform_variant_id=ShopVariantId(f"{platform_product_id}-listed"),
+        sku=picks.choice((LISTED, LISTED, LISTED, LISTED, SKUS[0])),
+        pool=picks.choice((LISTED, LISTED, LISTED, LISTED, LISTED, None)),
+        across=True,
+        stock=new_stock(picks),
+        price_minor=picks.choice((890_000, 1_200_000)),
+        hs_code=picks.choice(OWN_CODES),
+    )
 
 
 @dataclass(frozen=True)
