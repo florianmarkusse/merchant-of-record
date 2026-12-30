@@ -126,8 +126,12 @@ order cancelled or refunded ──▶ cancel the copy, its stock put back
     sells from a counter the shop does not know of keeps the first. One that finds nothing
     on the shelf still says so on our platform until the parcel is picked up, and the
     buyer is refunded.
-  - Shopify has no copies, so only the first. A merchant there that does not want to wait
-    sets a number aside for us, which books at once already (S §7).
+  - **A number set aside for us goes before both, on every platform** (S §7, built): what
+    is sold from it books at once, however the setting stands. It is per variant or for
+    the whole shop, and the same for the hosted storefront and inside the shop. Its copy
+    only records, also where the platform could take stock: the merchant took those goods
+    out of its shop's count already, and they would be counted off twice.
+  - Shopify has no copies, so there a number set aside is the one way not to wait.
 - **Write access** is asked for only when a merchant turns copies on. Reading keeps its
   own read-only key.
 
