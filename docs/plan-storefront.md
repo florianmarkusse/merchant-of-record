@@ -39,12 +39,12 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13b**, the merchant's pages behind the sign-in that 13a built (`mor.people`,
-`mor.web.sign_in`, `mor.emails`, migration `0093`; `design-sign-in.md`, agreed with the
-owner). `/merchant` names a person's merchants and links nowhere yet. `sign_in.signed_in`
-says who asks, `mor.people.access` what they may see; `ActorKind` has no kind for a person
-yet. The pages were written for Shopify's script: a refused form is a page of its own
-(`shop_layout.refused_form`), which without the script loses what was typed.
+**Next: step 13c**, order copies on the fake shop. A merchant signs in to us and has its
+pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
+`mor.web.sign_in`, `mor.web.shop_session` (who asks, at either address),
+`mor.web.shop_people`, migrations `0093` and `0094`. A new page of a merchant's joins
+`merchant_pages` in `mor.web.main` once and is served at both addresses; its refused form
+is the page again, through `NotRead` and `Refused`.
 13a to 13h build I: selling inside the merchant's own shop, at its own address,
 with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
@@ -57,6 +57,10 @@ To look at once there is a real Magento store, found while reading its source fo
 tried nowhere: a configurable's disabled options (`status` 2) are not left out, so we may
 sell them; and its product lists seem to leave out `stock_item`, so goods it does not
 count (`manage_stock` off) may be read as counted.
+
+Open, blocking no step: a merchant whose shop uninstalled our app sees none of its pages, so
+neither the orders nor the labels it still has, in the shop's admin or signed in to us.
+Until that is designed it writes to us.
 
 Waiting on the owner, blocking 13h alone: asking BigCommerce whether we may send buyers
 abroad to our own checkout, also from a private app (I §6).
@@ -430,6 +434,8 @@ Tier: heavy — who may enter what of a shop, with a second way to be known.
 inviting colleagues. Who is asking comes from `mor.web.shop_session`: from Shopify's
 script alone now. A merchant may have several shops, and one of a hosted storefront only
 has none. The numbers it sets aside need this too.
+
+Done.
 
 ### 13c. Order copies, on the fake shop
 
