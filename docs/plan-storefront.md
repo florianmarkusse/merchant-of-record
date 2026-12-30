@@ -5,7 +5,7 @@ session.
 
 ## Where this stands
 
-Steps 1 to 12b are built and not deployed: `mor.catalog` and
+Steps 1 to 12c are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -28,7 +28,7 @@ alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
 `0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
-`0030`, `0031`, `0032`, `0033`. Shopify's module was tried on
+`0030`, `0031`, `0032`, `0033`, `0034`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
@@ -39,16 +39,18 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 12c**, one Magento product in several listings. An option's variant gets an id
-of its parent's and its own there; WooCommerce's open variations already have ids made of
-two parts (`19&Size=M`), and share a pool within one product. `Need.UNIQUE_CHOICE` (two
-variants of a product with the same options, `variants_alike`) is beside the SKU rule that
-12c changes. The catalog machine's scenes in a polled shop compare it after each change
-(`_read_the_change`), as no webhook tells of one. Then Haravan (13), whose docs are still to be
-read, also for whether trying it needs a test store the owner sets up. `static_credential`,
-`polling` and per-storefront `media_origin` CSP are already built for self-hosted platforms,
-with registering, connecting and rotating a shop's token (`add_static_app`,
-`connect_static_shop`).
+**Next: step 13**, Haravan, whose docs are still to be read, also for whether trying it
+needs a test store the owner sets up. `static_credential`, `polling` and per-storefront
+`media_origin` CSP are already built for self-hosted platforms, with registering,
+connecting and rotating a shop's token (`add_static_app`, `connect_static_shop`). A
+platform that lists one good several times gives each listing a variant id of its own and
+all of them one pool id (S §4); in tests, `tests.shops.catalog.one_listing` makes such a
+product.
+
+To look at once there is a real Magento store, found while reading its source for 12c and
+tried nowhere: a configurable's disabled options (`status` 2) are not left out, so we may
+sell them; and its product lists seem to leave out `stock_item`, so goods it does not
+count (`manage_stock` off) may be read as counted.
 
 Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
 docs do not list what `weight_units` may say, so look at that first); sending Shopify the questions in
@@ -390,28 +392,11 @@ Done.
 
 Tier: heavy — it changes which SKUs may be sold, on every platform.
 
-Found by reading the code, not reproduced yet. `mor.shops.magento` names a variant by the simple
-product's `entity_id`, both where it is listed alone and as an option of a configurable. We hold a
-variant's id once per shop (`variant_platform_key`), so the second listing fails to be written and
-never syncs. The same goes for a simple product that is an option of two configurables. To be
-mended before a real Magento shop connects.
+Decided with the owner: both listings may be sold. One physical good that a shop lists as
+several products is one stock pool, so its SKU is not given twice, and it has an HS code
+only while all of them were classified with the same one (S §4, §5, §7, §12).
 
-Decided with the owner: **both listings may be sold.** A SKU on several products is fine where every
-variant that carries it draws on the same stock pool, as it is then one physical good. Its HS code
-holds only where all those products were classified with the same code; until then it has none, and
-staff see why.
-
-- Check in Magento's docs that a child can be visible alone and belong to several configurables.
-- Tests that fail first: alone and in a configurable, and in two configurables, read in either order.
-- An option's variant is named by its parent's and its own id. Its pool stays the child's
-  `entity_id`, so all its listings share one count.
-- The SKU rule changes in `skus_given_twice`, `carriers_of` and `follow_the_products`, and in the
-  texts of the staff's and the merchant's page.
-- The fake offers a pool that two products share, which its `shop_fake_pool` cannot hold now. The
-  catalog machine and `shop-runs` cover it: nothing is oversold across products, and news of the
-  stock reads both. Each new check is seen to fail on a planted bug.
-- No migration of ours is expected, as a pool may span products already; the fake's needs one.
-- S §4, §7 and §12 follow.
+Done.
 
 ### 13. Haravan
 
