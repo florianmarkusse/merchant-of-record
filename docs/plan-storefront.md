@@ -5,7 +5,7 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 13d are built and not deployed: `mor.catalog` and
+Steps 1 to 13e are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -28,7 +28,7 @@ fake alone; the merchant's page is `mor.web.shop_keeping`), how many it sells (`
 alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095`, `0096` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095`, `0096`, `0097` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`, `0031`, `0032`, `0033`, `0034`, `0035`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
@@ -40,8 +40,17 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13e**, the merchant's own address. 13d is done: what a shop may choose and why
-not is `mor.order_copies.settings`, for the page and the command line; a later platform
+**Next: step 13f**, the extension's protocol. 13e is done: a merchant's own address is
+`mor.hosts` with its page `mor.web.shop_address`, and `mor.web.hosts` picks the app that
+answers at a host. A new link to a buyer's checkout or order starts from
+`mor.hosts.serving.checkout_address`, never from `self_url`, so the extension's answer does
+too; a new page of a buyer's joins `buyer_pages` in `mor.web.main` and is then also served
+at merchants' checkouts. On a laptop an address below `localhost` works by itself
+(`shop.fruit.localhost`). What the server must do for these is in `README.md`, Deploy.
+Apple Pay and Google Pay are 13j, whose design waits for the owner (`design-wallets.md` §5).
+
+What a shop may choose about copies, and why
+not, is `mor.order_copies.settings`, for the page and the command line; a later platform
 gets both by its entry in `mor.shops.registry` alone. The sandbox's shops that were seeded
 before 13c take no copies: only apps the seed makes from then on do. A merchant signs in to us and has its
 pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
@@ -49,8 +58,8 @@ pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
 `mor.web.shop_people`, migrations `0093` and `0094`. A new page of a merchant's joins
 `merchant_pages` in `mor.web.main` once and is served at both addresses; its refused form
 is the page again, through `NotRead` and `Refused`.
-To check before starting 13e: the newest logs in `~/.local/state/soak/mor/logs`. The first
-soak of 13c and 13d is the first one on 13d's commit or later; `catalog-flow` failing on
+To check before starting 13f: the newest logs in `~/.local/state/soak/mor/logs`. The first
+soak of 13c, 13d and 13e is the first one on their commits or later; `catalog-flow` failing on
 `3834246` was fixed in `2b356e7`. In `catalog-flow` "waits though its merchant wants its
 label at once" is reached in about 2% of runs (240 runs), so it needs most of its budget.
 13a to 13i build I: selling inside the merchant's own shop, at its own address,
@@ -481,6 +490,8 @@ Done.
 ### 13e. The merchant's own address
 
 Tier: heavy — hosts, certificates and cookies. I §3.
+
+Done.
 
 ### 13f. The extension's protocol, on the fake shop
 
