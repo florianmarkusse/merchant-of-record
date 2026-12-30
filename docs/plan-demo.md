@@ -49,11 +49,16 @@ checkout hosts), each via CNAME to `to-<random>.bordertabby.com`.
 
 ## Where this stands
 
-Nothing built or deployed yet. **Next: step 1** (optional SMTP in `test` and staff sign-in
-with email code + TOTP).
+Step 1 is done: `ENVIRONMENT=test` supports optional SMTP (using SMTP when all five
+`SMTP_*`/`EMAIL_FROM` vars are set, falling back to `logs/emails.log` when unset, refusing
+partial sets), and two-factor staff sign-in (6-digit email code + sealed TOTP with replay
+protection and 12-hour sessions) guards `/staff/*` and the `/_fake/` control panel in
+`test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with `python -m mor.staff` for
+CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` / `BorderTabby Dev` issuers).
+**Next: step 2** (BorderTabby sandbox VPS deploy at `sandbox.bordertabby.com`).
 
-No open decisions block step 1. Step 2 waits on provisioning VPS 1 and DNS records; step 3
-on VPS 2 and DNS; step 6 on opening a BigCommerce sandbox/trial store.
+Step 2 waits on provisioning VPS 1 and DNS records; step 3 on VPS 2 and DNS; step 6 on
+opening a BigCommerce sandbox/trial store.
 
 ## Steps
 
@@ -72,6 +77,8 @@ Tier: heavy — public-facing staff authentication, sealed TOTP secrets, and pro
   when staff auth is active), while keeping the fake PSP card-fields endpoints public for
   buyer checkouts and keeping local `dev` and tests working smoothly. Update
   `design-sign-in.md` §6 once built.
+
+Done.
 
 ### 2. BorderTabby sandbox VPS deploy (`sandbox.bordertabby.com`)
 
