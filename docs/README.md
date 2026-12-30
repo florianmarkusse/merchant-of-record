@@ -59,6 +59,9 @@ the Shopify and Haravan apps (`design-storefront.md`), being built by
 
 Slices of their own, placed when needed:
 
+- **A demo for possible customers**, after 13i of `plan-storefront.md` and before Apple Pay and
+  Google Pay (the owner, 30-Dec-2026). Designed first: what it shows, to whom, and where it
+  runs.
 - **Staff sign-in** (the merchants' sign-in for staff too, the person recorded as
   actor; whether it needs an authenticator app, or staff pages stay off the public
   internet, is decided then: `design-sign-in.md` §6), before the first prod deploy; until then staff pages are mounted outside prod

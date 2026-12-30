@@ -124,6 +124,9 @@ What shapes the design:
 - **Amounts**: decimal-string providers (Mollie, Nuvei, 2C2P) are
   formatted by integer division and padding, never through a float.
 
+**Stripe is our first PSP**, decided by the owner on 30-Dec-2026. Its module is a slice of its
+own once the entity that signs is known (§10). The list below is for those after it.
+
 **Shortlist** (from the docs only; to confirm with each provider's sales
 team for entity eligibility and pricing):
 
@@ -302,5 +305,5 @@ checkout and never in place of it (`design-storefront.md`).
    buyer countries come first?
 3. Expected buyer mix by method (cards vs QR and wallets), once the first
    merchants are known.
-4. May we register names of merchants' own domains for Apple Pay and Google Pay, as
-   the seller there? Ask each PSP (`design-wallets.md` §5).
+4. For Stripe: may a merchant of record offer Apple Pay and Google Pay, and may we register
+   names of merchants' own domains for them (`design-wallets.md` §5)?

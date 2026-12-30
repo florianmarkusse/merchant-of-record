@@ -1,7 +1,8 @@
 # Apple Pay and Google Pay
 
 Status: proposed on 30-Dec-2026, not built, for step 13j of `plan-storefront.md`. The
-owner wants both; the design waits for the owner's answers under §5.
+owner wants both, on our own checkout host first, after 13i and the demo for possible
+customers (`README.md`). What Stripe must answer first is in §5.
 
 ## 1. What a wallet is to us
 
@@ -29,8 +30,9 @@ decides how much of this can be automatic (docs read on 30-Dec-2026):
 
 Google [takes no wildcard](https://developers.google.com/pay/api/web/guides/test-and-deploy/publish-your-integration)
 and reviews a website's integration, so through Adyen each merchant's own checkout address is
-work for a person. At our own host it is one name, once, with either PSP. This is a
-point for Stripe in choosing the PSP (`design-psp-integration.md`).
+work for a person. At our own host it is one name, once, with either PSP. Stripe is our first
+PSP (`design-psp-integration.md` §3), so names are registered by a call; `by_hand` below
+is for a later one.
 
 ## 3. What we would build
 
@@ -56,13 +58,25 @@ The real buttons, on a real iPhone and Android phone, at a real https name. All 
 built and tested before that. The PSP module, its CSP origins and its script come
 with the first PSP we sign with.
 
-## 5. Open, for the owner
+## 5. What Stripe must answer first
 
-1. **Our own host first?** Recommended: yes. Wallets then work for every merchant without an
-   address of its own, and with either PSP. Those with one follow by the same table.
-2. **May we register names that belong to merchants, as their seller?** The PSP must confirm
-   it, for Apple's and Google's terms. Asked together with the other questions for a PSP
-   (`design-psp-integration.md` §10). If not, a merchant with its own checkout address has
-   to choose between that and wallets.
-3. **When?** Recommended: after 13i, or once the first PSP is chosen if that is sooner. Before
-   a PSP the fake shows the flow, but no buyer gains from it.
+Read on 30-Dec-2026; both are for Stripe in writing, before 13j is built.
+
+1. **May a merchant of record offer these wallets at all?** Apple refuses a website that is a
+   "staged digital wallet (e.g., where a second payment transaction is conducted in order to
+   complete the first transaction or where there is a substitute merchant of record in a
+   transaction)" ([Apple](https://developer.apple.com/apple-pay/acceptable-use-guidelines-for-websites/)),
+   and Google's [policy](https://payments.developers.google.com/terms/aup) has the same
+   words. We think it is not us: the buyer buys from us, pays us once and gets our invoice,
+   and nobody takes the seller's place after that. But the words are close to what we call
+   ourselves, and Apple may turn Apple Pay off at any time.
+   It holds at our own host as much as at a merchant's.
+2. **May we register a merchant's own address in our account?** Apple's
+   [terms](https://stripe.com/legal/apple-pay) know a website "branded under Your name or
+   trademark", or one branded as a merchant's, run by a platform it engaged. Ours at
+   `checkout.fruit.vn` is between the two: the merchant's name in the address, and us as
+   the seller. At our own host, under our name, this question does not arise.
+
+If the first is no, there are no wallets. If only the second is no, wallets are at our own
+host alone, and a merchant that wants them leaves its checkout there; its storefront may
+have its own address all the same.

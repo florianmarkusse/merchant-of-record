@@ -47,7 +47,7 @@ answers at a host. A new link to a buyer's checkout or order starts from
 too; a new page of a buyer's joins `buyer_pages` in `mor.web.main` and is then also served
 at merchants' checkouts. On a laptop an address below `localhost` works by itself
 (`shop.fruit.localhost`). What the server must do for these is in `README.md`, Deploy.
-Apple Pay and Google Pay are 13j, whose design waits for the owner (`design-wallets.md` §5).
+Apple Pay and Google Pay are 13j, after 13i and the demo (`README.md`).
 
 What a shop may choose about copies, and why
 not, is `mor.order_copies.settings`, for the page and the command line; a later platform
@@ -520,8 +520,10 @@ Once BigCommerce has answered (I §6).
 
 Tier: heavy — a payment method, and names registered at a vendor.
 
-`docs/design-wallets.md`: proposed, and its §5 is open. The owner answers that first. The
-port, the fake and the page can be built without a real PSP; the real buttons cannot.
+`docs/design-wallets.md`, at our own host first. After 13i and the demo for possible customers
+(`README.md`), and once Stripe has answered its §5: the first answer may be that we cannot
+have them. The port, the fake and the page can be built without a real PSP; the real buttons
+cannot.
 
 ### 14. Haravan
 
