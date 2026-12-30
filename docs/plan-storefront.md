@@ -1,7 +1,7 @@
 # Plan: the international storefront and the shop apps
 
-What is left to build of `design-storefront.md` (S below), in order. One step per
-session.
+What is left to build of `design-storefront.md` (S below) and `design-in-shop.md` (I below),
+in order. One step per session.
 
 ## Where this stands
 
@@ -39,10 +39,9 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13a**, the merchant's sign-in, of `design-in-shop.md` (I below): selling inside
-the merchant's own shop, at its own address, with orders copied back. The owner postponed
-Haravan (14) until after it; its docs are still to be read, also for whether
-trying it needs a test store the owner sets up. `static_credential`, `polling` and per-storefront
+**Next: step 13a**, the merchant's sign-in, which starts with a design for the owner to
+agree to. 13a to 13g build I: selling inside the merchant's own shop, at its own address,
+with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
 connecting and rotating a shop's token (`add_static_app`, `connect_static_shop`). A
 platform that lists one good several times gives each listing a variant id of its own and
@@ -53,6 +52,9 @@ To look at once there is a real Magento store, found while reading its source fo
 tried nowhere: a configurable's disabled options (`status` 2) are not left out, so we may
 sell them; and its product lists seem to leave out `stock_item`, so goods it does not
 count (`manage_stock` off) may be read as counted.
+
+Waiting on the owner, blocking 13g alone: asking BigCommerce whether we may send buyers
+abroad to our own checkout, also from a private app (I §6).
 
 Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
 docs do not list what `weight_units` may say, so look at that first); sending Shopify the questions in
@@ -114,6 +116,11 @@ maybe a check of the label in Shopify's mobile app (`README.md`, Waiting until n
   `tests/web/page_states.py`; a fuzzer `deploy/soak.toml`.
 - A bug that the fuzzers miss when planted gets a pinned test: a late answer to a shop
   deleted meanwhile is `tests/storefront/test_brands.py`, on the effect's own steps.
+- A new milestone of a fuzzer is measured before the commit: a full soak wants 100 of
+  each within `most_examples`. Runs side by side need a copy of the tree each, as those of
+  one checkout wait for its test database, and each begins with the same first example, so
+  it counts once. In `shop-runs` "opened while it was removed" is reached in about 3% of
+  runs (30-Dec-2026), so its next soak may fall short.
 - A migration takes the next free number after a rebase on `origin/main`, just before
   the commit; look again if the push has to rebase, as two files with one number do not
   conflict in git. It is applied to `mor_dev` and `mor_sandbox` once it is pushed.
@@ -406,14 +413,19 @@ Tier: heavy — authentication of people outside.
 
 I §4: WooCommerce, Magento and BigCommerce merchants see the pages that Shopify's admin
 shows, behind a sign-in of ours. Design it first, with staff sign-in (`README.md`), and ask
-the owner.
+the owner. The pages are `mor.web.shop_pages`, `shop_storefront`, `shop_quantities` and
+`shop_orders`, and who is asking comes from `mor.web.shop_session`: from Shopify's script
+alone now, so without JavaScript nobody is known. A merchant may have several shops, and
+one of a hosted storefront only has none. The numbers it sets aside need this too.
 
 ### 13b. Order copies, on the fake shop
 
 Tier: heavy — a flow with a vendor call, how stock is counted, and when a label is booked.
 
 I §1, §4: what a platform allows, the copy with its guard, cancelling it, and the setting
-for when a label is booked. The fake offers each kind; the fuzzers draw them.
+for when a label is booked. What is sold from a number set aside only records. The fake
+offers each kind; the fuzzers draw them. The taking's end changes in
+`mor.catalog.quantities.supplies_of`, and who waits in `mor.orders.confirmations`.
 
 ### 13c. The merchant's own address
 
