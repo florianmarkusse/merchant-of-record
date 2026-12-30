@@ -39,8 +39,11 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13**, Haravan, whose docs are still to be read, also for whether trying it
-needs a test store the owner sets up. `static_credential`, `polling` and per-storefront
+**Next: the owner's reply to `design-in-shop.md`** (proposed 30-Dec-2026), before any code:
+selling inside the merchant's own shop, its own address, and orders copied back, on one
+engine with an adapter per platform. Its §7 becomes the steps here once agreed. The owner
+postponed Haravan (13) until after those; its docs are still to be read, also for whether
+trying it needs a test store the owner sets up. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
 connecting and rotating a shop's token (`add_static_app`, `connect_static_shop`). A
 platform that lists one good several times gives each listing a variant id of its own and
@@ -399,6 +402,8 @@ only while all of them were classified with the same one (S §4, §5, §7, §12)
 Done.
 
 ### 13. Haravan
+
+Postponed by the owner on 30-Dec-2026, until after the steps of `design-in-shop.md`.
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
 inventory and webhooks.
