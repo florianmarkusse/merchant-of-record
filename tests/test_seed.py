@@ -25,18 +25,19 @@ from mor.seed import (
     DEFAULT_PSP,
     SANDBOX_SHOP,
     SeedInProd,
+    bank_setup_calls,
+    carrier_webhook_calls,
     lock_seed,
+    psp_setup_calls,
+    rail_setup_calls,
     seed_bank_accounts,
     seed_carriers,
     seed_merchant,
     seed_payout_currencies,
     seed_psp_accounts,
     seed_shop_apps,
-    set_up_fake_bank,
-    set_up_fake_psp,
-    set_up_fake_rails,
-    set_up_fake_shops,
-    subscribe_carrier_webhooks,
+    shop_setup_calls,
+    tell_fakes,
 )
 from mor.shops.records import TokenMode
 from tests.helpers import count_rows, settings_at, wire
@@ -75,8 +76,6 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
             first = await seed_carriers(conn, settings, NOW, rng)
             again = await seed_carriers(conn, settings, NOW, rng)
             account = await carrier_account(conn, CarrierCode("carrier"))
-        assert not isinstance(first, SeedInProd)
-        assert not isinstance(again, SeedInProd)
         assert [seeded.created for seeded in first] == [True]
         assert [seeded.created for seeded in again] == [False]
         assert account is not None
@@ -86,8 +85,8 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
         wired = wire(database_url, lambda: NOW, lambda: rng)
         async with wired.http, wired.control:
             for seeded in (first, again):
-                subscribed = await subscribe_carrier_webhooks(
-                    wired.control, settings, seeded
+                subscribed = await tell_fakes(
+                    wired.control, carrier_webhook_calls(settings, seeded)
                 )
                 assert subscribed is None
         webhooks = "SELECT count(*) FROM fake_vendor.carrier_webhook"
@@ -106,14 +105,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
             again = await seed_merchant(conn, settings, NOW, rng)
             assert isinstance(first, NewKey) and again is None
             found = await authenticate(conn, f"Bearer {first.text}", KeyEnv.TEST)
-            refused = await seed_merchant(
-                conn,
-                settings_at(database_url, Environment.PROD),
-                NOW,
-                rng,
-            )
         assert found is not None and found.merchant.display_name == "Sandbox Shop"
-        assert isinstance(refused, SeedInProd)
         assert await count_rows(database_url, "SELECT count(*) FROM merchant") == 1
         assert await count_rows(database_url, "SELECT count(*) FROM product") == 2
         assert await count_rows(database_url, "SELECT count(*) FROM merchant_box") == 2
@@ -133,8 +125,10 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
             for _ in range(2):
                 async with await connect(database_url) as conn, transaction(conn):
                     accounts = await seed_psp_accounts(conn, settings, NOW, rng)
-                    assert not isinstance(accounts, SeedInProd)
-                assert await set_up_fake_psp(wired.control, settings, accounts) is None
+                assert (
+                    await tell_fakes(wired.control, psp_setup_calls(settings, accounts))
+                    is None
+                )
                 names = {account.name for account in accounts}
             assert len(names) == 12
             async with await connect(database_url) as conn:
@@ -174,11 +168,17 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             for _ in range(2):
                 async with await connect(database_url) as conn, transaction(conn):
                     psps = await seed_psp_accounts(conn, settings, NOW, rng)
-                    assert not isinstance(psps, SeedInProd)
                     banks = await seed_bank_accounts(conn, settings, psps, [], NOW, rng)
-                    assert not isinstance(banks, SeedInProd)
-                assert await set_up_fake_psp(wired.control, settings, psps) is None
-                assert await set_up_fake_bank(wired.control, banks, psps) is None
+                assert (
+                    await tell_fakes(
+                        wired.control,
+                        [
+                            *psp_setup_calls(settings, psps),
+                            *bank_setup_calls(banks, psps),
+                        ],
+                    )
+                    is None
+                )
                 psp_count = len(psps)
                 bank_count = len(banks)
             assert bank_count == len(Currency)
@@ -205,20 +205,6 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
     asyncio.run(body())
 
 
-def test_the_psp_seed_is_refused_in_prod(database_url: str, rng: random.Random) -> None:
-    async def body() -> None:
-        async with await connect(database_url) as conn:
-            result = await seed_psp_accounts(
-                conn,
-                settings_at(database_url, Environment.PROD),
-                NOW,
-                rng,
-            )
-        assert isinstance(result, SeedInProd)
-
-    asyncio.run(body())
-
-
 def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_shop(
     database_url: str, rng: random.Random
 ) -> None:
@@ -231,8 +217,10 @@ def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_s
                 async with await connect(database_url) as conn, transaction(conn):
                     await seed_merchant(conn, settings, NOW, rng)
                     apps = await seed_shop_apps(conn, settings, NOW, rng)
-                    assert not isinstance(apps, SeedInProd)
-                assert await set_up_fake_shops(wired.control, settings, apps) is None
+                assert (
+                    await tell_fakes(wired.control, shop_setup_calls(settings, apps))
+                    is None
+                )
                 for app in apps:
                     session = await wired.control.post(
                         f"{app.base_url}/{SANDBOX_SHOP}/open", json={"person": "p"}
@@ -271,7 +259,6 @@ def test_each_payout_currency_gets_a_rail_even_one_from_before_there_were_any(
             await set_payout_currency(conn, old, None, actor, NOW)
             first = await seed_payout_currencies(conn, settings, NOW, rng)
             rails = await seed_payout_currencies(conn, settings, NOW, rng)
-            assert not isinstance(rails, SeedInProd)
             assert rails == first
             assert len(rails) == 2
             # The old row's terms stay.
@@ -281,14 +268,19 @@ def test_each_payout_currency_gets_a_rail_even_one_from_before_there_were_any(
             assert rail.most_per_transfer == Money(499_999_999, Currency.VND)
             assert await payout_rail(conn, Currency.USD) is not None
             banks = await seed_bank_accounts(conn, settings, [], rails, NOW, rng)
-            assert not isinstance(banks, SeedInProd)
         rows = "SELECT count(*) FROM payout_currency"
         assert await count_rows(database_url, rows) == 3
         wired = wire(database_url, lambda: NOW, lambda: rng)
         async with wired.http, wired.control:
-            assert await set_up_fake_bank(wired.control, banks, []) is None
             assert (
-                await set_up_fake_rails(wired.control, settings, rails, banks) is None
+                await tell_fakes(
+                    wired.control,
+                    [
+                        *bank_setup_calls(banks, []),
+                        *rail_setup_calls(settings, rails, banks),
+                    ],
+                )
+                is None
             )
         accounts = "SELECT count(*) FROM fake_vendor.rail_fake_account"
         assert await count_rows(database_url, accounts) == 2

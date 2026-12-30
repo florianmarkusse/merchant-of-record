@@ -91,72 +91,52 @@ def payout_public_id(payout_id: MerchantPayoutId) -> PublicPayoutId:
 
 def parse_session_id(text: str) -> CheckoutSessionId | None:
     found = _parse(_SESSION_PREFIX, text)
-    if found is None:
-        return None
-    return CheckoutSessionId(found)
+    return None if found is None else CheckoutSessionId(found)
 
 
 def parse_merchant_id(text: str) -> MerchantId | None:
     found = _parse(_MERCHANT_PREFIX, text)
-    if found is None:
-        return None
-    return MerchantId(found)
+    return None if found is None else MerchantId(found)
 
 
 def parse_product_id(text: str) -> ProductId | None:
     found = _parse(_PRODUCT_PREFIX, text)
-    if found is None:
-        return None
-    return ProductId(found)
+    return None if found is None else ProductId(found)
 
 
 def parse_shop_id(text: str) -> ShopConnectionId | None:
     found = _parse(_SHOP_PREFIX, text)
-    if found is None:
-        return None
-    return ShopConnectionId(found)
+    return None if found is None else ShopConnectionId(found)
 
 
 def parse_order_id(text: str) -> OrderId | None:
     found = _parse(_ORDER_PREFIX, text)
-    if found is None:
-        return None
-    return OrderId(found)
+    return None if found is None else OrderId(found)
 
 
 def parse_shipment_id(text: str) -> ShipmentId | None:
     found = _parse(_SHIPMENT_PREFIX, text)
-    if found is None:
-        return None
-    return ShipmentId(found)
+    return None if found is None else ShipmentId(found)
 
 
 def parse_refund_id(text: str) -> RefundId | None:
     found = _parse(_REFUND_PREFIX, text)
-    if found is None:
-        return None
-    return RefundId(found)
+    return None if found is None else RefundId(found)
 
 
 def parse_return_id(text: str) -> ReturnRequestId | None:
     found = _parse(_RETURN_PREFIX, text)
-    if found is None:
-        return None
-    return ReturnRequestId(found)
+    return None if found is None else ReturnRequestId(found)
 
 
 def parse_dispute_id(text: str) -> DisputeId | None:
     found = _parse(_DISPUTE_PREFIX, text)
-    if found is None:
-        return None
-    return DisputeId(found)
+    return None if found is None else DisputeId(found)
 
 
 def parse_payout_id(text: str) -> MerchantPayoutId | None:
     found = _parse(_PAYOUT_PREFIX, text)
-    if found is None:
-        return None
-    return MerchantPayoutId(found)
+    return None if found is None else MerchantPayoutId(found)
 
 
 def _parse(prefix: str, text: str) -> uuid.UUID | None:

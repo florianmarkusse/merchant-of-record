@@ -31,7 +31,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.answers import error_response, json_answer, read_json
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 
@@ -44,14 +44,6 @@ type Fault = Literal[
     "specific_duty",
     "preference_note",
 ]
-FAULTS: tuple[Fault, ...] = (
-    "fail_500",
-    "timeout_after_work",
-    "unknown_code",
-    "undecodable",
-    "specific_duty",
-    "preference_note",
-)
 DEFAULT_DUTY = "5%"
 DEFAULT_TAX = "10%"
 
@@ -86,14 +78,6 @@ class RatesAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     taxes: list[RateLine]
 
 
-class ErrorAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    error: str
-
-
-def _error(status: int, code: str) -> Response:
-    return json_answer(ErrorAnswer(code), status)
-
-
 async def _take_fault(conn: FakeConnection) -> Fault | None:
     taken = await maybe_value(
         conn,
@@ -104,12 +88,7 @@ async def _take_fault(conn: FakeConnection) -> Fault | None:
         {},
         str,
     )
-    if taken is None:
-        return None
-    for fault in FAULTS:
-        if fault == taken:
-            return fault
-    raise AssertionError(f"unknown fault {taken!r}")
+    return msgspec.convert(taken, Fault | None)
 
 
 @dataclass(frozen=True)
@@ -141,14 +120,13 @@ async def handle_ask(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    try:
-        body = msgspec.json.decode(await request.body(), type=AskBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    body = await read_json(request, AskBody)
+    if body is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn)
         if fault == "fail_500":
-            return _error(500, "internal_error")
+            return error_response(500, "internal_error")
         await conn.execute(
             """
             INSERT INTO duty_call
@@ -170,7 +148,7 @@ async def handle_ask(
         case "timeout_after_work":
             await hang()
         case "unknown_code":
-            return _error(404, "unknown_code")
+            return error_response(404, "unknown_code")
         case "undecodable":
             return Response(b"<html>maintenance</html>", status_code=200)
         case "specific_duty":
@@ -190,10 +168,9 @@ async def handle_ask(
 async def handle_set_rate(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        body = msgspec.json.decode(await request.body(), type=RateBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    body = await read_json(request, RateBody)
+    if body is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -217,10 +194,9 @@ async def handle_set_rate(
 async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        body = msgspec.json.decode(await request.body(), type=FaultBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    body = await read_json(request, FaultBody)
+    if body is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO duty_fault (fault) VALUES (%(fault)s)", {"fault": body.fault}

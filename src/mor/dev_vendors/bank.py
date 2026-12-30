@@ -32,19 +32,14 @@ from typing import Literal
 import msgspec
 import psycopg
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import (
-    all_values,
-    maybe_value,
-    one_value,
-)
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_all, maybe_value
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from mor.dev_vendors.answers import json_answer
-from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.answers import error_response, json_answer, read_json
+from mor.dev_vendors.connection import FakeConnection, new_id
 from mor.dev_vendors.hang import Hang
 
 
@@ -118,14 +113,6 @@ class BookedAnswer(msgspec.Struct, frozen=True):
     booked: list[str]
 
 
-class ErrorAnswer(msgspec.Struct, frozen=True):
-    error: str
-
-
-def _error(status: int, code: str) -> Response:
-    return json_answer(ErrorAnswer(code), status)
-
-
 # The fake's own table: ISO 4217's, where IDR has 2 (ours has 0).
 ZERO_DECIMAL = frozenset({"VND", "JPY", "KRW"})
 
@@ -144,13 +131,6 @@ def decimal_text(amount_minor: int, currency: str) -> str:
     if places == 0:
         return f"{sign}{whole}"
     return f"{sign}{whole}.{part:0{places}d}"
-
-
-async def _new_id(conn: FakeConnection, prefix: str) -> str:
-    """From the fakes' sequence, never at random: ids sort in the order they
-    were made, so a fuzzer's replay meets the same order."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
-    return f"{prefix}_{number:012d}"
 
 
 async def _pending(
@@ -288,10 +268,9 @@ async def move_rail_money(
 async def handle_setup(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        body = msgspec.json.decode(await request.body(), type=SetupBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    body = await read_json(request, SetupBody)
+    if body is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -317,16 +296,15 @@ async def handle_destination(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     account = request.path_params["account"]
-    try:
-        body = msgspec.json.decode(await request.body(), type=DestinationBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    body = await read_json(request, DestinationBody)
+    if body is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         try:
             async with transaction(conn):
                 currency = await _account_currency(conn, account)
                 if currency is None:
-                    return _error(404, "unknown_account")
+                    return error_response(404, "unknown_account")
                 await conn.execute(
                     """
                     INSERT INTO bank_fake_destination
@@ -342,7 +320,7 @@ async def handle_destination(
                     },
                 )
         except psycopg.errors.ForeignKeyViolation:
-            return _error(404, "unknown_psp_account")
+            return error_response(404, "unknown_psp_account")
     return Response(status_code=204)
 
 
@@ -380,23 +358,22 @@ async def handle_book(
             int,
         )
         if balance is None:
-            return _error(404, "unknown_account")
-        async with conn.cursor(row_factory=class_row(_PendingRow)) as rows:
-            await rows.execute(
-                """
-                SELECT seq, amount_minor, description, counterparty, payout_id,
-                       faults
-                FROM bank_fake_transaction
-                WHERE account = %(account)s AND state = 'pending'
-                ORDER BY seq
-                """,
-                {"account": account},
-            )
-            pending = await rows.fetchall()
+            return error_response(404, "unknown_account")
+        pending = await fetch_all(
+            conn,
+            """
+            SELECT seq, amount_minor, description, counterparty, payout_id, faults
+            FROM bank_fake_transaction
+            WHERE account = %(account)s AND state = 'pending'
+            ORDER BY seq
+            """,
+            {"account": account},
+            _PendingRow,
+        )
         today = clock().date()
         twice: list[_ListedTwice] = []
         for found in pending:
-            transaction_id = await _new_id(conn, "txn")
+            transaction_id = await new_id(conn, "txn_")
             balance += found.amount_minor
             await conn.execute(
                 """
@@ -471,34 +448,34 @@ async def handle_list(
         async with transaction(conn):
             currency = await _account_currency(conn, account)
             if currency is None:
-                return _error(404, "unknown_account")
-            scripted = await all_values(
+                return error_response(404, "unknown_account")
+            scripted = await maybe_value(
                 conn,
                 "DELETE FROM bank_fake_scripted WHERE account = %(account)s"
                 " RETURNING fault",
                 {"account": account},
                 str,
             )
-        if scripted:
-            if scripted[0] == "timeout":
+        if scripted is not None:
+            if scripted == "timeout":
                 await hang()
-            return _error(500, "internal")
+            return error_response(500, "internal")
         if not after.isdigit():
-            return _error(400, "bad_page_key")
-        async with conn.cursor(row_factory=class_row(_BookedRow)) as rows:
-            await rows.execute(
-                """
-                SELECT seq, transaction_id, amount_minor, description,
-                       counterparty, booked_on, balance_after_minor
-                FROM bank_fake_transaction
-                WHERE account = %(account)s AND state = 'booked'
-                  AND seq > %(after)s
-                ORDER BY seq
-                LIMIT %(limit)s
-                """,
-                {"account": account, "after": int(after), "limit": PAGE_SIZE + 1},
-            )
-            found = await rows.fetchall()
+            return error_response(400, "bad_page_key")
+        found = await fetch_all(
+            conn,
+            """
+            SELECT seq, transaction_id, amount_minor, description,
+                   counterparty, booked_on, balance_after_minor
+            FROM bank_fake_transaction
+            WHERE account = %(account)s AND state = 'booked'
+              AND seq > %(after)s
+            ORDER BY seq
+            LIMIT %(limit)s
+            """,
+            {"account": account, "after": int(after), "limit": PAGE_SIZE + 1},
+            _BookedRow,
+        )
     shown: list[Transaction] = []
     next_key: str | None = None
     for booked in found[:PAGE_SIZE]:
@@ -522,10 +499,9 @@ async def handle_list(
 async def handle_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        body = msgspec.json.decode(await request.body(), type=FaultBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    body = await read_json(request, FaultBody)
+    if body is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         try:
             async with transaction(conn):
@@ -538,7 +514,7 @@ async def handle_fault(
                     {"account": body.account, "fault": body.fault},
                 )
         except psycopg.errors.ForeignKeyViolation:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
     return Response(status_code=204)
 
 

@@ -76,8 +76,6 @@ own connections), as a third party's would be. Its PDFs are one-page
 WeasyPrint renders of its own markup.
 """
 
-import hashlib
-import hmac
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -103,8 +101,7 @@ from html_builder import (
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_value
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
@@ -112,10 +109,11 @@ from starlette.routing import Route
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
-from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.answers import json_answer, read_json
 from mor.dev_vendors.bank import iso_exponent
-from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.connection import FakeConnection, new_id
 from mor.dev_vendors.hang import Hang
+from mor.dev_vendors.webhooks import PushHow, push_signed
 
 
 type Flavour = Literal["keyed", "cancellable", "plain"]
@@ -131,16 +129,6 @@ type Fault = Literal[
     "other_currency",
     "already_expired",
 ]
-FAULTS: tuple[Fault, ...] = (
-    "fail_500",
-    "fail_500_after_work",
-    "timeout_after_work",
-    "not_served",
-    "undecodable",
-    "parts_mismatch",
-    "other_currency",
-    "already_expired",
-)
 # What each operation can be scripted to do; a rate call's answer can
 # also be wrong in the ways its client must refuse.
 OPERATION_FAULTS: Final = MappingProxyType[Operation, tuple[Fault, ...]](
@@ -233,7 +221,6 @@ SCRIPT_PREFIXES: tuple[ScriptPrefix, ...] = (
 # A `dated_ahead` event's date: Singapore's local time read as UTC.
 AHEAD = timedelta(hours=8)
 SIGNATURE_HEADER = "Carrier-Signature"
-type PushHow = Literal["once", "twice", "bad_signature"]
 type Push = Literal["not_subscribed", "delivered", "failed"]
 
 VOLUMETRIC_DIVISOR = 5000  # cm³ per kg
@@ -443,11 +430,6 @@ class ErrorAnswer(msgspec.Struct, frozen=True):
     detail: str
 
 
-def sign(secret: str, payload: bytes) -> str:
-    """The signature the fake sends, HMAC-SHA256 over the raw body, hex."""
-    return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-
-
 def script_of(receiver_line1: str) -> Script:
     for picked in SCRIPT_PREFIXES:
         if receiver_line1.startswith(picked.prefix):
@@ -478,12 +460,7 @@ async def _take_fault(conn: FakeConnection, operation: Operation) -> Fault | Non
         {"operation": operation},
         str,
     )
-    if taken is None:
-        return None
-    for fault in FAULTS:
-        if fault == taken:
-            return fault
-    raise AssertionError(f"unknown fault {taken!r}")
+    return msgspec.convert(taken, Fault | None)
 
 
 async def rate_for(conn: FakeConnection, service: str, destination: str) -> FakeRate:
@@ -542,9 +519,8 @@ async def handle_ask(
 ) -> Response:
     if flavour_of(request) is None:
         return error_answer(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=AskBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, AskBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "rate")
@@ -615,9 +591,8 @@ async def handle_ask(
 async def handle_set_rate(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=RateBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, RateBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     if asked.currency not in VND_PER_UNIT:
         return error_answer(400, "unknown_currency")
@@ -655,9 +630,8 @@ async def handle_set_rate(
 async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=FaultBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, FaultBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     if asked.fault not in OPERATION_FAULTS[asked.operation]:
         return error_answer(400, "fault_not_for_operation")
@@ -738,14 +712,6 @@ def invoice_page(booking: BookBody, export_declaration_no: str) -> Html:
     )
 
 
-async def new_id(conn: FakeConnection, prefix: str) -> str:
-    """The fake's next number (`FK000000000042`): from a sequence, never at
-    random, so a fuzzer's replay meets the same numbers in the same
-    order."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
-    return f"{prefix}{number:012d}"
-
-
 def _refusal(booking: BookBody) -> Response | None:
     if booking.receiver.line1.startswith(REFUSE):
         return error_answer(422, "address_refused", "the receiver's address is unknown")
@@ -757,44 +723,20 @@ def _refusal(booking: BookBody) -> Response | None:
     return None
 
 
-@dataclass(frozen=True, kw_only=True)
-class _KeyedLabelRow:
-    tracking_number: str
-    export_declaration_no: str
-    label: bytes
-    commercial_invoice: bytes
-
-
-@dataclass(frozen=True, kw_only=True)
-class _FoundRow:
-    tracking_number: str
-    export_declaration_no: str
-    state: str
-    label: bytes
-    commercial_invoice: bytes
-
-
 async def _keyed_label(
     conn: FakeConnection, account: str, key: str
 ) -> LabelAnswer | None:
-    row = await fetch_one(
+    return await fetch_one(
         conn,
         """
-        SELECT tracking_number, export_declaration_no, label, commercial_invoice
+        SELECT tracking_number, export_declaration_no, label AS label_pdf,
+               commercial_invoice AS commercial_invoice_pdf
         FROM carrier_shipment
         WHERE flavour = 'keyed' AND account = %(account)s
           AND idempotency_key = %(key)s
         """,
         {"account": account, "key": key},
-        _KeyedLabelRow,
-    )
-    if row is None:
-        return None
-    return LabelAnswer(
-        tracking_number=row.tracking_number,
-        export_declaration_no=row.export_declaration_no,
-        label_pdf=row.label,
-        commercial_invoice_pdf=row.commercial_invoice,
+        LabelAnswer,
     )
 
 
@@ -809,9 +751,8 @@ async def handle_book(
     if flavour is None:
         return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
-    try:
-        booking = msgspec.json.decode(await request.body(), type=BookBody)
-    except msgspec.DecodeError:
+    booking = await read_json(request, BookBody)
+    if booking is None:
         return error_answer(400, "invalid_body")
     goods_value = goods_value_vnd(booking.items)
     if goods_value is None:
@@ -891,21 +832,10 @@ async def handle_book(
             earlier = await _keyed_label(conn, account, key)
             assert earlier is not None
             answer = earlier
-    match fault:
-        case "fail_500_after_work":
-            return error_answer(500, "internal_error")
-        case "timeout_after_work":
-            await hang()
-        case (
-            "fail_500"
-            | "not_served"
-            | "undecodable"
-            | "parts_mismatch"
-            | "other_currency"
-            | "already_expired"
-            | None
-        ):
-            pass
+    if fault == "fail_500_after_work":
+        return error_answer(500, "internal_error")
+    if fault == "timeout_after_work":
+        await hang()
     return json_answer(answer, 201)
 
 
@@ -923,11 +853,11 @@ async def handle_find(
             fault = await _take_fault(conn, "find")
         if fault == "fail_500":
             return error_answer(500, "internal_error")
-        rows = await fetch_all(
+        found = await fetch_all(
             conn,
             """
-            SELECT tracking_number, export_declaration_no, state::text AS state, label,
-                   commercial_invoice
+            SELECT tracking_number, export_declaration_no, state::text AS state,
+                   label AS label_pdf, commercial_invoice AS commercial_invoice_pdf
             FROM carrier_shipment
             WHERE flavour = %(flavour)s AND account = %(account)s
               AND reference = %(reference)s
@@ -938,21 +868,10 @@ async def handle_find(
                 "account": request.path_params["account"],
                 "reference": reference,
             },
-            _FoundRow,
+            FoundAnswer,
         )
     if fault == "timeout_after_work":
         await hang()
-    found: list[FoundAnswer] = []
-    for row in rows:
-        found.append(
-            FoundAnswer(
-                tracking_number=row.tracking_number,
-                export_declaration_no=row.export_declaration_no,
-                state="cancelled" if row.state == "cancelled" else "live",
-                label_pdf=row.label,
-                commercial_invoice_pdf=row.commercial_invoice,
-            )
-        )
     return json_answer(FindAnswer(found))
 
 
@@ -1036,22 +955,12 @@ async def handle_cancel(
         )
     if refused is not None and refused.status_code == 404:
         return refused
-    match fault:
-        case "fail_500_after_work":
-            return error_answer(500, "internal_error")
-        case "timeout_after_work":
-            await hang()
-        case "undecodable":
-            return Response(b"<html>maintenance</html>", status_code=200)
-        case (
-            "fail_500"
-            | "not_served"
-            | "parts_mismatch"
-            | "other_currency"
-            | "already_expired"
-            | None
-        ):
-            pass
+    if fault == "fail_500_after_work":
+        return error_answer(500, "internal_error")
+    if fault == "timeout_after_work":
+        await hang()
+    if fault == "undecodable":
+        return Response(b"<html>maintenance</html>", status_code=200)
     return json_answer(CancelAnswer("cancelled")) if refused is None else refused
 
 
@@ -1064,9 +973,8 @@ async def handle_subscribe(
     flavour = flavour_of(request)
     if flavour is None:
         return error_answer(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=WebhookBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, WebhookBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
@@ -1098,15 +1006,15 @@ class _WebhookRow:
 async def _webhook(
     conn: FakeConnection, flavour: Flavour, account: str
 ) -> _WebhookRow | None:
-    async with conn.cursor(row_factory=class_row(_WebhookRow)) as cur:
-        await cur.execute(
-            """
-            SELECT url, secret, payload::text AS payload FROM carrier_webhook
-            WHERE flavour = %(flavour)s AND account = %(account)s
-            """,
-            {"flavour": flavour, "account": account},
-        )
-        return await cur.fetchone()
+    return await fetch_one(
+        conn,
+        """
+        SELECT url, secret, payload::text AS payload FROM carrier_webhook
+        WHERE flavour = %(flavour)s AND account = %(account)s
+        """,
+        {"flavour": flavour, "account": account},
+        _WebhookRow,
+    )
 
 
 async def _push(
@@ -1119,61 +1027,20 @@ async def _push(
         payload = msgspec.json.encode(ThinWebhook(event.id, event.tracking_number))
     else:
         payload = msgspec.json.encode(FatWebhook([event]))
-    signature = sign(webhook.secret, payload)
-    if how == "bad_signature":
-        signature = sign(webhook.secret + "-wrong", payload)
-    delivered = True
-    for _ in range(2 if how == "twice" else 1):
-        try:
-            response = await outgoing.post(
-                webhook.url,
-                content=payload,
-                headers={
-                    SIGNATURE_HEADER: signature,
-                    "Content-Type": "application/json",
-                },
-            )
-            if response.status_code != 200:
-                delivered = False
-        except httpx2.TransportError:
-            delivered = False
+    delivered = await push_signed(
+        outgoing, webhook.url, webhook.secret, payload, how, SIGNATURE_HEADER
+    )
     return "delivered" if delivered else "failed"
 
 
 @dataclass(frozen=True, kw_only=True)
 class _LabelRow:
     reference: str
-    script: str
+    script: Script
     created_at: datetime
 
 
-def _script(text: str) -> Script:
-    for script in SCRIPTS:
-        if script == text:
-            return script
-    raise AssertionError(f"unknown script {text!r}")
-
-
 TRACK_EVENT_COLUMNS = "e.id, e.tracking_number, s.reference, e.code, e.occurred_at"
-
-
-@dataclass(frozen=True, kw_only=True)
-class _EventRow:
-    id: str
-    tracking_number: str
-    reference: str
-    code: str
-    occurred_at: datetime
-
-
-def _event(row: _EventRow) -> TrackEvent:
-    return TrackEvent(
-        id=row.id,
-        tracking_number=row.tracking_number,
-        reference=row.reference,
-        code=row.code,
-        occurred_at=row.occurred_at,
-    )
 
 
 @dataclass(frozen=True)
@@ -1243,33 +1110,32 @@ async def handle_release(
     if flavour is None:
         return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=ReleaseBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, ReleaseBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     if asked.all and asked.step is not None:
         return error_answer(400, "step_or_all")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
-            async with conn.cursor(row_factory=class_row(_LabelRow)) as cur:
-                await cur.execute(
-                    """
-                    SELECT s.reference, s.script::text AS script, s.created_at
-                    FROM carrier_shipment s
-                    WHERE s.flavour = %(flavour)s AND s.account = %(account)s
-                      AND s.tracking_number = %(tracking_number)s
-                    FOR UPDATE
-                    """,
-                    {
-                        "flavour": flavour,
-                        "account": account,
-                        "tracking_number": asked.tracking_number,
-                    },
-                )
-                label = await cur.fetchone()
+            label = await fetch_one(
+                conn,
+                """
+                SELECT s.reference, s.script::text AS script, s.created_at
+                FROM carrier_shipment s
+                WHERE s.flavour = %(flavour)s AND s.account = %(account)s
+                  AND s.tracking_number = %(tracking_number)s
+                FOR UPDATE
+                """,
+                {
+                    "flavour": flavour,
+                    "account": account,
+                    "tracking_number": asked.tracking_number,
+                },
+                _LabelRow,
+            )
             if label is None:
                 return error_answer(404, "unknown_tracking_number")
-            script = _script(label.script)
+            script = label.script
             released_steps = await fetch_all(
                 conn,
                 """
@@ -1346,38 +1212,36 @@ async def handle_redeliver(
     if flavour is None:
         return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
-    raw = await request.body()
-    try:
-        asked = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, RedeliverBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             webhook = await _webhook(conn, flavour, account)
             if webhook is None:
                 return error_answer(409, "not_subscribed")
-            async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
-                await cur.execute(
-                    f"""
-                    SELECT {TRACK_EVENT_COLUMNS}
-                    FROM carrier_track_event e
-                    JOIN carrier_shipment s USING (tracking_number)
-                    WHERE s.flavour = %(flavour)s AND s.account = %(account)s
-                      AND (%(all_events)s OR e.push = 'failed')
-                    ORDER BY e.seq DESC
-                    """,
-                    {"flavour": flavour, "account": account, "all_events": asked.all},
-                )
-                rows = await cur.fetchall()
+            events = await fetch_all(
+                conn,
+                f"""
+                SELECT {TRACK_EVENT_COLUMNS}
+                FROM carrier_track_event e
+                JOIN carrier_shipment s USING (tracking_number)
+                WHERE s.flavour = %(flavour)s AND s.account = %(account)s
+                  AND (%(all_events)s OR e.push = 'failed')
+                ORDER BY e.seq DESC
+                """,
+                {"flavour": flavour, "account": account, "all_events": asked.all},
+                TrackEvent,
+            )
         delivered = 0
         # Newest first: an older event arrives after a newer one.
-        for row in rows:
-            push = await _push(webhook, _event(row), "once", outgoing)
+        for event in events:
+            push = await _push(webhook, event, "once", outgoing)
             async with transaction(conn):
                 await conn.execute(
                     "UPDATE carrier_track_event SET push = %(push)s "
                     "WHERE id = %(event_id)s",
-                    {"push": push, "event_id": row.id},
+                    {"push": push, "event_id": event.id},
                 )
             if push == "delivered":
                 delivered += 1
@@ -1415,21 +1279,18 @@ async def handle_tracking(
         )
         if not known:
             return error_answer(404, "unknown_tracking_number")
-        async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
-            await cur.execute(
-                f"""
-                SELECT {TRACK_EVENT_COLUMNS}
-                FROM carrier_track_event e
-                JOIN carrier_shipment s USING (tracking_number)
-                WHERE e.tracking_number = %(tracking_number)s
-                ORDER BY e.seq
-                """,
-                {"tracking_number": tracking_number},
-            )
-            rows = await cur.fetchall()
-    events: list[TrackEvent] = []
-    for row in rows:
-        events.append(_event(row))
+        events = await fetch_all(
+            conn,
+            f"""
+            SELECT {TRACK_EVENT_COLUMNS}
+            FROM carrier_track_event e
+            JOIN carrier_shipment s USING (tracking_number)
+            WHERE e.tracking_number = %(tracking_number)s
+            ORDER BY e.seq
+            """,
+            {"tracking_number": tracking_number},
+            TrackEvent,
+        )
     if fault == "timeout_after_work":
         await hang()
     return json_answer(TrackingAnswer(tracking_number, events))

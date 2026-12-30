@@ -8,7 +8,8 @@ import httpx2
 import pytest
 
 import mor.dev_vendors.connection
-from mor.dev_vendors.rail import SIGNATURE_HEADER, make_app, sign
+from mor.dev_vendors.rail import SIGNATURE_HEADER, make_app
+from mor.dev_vendors.webhooks import sign
 from tests.helpers import count_rows, never_answer
 
 

@@ -14,13 +14,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from postgresql_kit.connection import connect, transaction
+from postgresql_kit.connection import transaction
 from postgresql_kit.migration_runner import (
     Migrated,
     MigrationRefused,
     run_pending_migrations,
 )
 
+import mor.dev_vendors.connection
 from mor.config import Environment, load_settings
 from mor.db.migrate import MIGRATION_LOCK_KEY
 
@@ -38,9 +39,7 @@ async def migrate_fakes(
 ) -> Migrated | MigrationRefused | FakesRefusedInProd:
     if environment == Environment.PROD:
         return FakesRefusedInProd()
-    async with await connect(
-        database_url, extra_options="-c search_path=fake_vendor"
-    ) as conn:
+    async with await mor.dev_vendors.connection.connect(database_url) as conn:
         async with transaction(conn):
             await conn.execute("CREATE SCHEMA IF NOT EXISTS fake_vendor")
         return await run_pending_migrations(

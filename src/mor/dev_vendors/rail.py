@@ -44,8 +44,6 @@ decimal strings in major units. An account number is never kept, only its last f
 digits. `rail_fake_transfer` counts what left, by reference and by key.
 """
 
-import hashlib
-import hmac
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -63,22 +61,22 @@ from postgresql_kit.rows import (
     has_row,
     maybe_value,
     one_row,
-    one_value,
 )
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.answers import error_response, json_answer, read_json
 from mor.dev_vendors.bank import (
     RailBankFault,
     RailMovement,
     iso_exponent,
     move_rail_money,
 )
-from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.connection import FakeConnection, new_id
 from mor.dev_vendors.hang import Hang
+from mor.dev_vendors.webhooks import PushHow, push_signed
 from mor.ids import RailConversionId, RailEventId, RailTransferId
 
 
@@ -87,7 +85,6 @@ type Outcome = Literal["paid", "failed", "returned"]
 type Fault = Literal[
     "fail_500", "fail_500_after_work", "timeout_after_work", "account_refused"
 ]
-type PushHow = Literal["once", "twice", "bad_signature"]
 
 SIGNATURE_HEADER = "Rail-Signature"
 NOT_ARRIVED = "beneficiary_account_closed"
@@ -243,14 +240,6 @@ class RedeliverAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     redelivered: int
 
 
-class ErrorAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    error: str
-
-
-def _error(status: int, code: str) -> Response:
-    return json_answer(ErrorAnswer(code), status)
-
-
 def _exponent(currency: str) -> int:
     return 0 if currency in ZERO_DECIMAL else 2
 
@@ -270,11 +259,6 @@ def _major(amount_minor: int, currency: str) -> str:
     return f"{whole}.{part:0{places}d}" if places else str(whole)
 
 
-def sign(secret: str, payload: bytes) -> str:
-    """HMAC-SHA256 over the raw body, hex."""
-    return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-
-
 # --- its rows ------------------------------------------------------------------------
 
 
@@ -287,53 +271,7 @@ class _Account:
     settles_later: bool
 
 
-@dataclass(frozen=True, kw_only=True)
-class _TransferRow:
-    id: RailTransferId
-    reference: str
-    amount: str
-    currency: str
-    status: str
-    failure: str | None
-
-
-@dataclass(frozen=True, kw_only=True)
-class _EventRow:
-    id: RailEventId
-    transfer_id: RailTransferId
-    reference: str
-    kind: str
-    amount: str
-    currency: str
-    failure: str | None
-    occurred_at: datetime
-
-
 TRANSFER_COLUMNS = "id, reference, amount, currency, status::text AS status, failure"
-
-
-def _transfer(row: _TransferRow) -> Transfer:
-    return Transfer(
-        id=row.id,
-        reference=row.reference,
-        amount=row.amount,
-        currency=row.currency,
-        status=row.status,
-        failure=row.failure,
-    )
-
-
-def _event(row: _EventRow) -> Event:
-    return Event(
-        id=row.id,
-        transfer_id=row.transfer_id,
-        reference=row.reference,
-        kind=row.kind,
-        amount=row.amount,
-        currency=row.currency,
-        failure=row.failure,
-        occurred_at=row.occurred_at,
-    )
 
 
 async def _lock_account(conn: FakeConnection, name: str) -> _Account | None:
@@ -347,13 +285,8 @@ async def _lock_account(conn: FakeConnection, name: str) -> _Account | None:
     )
 
 
-async def _new_id(conn: FakeConnection, prefix: str) -> str:
-    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
-    return f"{prefix}_{number:012d}"
-
-
 async def _events_of(conn: FakeConnection, transfer_id: RailTransferId) -> list[Event]:
-    rows = await fetch_all(
+    return await fetch_all(
         conn,
         """
         SELECT v.id, v.transfer_id, t.reference, v.kind::text AS kind,
@@ -362,12 +295,8 @@ async def _events_of(conn: FakeConnection, transfer_id: RailTransferId) -> list[
         WHERE v.transfer_id = %(transfer)s ORDER BY v.seq
         """,
         {"transfer": transfer_id},
-        _EventRow,
+        Event,
     )
-    events: list[Event] = []
-    for row in rows:
-        events.append(_event(row))
-    return events
 
 
 # --- what we call --------------------------------------------------------------------
@@ -376,10 +305,9 @@ async def _events_of(conn: FakeConnection, transfer_id: RailTransferId) -> list[
 async def handle_setup(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=SetupBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, SetupBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -438,10 +366,9 @@ async def _take(
 async def handle_bank(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=BankBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, BankBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         known = await has_row(
             conn,
@@ -451,7 +378,7 @@ async def handle_bank(
         )
         account = await _lock_account(conn, request.path_params["account"])
         if account is None or not known:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         await conn.execute(
             """
             INSERT INTO rail_fake_bank (account, currency, bank_account)
@@ -471,14 +398,13 @@ async def handle_bank(
 async def handle_bank_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=BankFaultBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, BankFaultBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         account = await _lock_account(conn, request.path_params["account"])
         if account is None:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         await conn.execute(
             """
             INSERT INTO rail_fake_bank_fault (account, fault)
@@ -529,17 +455,16 @@ async def _show_at_bank(
 async def handle_top_up(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=TopUpBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, TopUpBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     amount_minor = _minor(asked.amount, asked.currency)
     if amount_minor is None or asked.currency not in PER_USD:
-        return _error(400, "invalid_amount")
+        return error_response(400, "invalid_amount")
     async with await open_connection(database_url) as conn, transaction(conn):
         account = await _lock_account(conn, request.path_params["account"])
         if account is None:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         await _add(conn, account.name, asked.currency, amount_minor)
     return Response(status_code=204)
 
@@ -654,7 +579,7 @@ async def _make_conversion(
         RETURNING {CONVERSION_COLUMNS}
         """,
         {
-            "id": await _new_id(conn, "cnv"),
+            "id": await new_id(conn, "cnv_"),
             "account": account.name,
             "reference": asked.reference,
             "key": key,
@@ -705,18 +630,17 @@ async def handle_convert(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=ConversionBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, ConversionBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     key = request.headers.get("idempotency-key", "")
     deal = _deal(asked)
     if key == "" or deal is None:
-        return _error(400, "invalid_body")
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         account = await _lock_account(conn, request.path_params["account"])
         if account is None:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         fault = await maybe_value(
             conn,
             "DELETE FROM rail_fake_scripted WHERE account = %(account)s"
@@ -725,10 +649,10 @@ async def handle_convert(
             str,
         )
         if fault == "fail_500":
-            return _error(500, "internal_error")
-        before: _ConversionRow | None = None
+            return error_response(500, "internal_error")
+        made: _ConversionRow | None = None
         if account.keyed:
-            before = await fetch_one(
+            made = await fetch_one(
                 conn,
                 f"SELECT {CONVERSION_COLUMNS} FROM rail_fake_conversion"
                 " WHERE account = %(account)s AND sent_key = %(key)s"
@@ -736,23 +660,21 @@ async def handle_convert(
                 {"account": account.name, "key": key},
                 _ConversionRow,
             )
-        if before is None:
+        if made is None:
             if deal.sold_minor == 0 or deal.bought_minor == 0:
-                return _error(422, "amount_too_small")
+                return error_response(422, "amount_too_small")
             if not await _take(
                 conn, account.name, asked.sell_currency, deal.sold_minor
             ):
-                return _error(422, "insufficient_funds")
+                return error_response(422, "insufficient_funds")
             if not account.settles_later:
                 await _add(conn, account.name, asked.buy_currency, deal.bought_minor)
-        made = before
-        if made is None:
             made = await _make_conversion(conn, account, asked, deal, key, clock())
             await _show_sold(conn, account, made)
             if made.settled:
                 await _show_bought(conn, account, made)
     if fault == "fail_500_after_work":
-        return _error(500, "internal_error")
+        return error_response(500, "internal_error")
     if fault == "timeout_after_work":
         await hang()
     return json_answer(ConversionAnswer(_conversion(made)), 201)
@@ -784,7 +706,7 @@ async def handle_settle(
     async with await open_connection(database_url) as conn, transaction(conn):
         account = await _lock_account(conn, request.path_params["account"])
         if account is None:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         waiting = await fetch_all(
             conn,
             f"SELECT {CONVERSION_COLUMNS} FROM rail_fake_conversion"
@@ -811,7 +733,7 @@ async def _make_transfer(
     asked: TransferBody,
     key: str,
     now: datetime,
-) -> _TransferRow:
+) -> Transfer:
     return await one_row(
         conn,
         f"""
@@ -823,7 +745,7 @@ async def _make_transfer(
         RETURNING {TRANSFER_COLUMNS}
         """,
         {
-            "id": await _new_id(conn, "trf"),
+            "id": await new_id(conn, "trf_"),
             "account": account.name,
             "reference": asked.reference,
             "key": key,
@@ -834,7 +756,7 @@ async def _make_transfer(
             "last_four": asked.account_number[-4:],
             "now": now,
         },
-        _TransferRow,
+        Transfer,
     )
 
 
@@ -845,17 +767,16 @@ async def handle_create(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=TransferBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, TransferBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     key = request.headers.get("idempotency-key", "")
     if key == "":
-        return _error(400, "no_key")
+        return error_response(400, "no_key")
     async with await open_connection(database_url) as conn, transaction(conn):
         account = await _lock_account(conn, request.path_params["account"])
         if account is None:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         fault = await maybe_value(
             conn,
             "DELETE FROM rail_fake_scripted WHERE account = %(account)s"
@@ -864,26 +785,25 @@ async def handle_create(
             str,
         )
         if fault == "fail_500":
-            return _error(500, "internal_error")
-        before: _TransferRow | None = None
+            return error_response(500, "internal_error")
+        made: Transfer | None = None
         if account.keyed:
-            before = await fetch_one(
+            made = await fetch_one(
                 conn,
                 f"SELECT {TRANSFER_COLUMNS} FROM rail_fake_transfer"
                 " WHERE account = %(account)s AND sent_key = %(key)s"
                 " ORDER BY id LIMIT 1",
                 {"account": account.name, "key": key},
-                _TransferRow,
+                Transfer,
             )
-        if before is None and fault == "account_refused":
-            return _error(422, "account_refused")
-        made = before
         if made is None:
+            if fault == "account_refused":
+                return error_response(422, "account_refused")
             leaves = _minor(asked.amount, asked.currency)
             if leaves is None:
-                return _error(400, "invalid_amount")
+                return error_response(400, "invalid_amount")
             if not await _take(conn, account.name, asked.currency, leaves):
-                return _error(422, "insufficient_funds")
+                return error_response(422, "insufficient_funds")
             made = await _make_transfer(conn, account, asked, key, clock())
             await _show_at_bank(
                 conn,
@@ -895,17 +815,17 @@ async def handle_create(
                 made.id,
             )
     if fault == "fail_500_after_work":
-        return _error(500, "internal_error")
+        return error_response(500, "internal_error")
     if fault == "timeout_after_work":
         await hang()
-    return json_answer(TransferAnswer(_transfer(made)), 201)
+    return json_answer(TransferAnswer(made), 201)
 
 
 async def handle_find(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     async with await open_connection(database_url) as conn:
-        rows = await fetch_all(
+        transfers = await fetch_all(
             conn,
             f"SELECT {TRANSFER_COLUMNS} FROM rail_fake_transfer"
             " WHERE account = %(account)s AND reference = %(reference)s ORDER BY id",
@@ -913,11 +833,8 @@ async def handle_find(
                 "account": request.path_params["account"],
                 "reference": request.query_params.get("reference", ""),
             },
-            _TransferRow,
+            Transfer,
         )
-    transfers: list[Transfer] = []
-    for row in rows:
-        transfers.append(_transfer(row))
     return json_answer(TransfersAnswer(transfers))
 
 
@@ -925,7 +842,7 @@ async def handle_get(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     async with await open_connection(database_url) as conn:
-        row = await fetch_one(
+        transfer = await fetch_one(
             conn,
             f"SELECT {TRANSFER_COLUMNS} FROM rail_fake_transfer"
             " WHERE account = %(account)s AND id = %(id)s",
@@ -933,12 +850,12 @@ async def handle_get(
                 "account": request.path_params["account"],
                 "id": request.path_params["transfer_id"],
             },
-            _TransferRow,
+            Transfer,
         )
-        if row is None:
-            return _error(404, "unknown_transfer")
-        events = await _events_of(conn, row.id)
-    return json_answer(PollAnswer(_transfer(row), events))
+        if transfer is None:
+            return error_response(404, "unknown_transfer")
+        events = await _events_of(conn, transfer.id)
+    return json_answer(PollAnswer(transfer, events))
 
 
 # --- the vendor's side ---------------------------------------------------------------
@@ -951,27 +868,14 @@ async def _push(
     app took it."""
     if account.webhook_url is None:
         return False
-    payload = msgspec.json.encode(Webhook([event]))
-    signature = sign(account.webhook_secret, payload)
-    if how == "bad_signature":
-        signature = sign(account.webhook_secret + "-wrong", payload)
-    delivered = True
-    for _ in range(2 if how == "twice" else 1):
-        try:
-            answer = await outgoing.post(
-                account.webhook_url,
-                content=payload,
-                headers={
-                    SIGNATURE_HEADER: signature,
-                    "Content-Type": "application/json",
-                },
-            )
-        except httpx2.TransportError:
-            delivered = False
-            continue
-        if answer.status_code != 200:
-            delivered = False
-    return delivered
+    return await push_signed(
+        outgoing,
+        account.webhook_url,
+        account.webhook_secret,
+        msgspec.json.encode(Webhook([event])),
+        how,
+        SIGNATURE_HEADER,
+    )
 
 
 def _possible(status: str, outcome: Outcome) -> bool:
@@ -999,16 +903,15 @@ async def handle_release(
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=ReleaseBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, ReleaseBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     transfer_id = RailTransferId(request.path_params["transfer_id"])
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             account = await _lock_account(conn, request.path_params["account"])
             if account is None:
-                return _error(404, "unknown_account")
+                return error_response(404, "unknown_account")
             status = await maybe_value(
                 conn,
                 "SELECT status::text FROM rail_fake_transfer"
@@ -1017,11 +920,11 @@ async def handle_release(
                 str,
             )
             if status is None:
-                return _error(404, "unknown_transfer")
+                return error_response(404, "unknown_transfer")
             if not _possible(status, asked.outcome):
-                return _error(409, "not_possible")
+                return error_response(409, "not_possible")
             failure = _failure(asked.outcome)
-            row = await one_row(
+            transfer = await one_row(
                 conn,
                 f"""
                 UPDATE rail_fake_transfer
@@ -1029,20 +932,20 @@ async def handle_release(
                 WHERE id = %(id)s RETURNING {TRANSFER_COLUMNS}
                 """,
                 {"status": asked.outcome, "failure": failure, "id": transfer_id},
-                _TransferRow,
+                Transfer,
             )
             if asked.outcome != "paid":
-                back = _minor(row.amount, row.currency)
+                back = _minor(transfer.amount, transfer.currency)
                 assert back is not None, "checked when it was made"
-                await _add(conn, account.name, row.currency, back)
+                await _add(conn, account.name, transfer.currency, back)
                 await _show_at_bank(
                     conn,
                     account.name,
                     "TRANSFER RETURNED",
-                    row.currency,
+                    transfer.currency,
                     back,
-                    row.reference,
-                    row.id,
+                    transfer.reference,
+                    transfer.id,
                 )
             await conn.execute(
                 """
@@ -1051,7 +954,7 @@ async def handle_release(
                 VALUES (%(id)s, %(transfer)s, %(kind)s, %(failure)s, %(now)s)
                 """,
                 {
-                    "id": await _new_id(conn, "rev"),
+                    "id": await new_id(conn, "rev_"),
                     "transfer": transfer_id,
                     "kind": asked.outcome,
                     "failure": failure,
@@ -1060,7 +963,7 @@ async def handle_release(
             )
             events = await _events_of(conn, transfer_id)
         await _push(account, events[-1], asked.push, outgoing)
-    return json_answer(TransferAnswer(_transfer(row)))
+    return json_answer(TransferAnswer(transfer))
 
 
 async def handle_redeliver(
@@ -1074,8 +977,8 @@ async def handle_redeliver(
         async with transaction(conn):
             account = await _lock_account(conn, name)
         if account is None:
-            return _error(404, "unknown_account")
-        rows = await fetch_all(
+            return error_response(404, "unknown_account")
+        events = await fetch_all(
             conn,
             """
             SELECT v.id, v.transfer_id, t.reference, v.kind::text AS kind,
@@ -1084,11 +987,11 @@ async def handle_redeliver(
             WHERE t.account = %(account)s ORDER BY v.seq DESC
             """,
             {"account": name},
-            _EventRow,
+            Event,
         )
     delivered = 0
-    for row in rows:
-        if await _push(account, _event(row), "once", outgoing):
+    for event in events:
+        if await _push(account, event, "once", outgoing):
             delivered += 1
     return json_answer(RedeliverAnswer(delivered))
 
@@ -1096,10 +999,9 @@ async def handle_redeliver(
 async def handle_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=FaultBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, FaultBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         known = await has_row(
             conn,
@@ -1107,7 +1009,7 @@ async def handle_fault(
             {"name": asked.account},
         )
         if not known:
-            return _error(404, "unknown_account")
+            return error_response(404, "unknown_account")
         await conn.execute(
             """
             INSERT INTO rail_fake_scripted (account, fault)

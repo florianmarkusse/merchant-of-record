@@ -65,7 +65,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.answers import json_answer, read_json
 from mor.dev_vendors.bank import iso_exponent
 from mor.dev_vendors.carrier import (
     VND_PER_UNIT,
@@ -74,11 +74,10 @@ from mor.dev_vendors.carrier import (
     billed_half_kilos,
     error_answer,
     flavour_of,
-    new_id,
     price_parts,
     rate_for,
 )
-from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.connection import FakeConnection, new_id
 
 
 type InvoiceFault = Literal[
@@ -832,9 +831,8 @@ async def handle_cut(
     if flavour is None:
         return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body() or b"{}", type=CutBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, CutBody)
+    if asked is None:
         return error_answer(400, "invalid_body")
     faults = asked.faults
     async with await open_connection(database_url) as conn, transaction(conn):

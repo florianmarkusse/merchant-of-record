@@ -17,8 +17,8 @@ from mor.dev_vendors.carrier import (
     FatWebhook,
     ThinWebhook,
     make_app,
-    sign,
 )
+from mor.dev_vendors.webhooks import sign
 from tests.carrier_invoices.support import party
 from tests.helpers import NO_HTTP, never_answer
 
@@ -121,26 +121,18 @@ def test_a_label_plays_its_script_one_event_at_a_time(database_url: str) -> None
                 assert released.status_code == 200
                 assert released.json()["released"][0]["push"] == "not_subscribed"
             done = await _release(http, tracking_number)
-            page = await http.get(f"{A}/tracking?tracking_number={tracking_number}")
+            occurred = await _occurred(http, tracking_number)
         assert done.status_code == 409
         assert done.json()["error"] == "script_done"
-        codes: list[str] = []
-        occurred: list[datetime] = []
-        for event in page.json()["events"]:
-            codes.append(event["code"])
-            moment = parse_instant(event["occurred_at"])
-            assert moment is not None, event
-            occurred.append(moment)
-        assert codes == [
-            "picked_up",
-            "in_transit",
-            "customs_hold",
-            "customs_released",
-            "out_for_delivery",
-            "delivered",
-        ]
         # Each happened as it was released.
-        assert occurred == [NOW + timedelta(hours=2 * n) for n in range(1, 7)]
+        assert list(occurred.items()) == [
+            ("picked_up", NOW + timedelta(hours=2)),
+            ("in_transit", NOW + timedelta(hours=4)),
+            ("customs_hold", NOW + timedelta(hours=6)),
+            ("customs_released", NOW + timedelta(hours=8)),
+            ("out_for_delivery", NOW + timedelta(hours=10)),
+            ("delivered", NOW + timedelta(hours=12)),
+        ]
 
     asyncio.run(scenario())
 

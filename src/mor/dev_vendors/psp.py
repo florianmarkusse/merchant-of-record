@@ -107,8 +107,6 @@ third party's would be; `psp_fake_charge` counts the money it took, and
 """
 
 import csv
-import hashlib
-import hmac
 import io
 import uuid
 from collections.abc import Callable
@@ -121,22 +119,7 @@ from urllib.parse import parse_qsl
 import httpx2
 import msgspec
 from conventions_core.dates import rfc3339_seconds
-from html_builder import (
-    Child,
-    body,
-    button,
-    document,
-    form,
-    h1,
-    head,
-    html,
-    input_,
-    label,
-    link,
-    meta,
-    p,
-    title,
-)
+from html_builder import Child, button, form, h1, input_, label, p
 from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import (
     all_values,
@@ -147,22 +130,17 @@ from postgresql_kit.rows import (
     one_row,
     one_value,
 )
-from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import (
-    HTMLResponse,
-    PlainTextResponse,
-    RedirectResponse,
-    Response,
-)
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from mor.dates import AwareDatetime
-from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.answers import fake_page, json_answer, read_json
 from mor.dev_vendors.bank import BankFault, credit_payout
-from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.connection import FakeConnection, new_id, next_number
 from mor.dev_vendors.hang import Hang
+from mor.dev_vendors.webhooks import PushHow, push_signed
 
 
 type Capture = Literal["sale", "authorise_capture"]
@@ -214,7 +192,6 @@ type Fault = Literal[
     "balance_short",  # of a refund: more than the PSP holds for us
 ]
 type Outcome = Literal["paid", "declined", "expired"]
-type PushHow = Literal["once", "twice", "bad_signature"]
 type Push = Literal["not_subscribed", "delivered", "failed"]
 type Reconciliation = Literal["in_progress", "completed"]
 
@@ -262,13 +239,6 @@ CSV_HEADER = (
     "date",
     "refund_id",
     "dispute_id",
-)
-FAULTS: tuple[Fault, ...] = (
-    "fail_500",
-    "fail_500_after_work",
-    "timeout_after_work",
-    "decline",
-    "balance_short",
 )
 BALANCE_SHORT = "insufficient_balance"
 BANK_REFUSED = "refused_by_the_buyers_bank"
@@ -534,21 +504,8 @@ class ErrorAnswer(msgspec.Struct, frozen=True, omit_defaults=True):
     payment: Payment | None = None
 
 
-def sign(secret: str, payload: bytes) -> str:
-    """HMAC-SHA256 over the raw body, hex."""
-    return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-
-
 def _error(status: int, code: str, psp_payment: Payment | None = None) -> Response:
     return json_answer(ErrorAnswer(code, psp_payment), status)
-
-
-async def _new_id(conn: FakeConnection, prefix: str) -> str:
-    """The fake's next id (`pay_000000000042`): from a sequence, never at
-    random, so ids sort in the order they were made and a fuzzer's replay
-    meets the same order."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
-    return f"{prefix}_{number:012d}"
 
 
 async def _take_fault(
@@ -567,18 +524,7 @@ async def _take_fault(
         {"account": account, "operation": operation},
         str,
     )
-    if taken is None:
-        return None
-    for fault in FAULTS:
-        if taken == fault:
-            return fault
-    raise AssertionError(f"unknown fault {taken!r}")
-
-
-@dataclass(frozen=True)
-class _AccountRow:
-    capture: str
-    keyed: bool
+    return msgspec.convert(taken, Fault | None)
 
 
 @dataclass(frozen=True)
@@ -588,20 +534,13 @@ class _Account:
 
 
 async def _account(conn: FakeConnection, name: str) -> _Account | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            "SELECT capture::text AS capture, keyed "
-            "FROM psp_fake_account WHERE name = %(account)s",
-            {"account": name},
-        )
-        row = await cur.fetchone()
-    if row is None:
-        return None
-    match row.capture:
-        case "sale" | "authorise_capture":
-            return _Account(capture=row.capture, keyed=row.keyed)
-        case _:
-            raise AssertionError(f"unknown capture {row.capture!r}")
+    return await fetch_one(
+        conn,
+        "SELECT capture::text AS capture, keyed"
+        " FROM psp_fake_account WHERE name = %(account)s",
+        {"account": name},
+        _Account,
+    )
 
 
 PAYMENT_COLUMNS = (
@@ -617,7 +556,7 @@ class _PaymentRow:
     amount_minor: int
     currency: str
     method: str
-    status: str
+    status: Status
     qr_expires_at: datetime | None
 
 
@@ -633,26 +572,9 @@ EVENT_TABLES = (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _EventRow:
-    id: str
-    payment_id: str
-    reference: str
-    kind: str
-    amount_minor: int
-    currency: str
-    occurred_at: datetime
-    refund_id: str | None
-    failure: str | None
-    dispute_id: str | None
-    reason: str | None
-    respond_by: datetime | None
-
-
 def _payment(row: _PaymentRow, base: str) -> Payment:
-    status = _status(row.status)
     action: Action | None = None
-    if status == "requires_action":
+    if row.status == "requires_action":
         action = Action(
             kind="qr" if row.method == "qr" else "redirect",
             url=f"{base}/_fake/psp/pay/{row.id}",
@@ -665,30 +587,15 @@ def _payment(row: _PaymentRow, base: str) -> Payment:
         amount_minor=row.amount_minor,
         currency=row.currency,
         method=row.method,
-        status=status,
+        status=row.status,
         action=action,
     )
-
-
-def _status(text: str) -> Status:
-    match text:
-        case (
-            "requires_action"
-            | "authorised"
-            | "captured"
-            | "declined"
-            | "expired"
-            | "cancelled"
-        ):
-            return text
-        case _:
-            raise AssertionError(f"unknown payment status {text!r}")
 
 
 async def _read_payment(
     conn: FakeConnection, account: str, payment_id: str, base: str
 ) -> Payment | None:
-    rows = await fetch_all(
+    row = await fetch_one(
         conn,
         f"""
         SELECT {PAYMENT_COLUMNS}
@@ -697,14 +604,13 @@ async def _read_payment(
         {"account": account, "payment_id": payment_id},
         _PaymentRow,
     )
-    row = rows[0] if rows else None
     return None if row is None else _payment(row, base)
 
 
 async def _lock_payment(
     conn: FakeConnection, account: str, payment_id: str, base: str
 ) -> Payment | None:
-    rows = await fetch_all(
+    row = await fetch_one(
         conn,
         f"""
         SELECT {PAYMENT_COLUMNS}
@@ -714,13 +620,12 @@ async def _lock_payment(
         {"account": account, "payment_id": payment_id},
         _PaymentRow,
     )
-    row = rows[0] if rows else None
     return None if row is None else _payment(row, base)
 
 
 async def _events(conn: FakeConnection, payment_id: str) -> list[Event]:
     """The payment's own news; a refund's and a dispute's are on those."""
-    rows = await fetch_all(
+    return await fetch_all(
         conn,
         f"""
         SELECT {EVENT_COLUMNS}
@@ -730,54 +635,8 @@ async def _events(conn: FakeConnection, payment_id: str) -> list[Event]:
         ORDER BY v.seq
         """,
         {"payment_id": payment_id},
-        _EventRow,
+        Event,
     )
-    found: list[Event] = []
-    for row in rows:
-        found.append(_event(row))
-    return found
-
-
-def _event(row: _EventRow) -> Event:
-    return Event(
-        id=row.id,
-        payment_id=row.payment_id,
-        reference=row.reference,
-        kind=_event_kind(row.kind),
-        amount_minor=row.amount_minor,
-        currency=row.currency,
-        occurred_at=row.occurred_at,
-        refund_id=row.refund_id,
-        failure=row.failure,
-        dispute_id=row.dispute_id,
-        reason=row.reason,
-        respond_by=row.respond_by,
-    )
-
-
-def _event_kind(text: str) -> EventKind:
-    match text:
-        case (
-            "authorised"
-            | "captured"
-            | "declined"
-            | "expired"
-            | "cancelled"
-            | "refund_succeeded"
-            | "refund_failed"
-            | "inquiry_opened"
-            | "inquiry_closed"
-            | "dispute_opened"
-            | "dispute_under_review"
-            | "dispute_won"
-            | "dispute_lost"
-            | "dispute_accepted"
-            | "dispute_funds_taken"
-            | "dispute_funds_returned"
-        ):
-            return text
-        case _:
-            raise AssertionError(f"unknown event kind {text!r}")
 
 
 def fee_of(method: str, gross_minor: int) -> int:
@@ -813,8 +672,10 @@ class _CutLine:
     reference: str
     gross_minor: int
     fee_minor: int
-    fault: CutFault | None
-    settles: bool  # a payment, a refund's or a dispute's line, for the first time
+    fault: CutFault | None = None
+    settles: bool = (
+        True  # a payment, a refund's or a dispute's line, for the first time
+    )
     refund_id: str | None = None
     dispute_id: str | None = None
     # Of a dispute's line: the event that says the money moved.
@@ -833,13 +694,6 @@ def _base(request: Request) -> str:
 
 
 @dataclass(frozen=True)
-class _WebhookRow:
-    webhook_url: str | None
-    webhook_secret: str
-    webhook_payload: str
-
-
-@dataclass(frozen=True)
 class _Webhook:
     url: str
     secret: str
@@ -847,18 +701,17 @@ class _Webhook:
 
 
 async def _webhook(conn: FakeConnection, account: str) -> _Webhook | None:
-    async with conn.cursor(row_factory=class_row(_WebhookRow)) as cur:
-        await cur.execute(
-            """
-            SELECT webhook_url, webhook_secret, webhook_payload::text AS webhook_payload
-            FROM psp_fake_account WHERE name = %(account)s
-            """,
-            {"account": account},
-        )
-        row = await cur.fetchone()
-    if row is None or row.webhook_url is None:
-        return None
-    return _Webhook(row.webhook_url, row.webhook_secret, row.webhook_payload == "thin")
+    return await fetch_one(
+        conn,
+        """
+        SELECT webhook_url AS url, webhook_secret AS secret,
+               webhook_payload = 'thin' AS thin
+        FROM psp_fake_account
+        WHERE name = %(account)s AND webhook_url IS NOT NULL
+        """,
+        {"account": account},
+        _Webhook,
+    )
 
 
 async def _push(
@@ -876,24 +729,9 @@ async def _push(
         )
     else:
         payload = msgspec.json.encode(FullWebhook([event]))
-    signature = sign(webhook.secret, payload)
-    if how == "bad_signature":
-        signature = sign(webhook.secret + "-wrong", payload)
-    delivered = True
-    for _ in range(2 if how == "twice" else 1):
-        try:
-            response = await outgoing.post(
-                webhook.url,
-                content=payload,
-                headers={
-                    SIGNATURE_HEADER: signature,
-                    "Content-Type": "application/json",
-                },
-            )
-            if response.status_code != 200:
-                delivered = False
-        except httpx2.TransportError:
-            delivered = False
+    delivered = await push_signed(
+        outgoing, webhook.url, webhook.secret, payload, how, SIGNATURE_HEADER
+    )
     return "delivered" if delivered else "failed"
 
 
@@ -907,7 +745,7 @@ async def _record_event(
     """The news, in the transaction that made it. `_push_event` sends it once
     that is committed."""
     event = Event(
-        id=await _new_id(conn, "evt"),
+        id=await new_id(conn, "evt_"),
         payment_id=psp_payment.id,
         reference=psp_payment.reference,
         kind=kind,
@@ -972,7 +810,7 @@ async def _push_event(
 async def _set_status(
     conn: FakeConnection, psp_payment: Payment, status: Status, base: str
 ) -> Payment:
-    rows = await fetch_all(
+    row = await one_row(
         conn,
         f"""
         UPDATE psp_fake_payment SET status = %(status)s WHERE id = %(payment_id)s
@@ -981,8 +819,6 @@ async def _set_status(
         {"status": status, "payment_id": psp_payment.id},
         _PaymentRow,
     )
-    row = rows[0] if rows else None
-    assert row is not None
     return _payment(row, base)
 
 
@@ -1004,9 +840,8 @@ async def _charge(conn: FakeConnection, psp_payment: Payment) -> None:
 async def handle_setup(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=SetupBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, SetupBody)
+    if asked is None:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
@@ -1047,9 +882,8 @@ async def handle_create(
     hang: Hang,
 ) -> Response:
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=PaymentBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, PaymentBody)
+    if asked is None:
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     base = _base(request)
@@ -1065,7 +899,7 @@ async def handle_create(
         expires = clock() + QR_LIFETIME if asked.method == "qr" else None
         # Insert first; on a keyed account a conflict on the key means
         # it was seen before, and the first payment is the answer.
-        rows = await fetch_all(
+        row = await fetch_one(
             conn,
             f"""
             INSERT INTO psp_fake_payment
@@ -1079,7 +913,7 @@ async def handle_create(
             RETURNING {PAYMENT_COLUMNS}
             """,
             {
-                "payment_id": await _new_id(conn, "pay"),
+                "payment_id": await new_id(conn, "pay_"),
                 "account": account,
                 "reference": asked.reference,
                 "key": key if keyed else None,
@@ -1093,10 +927,9 @@ async def handle_create(
             },
             _PaymentRow,
         )
-        row = rows[0] if rows else None
         status = 201
         if row is None:
-            rows = await fetch_all(
+            row = await one_row(
                 conn,
                 f"""
                 SELECT {PAYMENT_COLUMNS}
@@ -1106,9 +939,7 @@ async def handle_create(
                 {"account": account, "key": key},
                 _PaymentRow,
             )
-            row = rows[0] if rows else None
             status = 200
-        assert row is not None
         psp_payment = _payment(row, base)
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
@@ -1179,9 +1010,8 @@ async def handle_capture(
     hang: Hang,
 ) -> Response:
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=CaptureBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, CaptureBody)
+    if asked is None:
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     base = _base(request)
@@ -1306,10 +1136,8 @@ async def handle_release(
     clock: Callable[[], datetime],
 ) -> Response:
     account = request.path_params["account"]
-    raw = await request.body()
-    try:
-        asked = msgspec.json.decode(raw, type=ReleaseBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, ReleaseBody)
+    if asked is None:
         return _error(400, "invalid_body")
     base = _base(request)
     async with await open_connection(database_url) as conn:
@@ -1334,41 +1162,10 @@ REFUND_COLUMNS = (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _RefundRow:
-    id: str
-    payment_id: str
-    reference: str
-    amount_minor: int
-    currency: str
-    status: str
-    failure: str | None
-
-
-def _refund(row: _RefundRow) -> Refund:
-    return Refund(
-        id=row.id,
-        payment_id=row.payment_id,
-        reference=row.reference,
-        amount_minor=row.amount_minor,
-        currency=row.currency,
-        status=_refund_status(row.status),
-        failure=row.failure,
-    )
-
-
-def _refund_status(text: str) -> RefundStatus:
-    match text:
-        case "pending" | "succeeded" | "failed":
-            return text
-        case _:
-            raise AssertionError(f"unknown refund status {text!r}")
-
-
 async def _read_refund(
     conn: FakeConnection, account: str, refund_id: str
 ) -> Refund | None:
-    row = await fetch_one(
+    return await fetch_one(
         conn,
         f"""
         SELECT {REFUND_COLUMNS}
@@ -1376,9 +1173,8 @@ async def _read_refund(
         WHERE r.account = %(account)s AND r.id = %(refund_id)s
         """,
         {"account": account, "refund_id": refund_id},
-        _RefundRow,
+        Refund,
     )
-    return None if row is None else _refund(row)
 
 
 async def _record_refund_event(
@@ -1394,7 +1190,7 @@ async def _record_refund_event(
         case "failed":
             kind = "refund_failed"
     event = Event(
-        id=await _new_id(conn, "evt"),
+        id=await new_id(conn, "evt_"),
         payment_id=refund.payment_id,
         reference=refund.reference,
         kind=kind,
@@ -1524,9 +1320,8 @@ async def handle_refund(
     hang: Hang,
 ) -> Response:
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=RefundBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, RefundBody)
+    if asked is None:
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     async with await open_connection(database_url) as conn:
@@ -1571,7 +1366,7 @@ async def handle_refund(
                     conn,
                     account,
                     psp_payment,
-                    await _new_id(conn, "rfd"),
+                    await new_id(conn, "rfd_"),
                     asked.reference,
                     kept_key,
                     asked.amount_minor,
@@ -1603,9 +1398,8 @@ async def handle_dashboard_refund(
 ) -> Response:
     """The PSP names such a refund itself: its reference is its own id."""
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=DashboardRefundBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, DashboardRefundBody)
+    if asked is None:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
@@ -1618,7 +1412,7 @@ async def handle_dashboard_refund(
             refused = await _refund_error(conn, rules, psp_payment, asked.amount_minor)
             if refused is not None:
                 return _error(409, refused)
-            refund_id = await _new_id(conn, "rfd")
+            refund_id = await new_id(conn, "rfd_")
             refund = await _insert_refund(
                 conn,
                 account,
@@ -1649,7 +1443,7 @@ async def handle_find_refunds(
             fault = await _take_fault(conn, account, "get")
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
-        rows = await fetch_all(
+        found = await fetch_all(
             conn,
             f"""
             SELECT {REFUND_COLUMNS}
@@ -1658,13 +1452,10 @@ async def handle_find_refunds(
             ORDER BY r.created_at, r.id
             """,
             {"account": account, "reference": reference},
-            _RefundRow,
+            Refund,
         )
     if fault == "timeout_after_work":
         await hang()
-    found: list[Refund] = []
-    for row in rows:
-        found.append(_refund(row))
     return json_answer(RefundsAnswer(found))
 
 
@@ -1680,7 +1471,7 @@ async def handle_get_refund(
         refund = await _read_refund(conn, account, request.path_params["refund_id"])
         if refund is None:
             return _error(404, "unknown_refund")
-        rows = await fetch_all(
+        events = await fetch_all(
             conn,
             f"""
             SELECT {EVENT_COLUMNS}
@@ -1688,13 +1479,10 @@ async def handle_get_refund(
             WHERE v.refund_id = %(refund_id)s ORDER BY v.seq
             """,
             {"refund_id": refund.id},
-            _EventRow,
+            Event,
         )
     if fault == "timeout_after_work":
         await hang()
-    events: list[Event] = []
-    for row in rows:
-        events.append(_event(row))
     return json_answer(RefundPollAnswer(refund, events))
 
 
@@ -1707,9 +1495,8 @@ async def handle_release_refund(
 ) -> Response:
     account = request.path_params["account"]
     refund_id = request.path_params["refund_id"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=RefundReleaseBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, RefundReleaseBody)
+    if asked is None:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
@@ -1756,27 +1543,11 @@ class _DisputeRow:
     reference: str
     amount_minor: int
     currency: str
-    status: str
+    status: DisputeStatus
     reason: str
     respond_by: datetime
     evidence_submitted: bool
     holds_funds: bool
-
-
-def _dispute_status(text: str) -> DisputeStatus:
-    match text:
-        case (
-            "inquiry"
-            | "needs_response"
-            | "under_review"
-            | "won"
-            | "lost"
-            | "accepted"
-            | "closed"
-        ):
-            return text
-        case _:
-            raise AssertionError(f"unknown dispute status {text!r}")
 
 
 def _dispute(row: _DisputeRow) -> Dispute:
@@ -1786,7 +1557,7 @@ def _dispute(row: _DisputeRow) -> Dispute:
         reference=row.reference,
         amount_minor=row.amount_minor,
         currency=row.currency,
-        status=_dispute_status(row.status),
+        status=row.status,
         reason=row.reason,
         respond_by=row.respond_by,
         evidence_submitted=row.evidence_submitted,
@@ -1856,7 +1627,7 @@ def _dispute_move(
     standing: _DisputeRow, outcome: DisputeOutcome, debit: Debit
 ) -> _DisputeMove | None:
     """What the buyer's bank does, or None where it cannot."""
-    status = _dispute_status(standing.status)
+    status = standing.status
     being_decided = status in ("needs_response", "under_review")
     match outcome:
         case "opened":
@@ -1894,7 +1665,7 @@ async def _record_dispute_events(
     events: list[Event] = []
     for kind in kinds:
         event = Event(
-            id=await _new_id(conn, "evt"),
+            id=await new_id(conn, "evt_"),
             payment_id=dispute.payment_id,
             reference=dispute.reference,
             kind=kind,
@@ -1966,9 +1737,8 @@ async def handle_open_dispute(
     clock: Callable[[], datetime],
 ) -> Response:
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body(), type=DisputeBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, DisputeBody)
+    if asked is None:
         return _error(400, "invalid_body")
     match asked.stage:
         case "inquiry":
@@ -1994,7 +1764,7 @@ async def handle_open_dispute(
             if not await _room_to_dispute(conn, psp_payment, asked.amount_minor):
                 return _error(409, "amount_too_large")
             dispute = Dispute(
-                id=await _new_id(conn, "dsp"),
+                id=await new_id(conn, "dsp_"),
                 payment_id=psp_payment.id,
                 reference=psp_payment.reference,
                 amount_minor=asked.amount_minor,
@@ -2043,9 +1813,8 @@ async def handle_release_dispute(
     account = request.path_params["account"]
     dispute_id = request.path_params["dispute_id"]
     base = _base(request)
-    try:
-        asked = msgspec.json.decode(await request.body(), type=DisputeReleaseBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, DisputeReleaseBody)
+    if asked is None:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
@@ -2104,7 +1873,7 @@ async def handle_get_dispute(
         standing = await _read_dispute(conn, account, request.path_params["dispute_id"])
         if standing is None:
             return _error(404, "unknown_dispute")
-        rows = await fetch_all(
+        events = await fetch_all(
             conn,
             f"""
             SELECT {EVENT_COLUMNS}
@@ -2112,13 +1881,10 @@ async def handle_get_dispute(
             WHERE v.dispute_id = %(dispute_id)s ORDER BY v.seq
             """,
             {"dispute_id": standing.id},
-            _EventRow,
+            Event,
         )
     if fault == "timeout_after_work":
         await hang()
-    events: list[Event] = []
-    for row in rows:
-        events.append(_event(row))
     return json_answer(DisputePollAnswer(_dispute(standing), events))
 
 
@@ -2255,9 +2021,8 @@ async def handle_evidence(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    try:
-        evidence = msgspec.json.decode(await request.body(), type=EvidenceBody)
-    except msgspec.DecodeError:
+    evidence = await read_json(request, EvidenceBody)
+    if evidence is None:
         return _error(400, "invalid_body")
     return await _answer_dispute(
         request, database_url, open_connection, outgoing, clock, hang, evidence
@@ -2271,13 +2036,11 @@ async def handle_redeliver(
     outgoing: httpx2.AsyncClient,
 ) -> Response:
     account = request.path_params["account"]
-    raw = await request.body()
-    try:
-        asked = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, RedeliverBody)
+    if asked is None:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
-        rows = await fetch_all(
+        events = await fetch_all(
             conn,
             f"""
             SELECT {EVENT_COLUMNS}
@@ -2286,12 +2049,11 @@ async def handle_redeliver(
             ORDER BY v.seq DESC
             """,
             {"account": account, "all_events": asked.all},
-            _EventRow,
+            Event,
         )
         delivered = 0
         # Newest first: an older event arrives after a newer one.
-        for row in rows:
-            event = _event(row)
+        for event in events:
             push = await _push_event(conn, account, event, "once", outgoing)
             if push == "delivered":
                 delivered += 1
@@ -2310,29 +2072,23 @@ async def handle_hosted_page(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     payment_id = request.path_params["payment_id"]
-    async with (
-        await open_connection(database_url) as conn,
-        conn.cursor(row_factory=class_row(_HostedPaymentRow)) as cur,
-    ):
-        await cur.execute(
+    async with await open_connection(database_url) as conn:
+        hosted = await fetch_one(
+            conn,
             "SELECT amount_minor, currency, method, status::text AS status"
             " FROM psp_fake_payment WHERE id = %(payment_id)s",
             {"payment_id": payment_id},
+            _HostedPaymentRow,
         )
-        hosted = await cur.fetchone()
     if hosted is None:
         return PlainTextResponse("No such payment.", status_code=404)
-    amount = hosted.amount_minor
-    currency = hosted.currency
-    method = hosted.method
-    status = hosted.status
-    choices: Child = p({}, f"This payment is {status}.")
-    if status == "requires_action":
+    choices: Child = p({}, f"This payment is {hosted.status}.")
+    if hosted.status == "requires_action":
         choices = form(
             {"method": "post"},
             button(
                 {"type": "submit", "name": "outcome", "value": "paid"},
-                "Approve" if method == "card" else "Pay from the app",
+                "Approve" if hosted.method == "card" else "Pay from the app",
             ),
             " ",
             button(
@@ -2344,25 +2100,16 @@ async def handle_hosted_page(
                 "Let it expire",
             ),
         )
-    page = html(
-        {"lang": "en"},
-        head(
+    return fake_page(
+        "Fake PSP",
+        h1({}, "Fake PSP"),
+        p(
             {},
-            meta({"charset": "utf-8"}),
-            meta(
-                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
-            ),
-            link({"rel": "icon", "href": "data:,"}),
-            title({}, "Fake PSP"),
+            f"Pay {hosted.amount_minor} {hosted.currency} (minor units) by "
+            f"{hosted.method}.",
         ),
-        body(
-            {},
-            h1({}, "Fake PSP"),
-            p({}, f"Pay {amount} {currency} (minor units) by {method}."),
-            choices,
-        ),
+        choices,
     )
-    return HTMLResponse(document(page).markup)
 
 
 @dataclass(frozen=True)
@@ -2376,22 +2123,6 @@ CARD_APPROVES = "4242424242424242"
 CARD_DECLINES = "4000000000000002"
 CARD_ASKS_3DS = "4000000000003220"
 FIELDS_SCRIPT = Path(__file__).resolve().parents[3] / "static/js/fake_psp_fields.js"
-
-
-def _fake_page(page_title: str, *content: Child) -> HTMLResponse:
-    page = html(
-        {"lang": "en"},
-        head(
-            {},
-            meta({"charset": "utf-8"}),
-            meta(
-                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
-            ),
-            title({}, page_title),
-        ),
-        body({}, content),
-    )
-    return HTMLResponse(document(page).markup)
 
 
 async def handle_fields_script() -> Response:
@@ -2422,7 +2153,7 @@ async def handle_fields_form(
         )
         if not card_payment:
             return PlainTextResponse("No such payment.", status_code=404)
-    return _fake_page(
+    return fake_page(
         "Card details",
         form(
             {"method": "post", "target": "_top"},
@@ -2488,7 +2219,7 @@ async def handle_fields_answer(
     elif number == CARD_DECLINES:
         outcome = "declined"
     elif number == CARD_ASKS_3DS:
-        return _fake_page(
+        return fake_page(
             "3-D Secure",
             h1({}, "Your bank checks it's you"),
             form(
@@ -2563,13 +2294,13 @@ async def _answer(
     merchant's return_url."""
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
-            async with conn.cursor(row_factory=class_row(_HostedRow)) as cur:
-                await cur.execute(
-                    "SELECT account, return_url FROM psp_fake_payment WHERE id = "
-                    "%(payment_id)s",
-                    {"payment_id": payment_id},
-                )
-                hosted = await cur.fetchone()
+            hosted = await fetch_one(
+                conn,
+                "SELECT account, return_url FROM psp_fake_payment"
+                " WHERE id = %(payment_id)s",
+                {"payment_id": payment_id},
+                _HostedRow,
+            )
             if hosted is None:
                 return PlainTextResponse("No such payment.", status_code=404)
             account = hosted.account
@@ -2686,9 +2417,8 @@ async def handle_cut_settlement(
     clock: Callable[[], datetime],
 ) -> Response:
     account = request.path_params["account"]
-    try:
-        asked = msgspec.json.decode(await request.body() or b"{}", type=CutBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, CutBody)
+    if asked is None:
         return _error(400, "invalid_body")
     faults = set(asked.faults)
     async with await open_connection(database_url) as conn, transaction(conn):
@@ -2701,19 +2431,19 @@ async def handle_cut_settlement(
         )
         if not known:
             return _error(404, "unknown_account")
-        async with conn.cursor(row_factory=class_row(_SettleableRow)) as rows:
-            await rows.execute(
-                f"""
-                SELECT {SETTLEABLE_COLUMNS}
-                FROM psp_fake_payment p
-                WHERE p.account = %(account)s AND p.status = 'captured'
-                  AND NOT EXISTS (SELECT 1 FROM psp_fake_settled s
-                                  WHERE s.payment_id = p.id)
-                ORDER BY p.created_at, p.id
-                """,
-                {"account": account},
-            )
-            unsettled = await rows.fetchall()
+        unsettled = await fetch_all(
+            conn,
+            f"""
+            SELECT {SETTLEABLE_COLUMNS}
+            FROM psp_fake_payment p
+            WHERE p.account = %(account)s AND p.status = 'captured'
+              AND NOT EXISTS (SELECT 1 FROM psp_fake_settled s
+                              WHERE s.payment_id = p.id)
+            ORDER BY p.created_at, p.id
+            """,
+            {"account": account},
+            _SettleableRow,
+        )
         # Ties on the test clock are broken by our own id, which numbers the
         # payments as they are made, never by the caller's reference: a
         # fuzzer's replay must meet the same lines in the same order.
@@ -2726,36 +2456,29 @@ async def handle_cut_settlement(
                     reference=settleable.reference,
                     gross_minor=settleable.amount_minor,
                     fee_minor=fee_of(settleable.method, settleable.amount_minor),
-                    fault=None,
-                    settles=True,
                 )
             )
-        for refunded in await _refund_lines(conn, account, "refund"):
-            groups.setdefault(refunded.currency, []).append(
-                _CutLine(
-                    type="refund",
-                    payment_id=refunded.payment_id,
-                    reference=refunded.reference,
-                    gross_minor=-refunded.amount_minor,
-                    fee_minor=refund_fee_of(refunded.method),
-                    fault=None,
-                    settles=True,
-                    refund_id=refunded.id,
+        refund_line_types: tuple[RefundLineType, ...] = ("refund", "refund_returned")
+        for refund_type in refund_line_types:
+            for refunded in await _refund_lines(conn, account, refund_type):
+                groups.setdefault(refunded.currency, []).append(
+                    _CutLine(
+                        type=refund_type,
+                        payment_id=refunded.payment_id,
+                        reference=refunded.reference,
+                        gross_minor=(
+                            -refunded.amount_minor
+                            if refund_type == "refund"
+                            else refunded.amount_minor
+                        ),
+                        fee_minor=(
+                            refund_fee_of(refunded.method)
+                            if refund_type == "refund"
+                            else 0
+                        ),
+                        refund_id=refunded.id,
+                    )
                 )
-            )
-        for returned in await _refund_lines(conn, account, "refund_returned"):
-            groups.setdefault(returned.currency, []).append(
-                _CutLine(
-                    type="refund_returned",
-                    payment_id=returned.payment_id,
-                    reference=returned.reference,
-                    gross_minor=returned.amount_minor,
-                    fee_minor=0,
-                    fault=None,
-                    settles=True,
-                    refund_id=returned.id,
-                )
-            )
         for moved in await _dispute_lines(conn, account):
             line_type: DisputeLineType = (
                 "dispute" if moved.taken else "dispute_returned"
@@ -2769,29 +2492,27 @@ async def handle_cut_settlement(
                         -moved.amount_minor if moved.taken else moved.amount_minor
                     ),
                     fee_minor=DISPUTE_FEE_MINOR if moved.taken and moved.first else 0,
-                    fault=None,
-                    settles=True,
                     dispute_id=moved.dispute_id,
                     event_id=moved.event_id,
                 )
             )
         # Settled again: a payment whose first settlement was clean.
         if "settled_again" in faults:
-            async with conn.cursor(row_factory=class_row(_SettleableRow)) as rows:
-                await rows.execute(
-                    f"""
-                    SELECT {SETTLEABLE_COLUMNS}
-                    FROM psp_fake_settled s
-                    JOIN psp_fake_payment p ON p.id = s.payment_id
-                    JOIN psp_fake_settlement_line l
-                      ON l.payment_id = p.id AND l.fault IS NULL
-                      AND l.type = 'capture'
-                    WHERE p.account = %(account)s
-                    ORDER BY p.created_at, p.id LIMIT 1
-                    """,
-                    {"account": account},
-                )
-                again = await rows.fetchone()
+            again = await fetch_one(
+                conn,
+                f"""
+                SELECT {SETTLEABLE_COLUMNS}
+                FROM psp_fake_settled s
+                JOIN psp_fake_payment p ON p.id = s.payment_id
+                JOIN psp_fake_settlement_line l
+                  ON l.payment_id = p.id AND l.fault IS NULL
+                  AND l.type = 'capture'
+                WHERE p.account = %(account)s
+                ORDER BY p.created_at, p.id LIMIT 1
+                """,
+                {"account": account},
+                _SettleableRow,
+            )
             if again is not None:
                 groups.setdefault(again.currency, []).append(
                     _CutLine(
@@ -2804,13 +2525,13 @@ async def handle_cut_settlement(
                         settles=False,
                     )
                 )
-        async with conn.cursor(row_factory=class_row(_CarryRow)) as rows:
-            await rows.execute(
-                "SELECT currency, amount_minor FROM psp_fake_carry"
-                " WHERE account = %(account)s ORDER BY currency",
-                {"account": account},
-            )
-            carries = await rows.fetchall()
+        carries = await fetch_all(
+            conn,
+            "SELECT currency, amount_minor FROM psp_fake_carry"
+            " WHERE account = %(account)s ORDER BY currency",
+            {"account": account},
+            _CarryRow,
+        )
         carried: dict[str, int] = {}
         for carry in carries:
             carried[carry.currency] = carry.amount_minor
@@ -2832,7 +2553,6 @@ async def handle_cut_settlement(
                         reference="-",
                         gross_minor=carried[currency],
                         fee_minor=0,
-                        fault=None,
                         settles=False,
                     )
                 )
@@ -2877,15 +2597,9 @@ async def handle_cut_settlement(
                 lines.append(
                     _CutLine(
                         type="capture",
-                        payment_id=await _new_id(conn, "pay"),
+                        payment_id=await new_id(conn, "pay_"),
                         # A uuid from the sequence: never one of our attempts.
-                        reference=str(
-                            uuid.UUID(
-                                int=await one_value(
-                                    conn, "SELECT nextval('fake_id')", {}, int
-                                )
-                            )
-                        ),
+                        reference=str(uuid.UUID(int=await next_number(conn))),
                         gross_minor=1000,
                         fee_minor=fee_of("card", 1000),
                         fault="unknown_reference",
@@ -2912,7 +2626,7 @@ async def handle_cut_settlement(
             if first and "net_differs" in faults:
                 net -= 100
                 batch_fault = "net_differs"
-            batch_id = await _new_id(conn, "stl")
+            batch_id = await new_id(conn, "stl_")
             await conn.execute(
                 """
                 INSERT INTO psp_fake_settlement_batch
@@ -3010,16 +2724,16 @@ class _BatchRow:
 
 
 async def _batch(conn: FakeConnection, account: str, batch_id: str) -> _BatchRow | None:
-    async with conn.cursor(row_factory=class_row(_BatchRow)) as cur:
-        await cur.execute(
-            """
-            SELECT currency, net_minor, paid_out_at, reconciled_at
-            FROM psp_fake_settlement_batch
-            WHERE account = %(account)s AND id = %(batch_id)s
-            """,
-            {"account": account, "batch_id": batch_id},
-        )
-        return await cur.fetchone()
+    return await fetch_one(
+        conn,
+        """
+        SELECT currency, net_minor, paid_out_at, reconciled_at
+        FROM psp_fake_settlement_batch
+        WHERE account = %(account)s AND id = %(batch_id)s
+        """,
+        {"account": account, "batch_id": batch_id},
+        _BatchRow,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -3035,16 +2749,16 @@ class _BatchLineRow:
 
 
 async def _batch_lines(conn: FakeConnection, batch_id: str) -> list[_BatchLineRow]:
-    async with conn.cursor(row_factory=class_row(_BatchLineRow)) as cur:
-        await cur.execute(
-            """
-            SELECT id, type, payment_id, reference, gross_minor, fee_minor,
-                   refund_id, dispute_id
-            FROM psp_fake_settlement_line WHERE batch_id = %(batch_id)s ORDER BY seq
-            """,
-            {"batch_id": batch_id},
-        )
-        return await cur.fetchall()
+    return await fetch_all(
+        conn,
+        """
+        SELECT id, type, payment_id, reference, gross_minor, fee_minor,
+               refund_id, dispute_id
+        FROM psp_fake_settlement_line WHERE batch_id = %(batch_id)s ORDER BY seq
+        """,
+        {"batch_id": batch_id},
+        _BatchLineRow,
+    )
 
 
 async def _read_fault(conn: FakeConnection, account: str) -> Fault | None:
@@ -3238,9 +2952,8 @@ async def handle_payout_lines(
 async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=FaultBody)
-    except msgspec.DecodeError:
+    asked = await read_json(request, FaultBody)
+    if asked is None:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(

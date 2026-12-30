@@ -57,12 +57,8 @@ def parse_secret_keys(text: str) -> SecretKeys:
             )
         numbers.add(number)
         keys.append(SecretKey(number, key))
-    keys.sort(key=_number, reverse=True)
+    keys.sort(key=lambda key: key.number, reverse=True)
     return SecretKeys(keys[0], tuple(keys[1:]))
-
-
-def _number(key: SecretKey) -> int:
-    return key.number
 
 
 def seal(keys: SecretKeys, place: str, secret: str, rng: random.Random) -> bytes:

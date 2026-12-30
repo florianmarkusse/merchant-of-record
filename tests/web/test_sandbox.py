@@ -13,10 +13,10 @@ from postgresql_kit.connection import transaction
 from mor.db.connect import connect
 from mor.psp.port import PspAccount
 from mor.seed import (
-    SeedInProd,
+    psp_setup_calls,
     seed_bank_accounts,
     seed_psp_accounts,
-    set_up_fake_psp,
+    tell_fakes,
 )
 from tests.helpers import Wired, count_rows, settings_at, wire
 
@@ -36,10 +36,8 @@ async def _with_seed(
         settings = settings_at(url)
         async with await connect(url) as conn, transaction(conn):
             psps = await seed_psp_accounts(conn, settings, NOW, rng)
-            assert not isinstance(psps, SeedInProd)
-            banks = await seed_bank_accounts(conn, settings, psps, [], NOW, rng)
-            assert not isinstance(banks, SeedInProd)
-        assert await set_up_fake_psp(wired.control, settings, psps) is None
+            await seed_bank_accounts(conn, settings, psps, [], NOW, rng)
+        assert await tell_fakes(wired.control, psp_setup_calls(settings, psps)) is None
         await body(wired, psps)
 
 

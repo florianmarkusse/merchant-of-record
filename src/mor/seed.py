@@ -193,6 +193,25 @@ class FakeUnreachable:
     detail: str
 
 
+@dataclass(frozen=True)
+class FakeCall:
+    url: str
+    body: dict[str, object]
+
+
+async def tell_fakes(
+    http: httpx2.AsyncClient, calls: list[FakeCall]
+) -> FakeUnreachable | None:
+    for call in calls:
+        try:
+            response = await http.post(call.url, json=call.body)
+        except httpx2.TransportError as error:
+            return FakeUnreachable(repr(error))
+        if response.status_code not in (200, 204):
+            return FakeUnreachable(f"status {response.status_code}")
+    return None
+
+
 async def lock_seed(conn: Connection, settings: Settings) -> SeedInProd | None:
     """The first step of a seed, in the caller's transaction: one runs at a
     time, and never in prod. Never commits."""
@@ -207,11 +226,9 @@ async def lock_seed(conn: Connection, settings: Settings) -> SeedInProd | None:
 
 async def seed_duty_vendors(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[DutyVendorName] | SeedInProd:
+) -> list[DutyVendorName]:
     """An account at the fake for every vendor the market data in force
     names and this database lacks; the names created. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     load = await latest_load(conn)
     if load is None:
         return []
@@ -284,12 +301,10 @@ class SeededCarrier:
 
 async def seed_carriers(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[SeededCarrier] | SeedInProd:
+) -> list[SeededCarrier]:
     """An account at the fake carrier for every carrier a route in the
     market data in force names, made if missing; the wirings go round
     `CARRIER_WIRINGS` in carrier order. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     load = await latest_load(conn)
     if load is None:
         return []
@@ -329,12 +344,13 @@ async def seed_carriers(
     return seeded
 
 
-async def subscribe_carrier_webhooks(
-    http: httpx2.AsyncClient, settings: Settings, seeded: list[SeededCarrier]
-) -> FakeUnreachable | None:
+def carrier_webhook_calls(
+    settings: Settings, seeded: list[SeededCarrier]
+) -> list[FakeCall]:
     """The carrier side: each pushing account's webhook registered at the
     fake carrier, as on a carrier's dashboard (docs/design-shipments.md §3).
     Subscribing again replaces it."""
+    calls: list[FakeCall] = []
     for seeded_carrier in seeded:
         account = seeded_carrier.account
         match account.tracking_mode:
@@ -344,20 +360,17 @@ async def subscribe_carrier_webhooks(
                 payload = "thin"
             case CarrierTrackingMode.POLL:
                 continue
-        try:
-            response = await http.post(
+        calls.append(
+            FakeCall(
                 f"{account.base_url}/webhooks",
-                json={
+                {
                     "url": f"{settings.self_url}/webhooks/carrier/{account.id}",
                     "secret": account.webhook_secret,
                     "payload": payload,
                 },
             )
-        except httpx2.TransportError as error:
-            return FakeUnreachable(repr(error))
-        if response.status_code != 204:
-            return FakeUnreachable(f"status {response.status_code}")
-    return None
+        )
+    return calls
 
 
 PSP_GUARDS = (DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE)
@@ -392,11 +405,9 @@ def psp_name(mode: StatusMode, capture: CaptureMode, guard: DuplicateGuard) -> s
 
 async def seed_psp_accounts(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[PspAccount] | SeedInProd:
+) -> list[PspAccount]:
     """Every wiring's account, made if missing, and the default route if
     there is none. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     seeded: list[PspAccount] = []
     for mode in StatusMode:
         for capture in CaptureMode:
@@ -475,12 +486,10 @@ SEEDED_RAILS = (
 
 async def seed_payout_currencies(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[RailAccount] | SeedInProd:
+) -> list[RailAccount]:
     """What paying a merchant in VND and in USD takes, made if missing: the contract's
     minimums, made-up transfer fees, and a fake rail that sends it. A currency set up
     before there were rails gets one. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     seeded: list[RailAccount] = []
     for wanted in SEEDED_RAILS:
         currency = wanted.pays.minimum.currency
@@ -515,39 +524,34 @@ async def seed_payout_currencies(
     return seeded
 
 
-async def set_up_fake_rails(
-    http: httpx2.AsyncClient,
-    settings: Settings,
-    rails: list[RailAccount],
-    banks: list[BankAccount],
-) -> FakeUnreachable | None:
+def rail_setup_calls(
+    settings: Settings, rails: list[RailAccount], banks: list[BankAccount]
+) -> list[FakeCall]:
     """The rail's side: each account as set on its dashboard, and the bank accounts that
     show what it does."""
+    calls: list[FakeCall] = []
     for account in rails:
         pushes = account.status_mode == RailStatusMode.PUSH
         webhook_url = f"{settings.self_url}/webhooks/rail/{account.id}"
-        try:
-            response = await http.post(
+        calls.append(
+            FakeCall(
                 f"{account.base_url}/setup",
-                json={
+                {
                     "keyed": account.transfer_guard == DuplicateGuard.VENDOR_CONSTRAINT,
                     "settles_later": not pushes,
                     "webhook_url": webhook_url if pushes else None,
                     "webhook_secret": account.webhook_secret,
                 },
             )
-            if response.status_code != 204:
-                return FakeUnreachable(f"status {response.status_code}")
-            for bank in banks:
-                response = await http.post(
+        )
+        for bank in banks:
+            calls.append(
+                FakeCall(
                     f"{account.base_url}/banks",
-                    json={"currency": bank.currency.value, "bank_account": bank.name},
+                    {"currency": bank.currency.value, "bank_account": bank.name},
                 )
-                if response.status_code != 204:
-                    return FakeUnreachable(f"status {response.status_code}")
-        except httpx2.TransportError as error:
-            return FakeUnreachable(repr(error))
-    return None
+            )
+    return calls
 
 
 async def seed_bank_accounts(
@@ -557,12 +561,10 @@ async def seed_bank_accounts(
     rails: list[RailAccount],
     now: datetime,
     rng: random.Random,
-) -> list[BankAccount] | SeedInProd:
+) -> list[BankAccount]:
     """A bank account per currency, made if missing, read from now on, with
     every PSP account paying out that currency into it and every rail paying it out of
     it. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     seeded: list[BankAccount] = []
     for currency in Currency:
         name = bank_name(currency)
@@ -590,33 +592,26 @@ async def seed_bank_accounts(
     return seeded
 
 
-async def set_up_fake_bank(
-    http: httpx2.AsyncClient, banks: list[BankAccount], psps: list[PspAccount]
-) -> FakeUnreachable | None:
+def bank_setup_calls(
+    banks: list[BankAccount], psps: list[PspAccount]
+) -> list[FakeCall]:
     """The bank side: each account opened, and each PSP account's payouts
     in its currency pointed at it, as on the PSP's dashboard."""
+    calls: list[FakeCall] = []
     for bank in banks:
-        try:
-            response = await http.post(
-                f"{bank.base_url}/setup", json={"currency": bank.currency.value}
+        calls.append(
+            FakeCall(f"{bank.base_url}/setup", {"currency": bank.currency.value})
+        )
+        for psp in psps:
+            calls.append(
+                FakeCall(f"{bank.base_url}/destinations", {"psp_account": psp.name})
             )
-            if response.status_code != 204:
-                return FakeUnreachable(f"status {response.status_code}")
-            for psp in psps:
-                response = await http.post(
-                    f"{bank.base_url}/destinations", json={"psp_account": psp.name}
-                )
-                if response.status_code != 204:
-                    return FakeUnreachable(f"status {response.status_code}")
-        except httpx2.TransportError as error:
-            return FakeUnreachable(repr(error))
-    return None
+    return calls
 
 
-async def set_up_fake_psp(
-    http: httpx2.AsyncClient, settings: Settings, accounts: list[PspAccount]
-) -> FakeUnreachable | None:
+def psp_setup_calls(settings: Settings, accounts: list[PspAccount]) -> list[FakeCall]:
     """The PSP side: each account as set on the PSP's dashboard."""
+    calls: list[FakeCall] = []
     for account in accounts:
         pushes = account.status_mode != StatusMode.POLL
         payload: str | None = None
@@ -624,10 +619,10 @@ async def set_up_fake_psp(
             payload = "full"
         elif account.status_mode == StatusMode.PUSH_THIN:
             payload = "thin"
-        try:
-            response = await http.post(
+        calls.append(
+            FakeCall(
                 f"{account.base_url}/setup",
-                json={
+                {
                     "capture": account.capture_mode.value,
                     "keyed": account.create_guard == DuplicateGuard.VENDOR_CONSTRAINT,
                     "webhook_url": (
@@ -640,33 +635,26 @@ async def set_up_fake_psp(
                     "refunds": refunds_for(account.refund_guard),
                 },
             )
-        except httpx2.TransportError as error:
-            return FakeUnreachable(repr(error))
-        if response.status_code != 204:
-            return FakeUnreachable(f"status {response.status_code}")
-    return None
+        )
+    return calls
 
 
-async def set_fake_duty_rates(
-    http: httpx2.AsyncClient, settings: Settings
-) -> FakeUnreachable | None:
+def duty_rate_calls(settings: Settings) -> list[FakeCall]:
     """The vendor side: the fake's rates, as the vendor holds them."""
+    calls: list[FakeCall] = []
     for destination, hs_prefix, duty, tax in FAKE_DUTY_RATES:
-        try:
-            response = await http.post(
+        calls.append(
+            FakeCall(
                 f"{settings.self_url}/_fake/duty/rates",
-                json={
+                {
                     "destination": destination,
                     "hs_prefix": hs_prefix,
                     "duty": duty,
                     "tax": tax,
                 },
             )
-        except httpx2.TransportError as error:
-            return FakeUnreachable(repr(error))
-        if response.status_code != 204:
-            return FakeUnreachable(f"status {response.status_code}")
-    return None
+        )
+    return calls
 
 
 # Our app at the fake shop platform, by the fake's flavour, and what its shops do with
@@ -697,11 +685,9 @@ SANDBOX_SHOP = ShopDomain("sandbox-shop.example")
 
 async def seed_shop_apps(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[ShopApp] | SeedInProd:
+) -> list[ShopApp]:
     """Our app per flavour, made if missing, and the Sandbox Shop's shop linked to it.
     After `seed_merchant`. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     seller_id: MerchantId | None = None
     for seller in await merchants(conn):
         if seller.legal_name == SANDBOX_MERCHANT[0]:
@@ -751,14 +737,13 @@ async def seed_shop_apps(
     return seeded
 
 
-async def set_up_fake_shops(
-    http: httpx2.AsyncClient, settings: Settings, apps: list[ShopApp]
-) -> FakeUnreachable | None:
+def shop_setup_calls(settings: Settings, apps: list[ShopApp]) -> list[FakeCall]:
     """The platform's side: our app as registered there, and a shop that has it."""
+    calls: list[FakeCall] = []
     for app in apps:
         key = app.signing_key
-        steps = (
-            (
+        calls.append(
+            FakeCall(
                 f"{app.base_url}/setup",
                 {
                     "client": "" if app.client_id is None else str(app.client_id),
@@ -767,20 +752,15 @@ async def set_up_fake_shops(
                     "webhook_url": f"{settings.self_url}/webhooks/shop/{app.id}",
                     "app_url": f"{settings.self_url}/shops/{app.id}",
                 },
-            ),
-            (
+            )
+        )
+        calls.append(
+            FakeCall(
                 f"{app.base_url}/{SANDBOX_SHOP}/install",
                 {"name": SANDBOX_MERCHANT[1], "country": "VN"},
-            ),
+            )
         )
-        for url, body in steps:
-            try:
-                response = await http.post(url, json=body)
-            except httpx2.TransportError as error:
-                return FakeUnreachable(repr(error))
-            if response.status_code not in (200, 204):
-                return FakeUnreachable(f"status {response.status_code}")
-    return None
+    return calls
 
 
 async def _main() -> int:
@@ -792,33 +772,23 @@ async def _main() -> int:
             print("refused: the seed never runs in prod")
             return 1
         vendors = await seed_duty_vendors(conn, settings, now, rng)
-        assert not isinstance(vendors, SeedInProd)
         carriers = await seed_carriers(conn, settings, now, rng)
-        assert not isinstance(carriers, SeedInProd)
         key = await seed_merchant(conn, settings, now, rng)
-        assert not isinstance(key, SeedInProd)
-        example = await seed_example(conn, settings, now, rng)
-        assert not isinstance(example, SeedInProd)
+        await seed_example(conn, now, rng)
         shop_apps = await seed_shop_apps(conn, settings, now, rng)
-        assert not isinstance(shop_apps, SeedInProd)
         psps = await seed_psp_accounts(conn, settings, now, rng)
-        assert not isinstance(psps, SeedInProd)
         rails = await seed_payout_currencies(conn, settings, now, rng)
-        assert not isinstance(rails, SeedInProd)
         banks = await seed_bank_accounts(conn, settings, psps, rails, now, rng)
-        assert not isinstance(banks, SeedInProd)
+    calls = [
+        *carrier_webhook_calls(settings, carriers),
+        *duty_rate_calls(settings),
+        *psp_setup_calls(settings, psps),
+        *bank_setup_calls(banks, psps),
+        *rail_setup_calls(settings, rails, banks),
+        *shop_setup_calls(settings, shop_apps),
+    ]
     async with httpx2.AsyncClient() as http:
-        unreachable = await subscribe_carrier_webhooks(http, settings, carriers)
-        if unreachable is None:
-            unreachable = await set_fake_duty_rates(http, settings)
-        if unreachable is None:
-            unreachable = await set_up_fake_psp(http, settings, psps)
-        if unreachable is None:
-            unreachable = await set_up_fake_bank(http, banks, psps)
-        if unreachable is None:
-            unreachable = await set_up_fake_rails(http, settings, rails, banks)
-        if unreachable is None:
-            unreachable = await set_up_fake_shops(http, settings, shop_apps)
+        unreachable = await tell_fakes(http, calls)
     if unreachable is not None:
         print(f"accounts seeded, the fakes not set up: {unreachable.detail}")
         print(f"is the server running at {settings.self_url}? Then seed again.")
@@ -965,14 +935,10 @@ async def _seed_catalog(
 EXAMPLE_MERCHANT = ("Example Store of ours", "Example Store")
 
 
-async def seed_example(
-    conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> None | SeedInProd:
+async def seed_example(conn: Connection, now: datetime, rng: random.Random) -> None:
     """Our example storefront: a merchant of our own with the made-up products, which
     anyone may look at and nobody buys from (docs/design-storefront.md §6). Never
     commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     legal_name, display_name = EXAMPLE_MERCHANT
     for seller in await merchants(conn):
         if seller.legal_name == legal_name:
@@ -1003,11 +969,9 @@ async def seed_example(
 
 async def seed_merchant(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> NewKey | None | SeedInProd:
+) -> NewKey | None:
     """The sandbox merchant if missing, and a key for it if it has none:
     the new key, to be shown once. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
     legal_name, display_name = SANDBOX_MERCHANT
     merchant_id: MerchantId | None = None
     approved = False

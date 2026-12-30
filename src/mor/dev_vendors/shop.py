@@ -109,38 +109,32 @@ import msgspec
 from html_builder import (
     Child,
     a,
-    body,
     button,
-    document,
     h1,
-    head,
     hidden,
-    html,
     iframe,
     input_,
     label,
     li,
-    meta,
     p,
     script,
-    title,
     ul,
 )
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import OctKey, RSAKey
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_value
 from starlette.applications import Starlette
 from starlette.datastructures import FormData
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from mor.dev_vendors.answers import json_answer
-from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.answers import error_response, fake_page, json_answer, read_json
+from mor.dev_vendors.connection import FakeConnection, new_id
 from mor.dev_vendors.hang import Hang
+from mor.dev_vendors.webhooks import push_signed
 
 
 type Flavour = Literal["signed", "rotating", "strict", "static"]
@@ -174,11 +168,7 @@ class OpenBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     person: str
 
 
-class UninstallBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    push: PushHow = "once"
-
-
-class RedactBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+class PushBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     push: PushHow = "once"
 
 
@@ -221,10 +211,6 @@ class ProductBody(
     locale: str = "en"
     option_names: list[str] = []
     image_urls: list[str] = []
-    push: PushHow = "once"
-
-
-class DeleteBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     push: PushHow = "once"
 
 
@@ -356,10 +342,6 @@ class PushedAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     delivered: int
 
 
-class ErrorAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    error: str
-
-
 class ShopNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A webhook's body: thin, so what changed is read from the API."""
 
@@ -386,10 +368,6 @@ class StockNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     item: str
     stock: int | None
-
-
-def _error(status: int, code: str) -> Response:
-    return json_answer(ErrorAnswer(code), status)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -439,39 +417,32 @@ def _at(request: Request) -> _At | None:
 
 
 async def _read_app(conn: FakeConnection, flavour: Flavour, app: str) -> _App | None:
-    async with conn.cursor(row_factory=class_row(_App)) as cur:
-        await cur.execute(
-            """
-            SELECT client, client_secret, public_key, webhook_url, app_url
-            FROM shop_fake_app
-            WHERE flavour = %(flavour)s AND app = %(app)s
-            """,
-            {"flavour": flavour, "app": app},
-        )
-        return await cur.fetchone()
+    return await fetch_one(
+        conn,
+        """
+        SELECT client, client_secret, public_key, webhook_url, app_url
+        FROM shop_fake_app
+        WHERE flavour = %(flavour)s AND app = %(app)s
+        """,
+        {"flavour": flavour, "app": app},
+        _App,
+    )
 
 
 async def _lock_shop(conn: FakeConnection, at: _At) -> _Shop | None:
     """The shop's row lock: the platform takes one call about a shop at a time."""
-    async with conn.cursor(row_factory=class_row(_Shop)) as cur:
-        await cur.execute(
-            """
-            SELECT name, country, installed, install, taxes_included, logo_url, color,
-                   media_origin
-            FROM shop_fake_shop
-            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
-            FOR UPDATE
-            """,
-            {"flavour": at.flavour, "app": at.app, "shop": at.shop},
-        )
-        return await cur.fetchone()
-
-
-async def _new_token(conn: FakeConnection, prefix: str) -> str:
-    """From the fakes' sequence, never at random, so that a fuzzer's replay meets the
-    same ones."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
-    return f"{prefix}_{number:012d}"
+    return await fetch_one(
+        conn,
+        """
+        SELECT name, country, installed, install, taxes_included, logo_url, color,
+               media_origin
+        FROM shop_fake_shop
+        WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+        FOR UPDATE
+        """,
+        {"flavour": at.flavour, "app": at.app, "shop": at.shop},
+        _Shop,
+    )
 
 
 async def _take_fault(conn: FakeConnection, operation: Operation) -> Fault | None:
@@ -487,11 +458,7 @@ async def _take_fault(conn: FakeConnection, operation: Operation) -> Fault | Non
         {"operation": operation},
         str,
     )
-    match taken:
-        case None | "fail_500" | "timeout_after_work" | "rate_limited":
-            return taken
-        case _:
-            raise AssertionError(f"unknown fault {taken!r}")
+    return msgspec.convert(taken, Fault | None)
 
 
 # --- what the merchant and its shop do -----------------------------------------------
@@ -502,13 +469,12 @@ async def handle_setup(
 ) -> Response:
     flavour = _flavour(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=SetupBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, SetupBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     if (asked.public_key is not None) != (flavour == "signed"):
-        return _error(400, "public_key")
+        return error_response(400, "public_key")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -541,14 +507,13 @@ async def handle_install(
     """Installing what is installed changes nothing."""
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=InstallBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, InstallBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         if await _read_app(conn, at.flavour, at.app) is None:
-            return _error(404, "unknown_app")
+            return error_response(404, "unknown_app")
         await conn.execute(
             """
             INSERT INTO shop_fake_shop AS s
@@ -591,7 +556,7 @@ async def handle_install(
                 str,
             )
             if existing is None:
-                existing = await _new_token(conn, "stk")
+                existing = await new_id(conn, "stk_")
                 await conn.execute(
                     """
                     INSERT INTO shop_fake_access
@@ -619,18 +584,17 @@ async def handle_open(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     if at.flavour == "static":
-        return _error(409, "no_sessions")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=OpenBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(409, "no_sessions")
+    asked = await read_json(request, OpenBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         app = await _read_app(conn, at.flavour, at.app)
         shop = await _lock_shop(conn, at)
     if app is None or shop is None or not shop.installed:
-        return _error(409, "not_installed")
+        return error_response(409, "not_installed")
     now = int(clock().timestamp())
     session = jwt.encode(
         {"alg": "HS256"},
@@ -654,19 +618,7 @@ SCRIPTS = Path(__file__).resolve().parents[3] / "static/js"
 
 
 def _admin_page(status: int, name: str, *content: Child) -> Response:
-    page = html(
-        {"lang": "en"},
-        head(
-            {},
-            meta({"charset": "utf-8"}),
-            meta(
-                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
-            ),
-            title({}, f"{name} · Fake shop admin"),
-        ),
-        body({}, content),
-    )
-    return HTMLResponse(document(page).markup, status_code=status)
+    return fake_page(f"{name} · Fake shop admin", *content, status=status)
 
 
 async def handle_admin(
@@ -676,12 +628,12 @@ async def handle_admin(
     the person is only the session says, which the admin's script asks for."""
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         app = await _read_app(conn, at.flavour, at.app)
         shop = await _lock_shop(conn, at)
     if app is None or app.app_url is None or shop is None or not shop.installed:
-        return _error(409, "not_installed")
+        return error_response(409, "not_installed")
     asked = dict(request.query_params) | {"shop": at.shop}
     return _admin_page(
         200,
@@ -706,7 +658,7 @@ async def handle_admin_product(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         products = await _products(conn, at)
     for product in products:
@@ -718,7 +670,7 @@ async def handle_admin_product(
                 p({}, f"{len(product.variants)} variants, as the shop has it."),
                 p({}, a({"href": "../../admin"}, "Back to the app")),
             )
-    return _error(404, "unknown_product")
+    return error_response(404, "unknown_product")
 
 
 def _script(name: str) -> Response:
@@ -770,29 +722,19 @@ async def _push(
     """Send it, with the change it tells of committed. True if it was taken."""
     if how == "held":
         return False
-    secret = app.client_secret
-    if how == "bad_signature":
-        secret += "-wrong"
-    raw = webhook.body.encode()
-    delivered = True
-    for _ in range(2 if how == "twice" else 1):
-        try:
-            answer = await outgoing.post(
-                app.webhook_url,
-                content=raw,
-                headers={
-                    "Shop-Signature": hmac.new(
-                        secret.encode(), raw, hashlib.sha256
-                    ).hexdigest(),
-                    "Shop-Domain": webhook.shop,
-                    "Shop-Topic": webhook.about,
-                    "Shop-Delivery-Id": f"dlv_{webhook.seq:012d}",
-                    "Content-Type": "application/json",
-                },
-            )
-            delivered = delivered and answer.status_code == 200
-        except httpx2.TransportError:
-            delivered = False
+    delivered = await push_signed(
+        outgoing,
+        app.webhook_url,
+        app.client_secret,
+        webhook.body.encode(),
+        how,
+        "Shop-Signature",
+        {
+            "Shop-Domain": webhook.shop,
+            "Shop-Topic": webhook.about,
+            "Shop-Delivery-Id": f"dlv_{webhook.seq:012d}",
+        },
+    )
     async with transaction(conn):
         await conn.execute(
             "UPDATE shop_fake_webhook SET push = %(push)s WHERE seq = %(seq)s",
@@ -809,12 +751,12 @@ async def handle_release(
 ) -> Response:
     flavour = _flavour(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     delivered = 0
     async with await open_connection(database_url) as conn:
         app = await _read_app(conn, flavour, request.path_params["app"])
         if app is None:
-            return _error(404, "unknown_app")
+            return error_response(404, "unknown_app")
         waiting = await fetch_all(
             conn,
             """
@@ -839,17 +781,16 @@ async def handle_uninstall(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body() or b"{}", type=UninstallBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, PushBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
             if app is None or shop is None or not shop.installed:
-                return _error(409, "not_installed")
+                return error_response(409, "not_installed")
             await conn.execute(
                 """
                 UPDATE shop_fake_shop SET installed = false, write_key = NULL
@@ -872,17 +813,16 @@ async def handle_redact(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body() or b"{}", type=RedactBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, PushBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
             if app is None or shop is None or shop.installed:
-                return _error(409, "not_uninstalled")
+                return error_response(409, "not_uninstalled")
             webhook = await _hold(conn, at, "shop/redact", ShopNews(at.shop))
         await _push(conn, app, webhook, asked.push, outgoing)
     return Response(status_code=204)
@@ -896,17 +836,16 @@ async def handle_customers(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=CustomerBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, CustomerBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
             if app is None or shop is None or not shop.installed:
-                return _error(409, "not_installed")
+                return error_response(409, "not_installed")
             news = CustomerNews(at.shop, asked.email, asked.phone)
             webhook = await _hold(conn, at, asked.about, news)
         await _push(conn, app, webhook, asked.push, outgoing)
@@ -924,20 +863,19 @@ async def handle_put_product(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=ProductBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, ProductBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     items = {pool.item for pool in asked.pools}
     if any(variant.item not in items for variant in asked.variants):
-        return _error(400, "unknown_item")
+        return error_response(400, "unknown_item")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
             if app is None or shop is None:
-                return _error(404, "unknown_shop")
+                return error_response(404, "unknown_shop")
             version = await one_value(
                 conn,
                 """
@@ -995,18 +933,17 @@ async def handle_delete_product(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body() or b"{}", type=DeleteBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, PushBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     product = request.path_params["product"]
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
             if app is None or shop is None:
-                return _error(404, "unknown_shop")
+                return error_response(404, "unknown_shop")
             await _remove_variants(conn, at, product)
             await _remove_idle_pools(conn, at)
             deleted = await has_row(
@@ -1025,7 +962,7 @@ async def handle_delete_product(
                 },
             )
             if not deleted:
-                return _error(404, "unknown_product")
+                return error_response(404, "unknown_product")
             if not shop.installed or at.flavour == "static":
                 return Response(status_code=204)
             news = DeletedNews(product)
@@ -1159,17 +1096,16 @@ async def handle_stock(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=StockBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, StockBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
             if app is None or shop is None:
-                return _error(404, "unknown_shop")
+                return error_response(404, "unknown_shop")
             item = await maybe_value(
                 conn,
                 """
@@ -1192,7 +1128,7 @@ async def handle_stock(
                 str,
             )
             if item is None:
-                return _error(404, "unknown_variant")
+                return error_response(404, "unknown_variant")
             if not shop.installed or at.flavour == "static":
                 return Response(status_code=204)
             news = StockNews(item, asked.stock)
@@ -1206,14 +1142,13 @@ async def handle_taxes(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=TaxesBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, TaxesBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         if await _lock_shop(conn, at) is None:
-            return _error(404, "unknown_shop")
+            return error_response(404, "unknown_shop")
         await conn.execute(
             """
             UPDATE shop_fake_shop SET taxes_included = %(included)s
@@ -1234,14 +1169,13 @@ async def handle_set_brand(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=Brand)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, Brand)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         if await _lock_shop(conn, at) is None:
-            return _error(404, "unknown_shop")
+            return error_response(404, "unknown_shop")
         await conn.execute(
             """
             UPDATE shop_fake_shop SET logo_url = %(logo_url)s, color = %(color)s
@@ -1330,14 +1264,13 @@ async def handle_extension_key(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=ExtensionKeyBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, ExtensionKeyBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         if await _lock_shop(conn, at) is None:
-            return _error(404, "unknown_shop")
+            return error_response(404, "unknown_shop")
         await conn.execute(
             """
             UPDATE shop_fake_shop SET extension_key = %(key)s
@@ -1349,32 +1282,32 @@ async def handle_extension_key(
 
 
 async def _extension(conn: FakeConnection, at: _At) -> _Extension:
-    async with conn.cursor(row_factory=class_row(_Extension)) as cur:
-        await cur.execute(
-            """
-            SELECT s.extension_key AS key, a.app_url
-            FROM shop_fake_shop s
-            JOIN shop_fake_app a ON a.flavour = s.flavour AND a.app = s.app
-            WHERE s.flavour = %(flavour)s AND s.app = %(app)s AND s.shop = %(shop)s
-            """,
-            {"flavour": at.flavour, "app": at.app, "shop": at.shop},
-        )
-        found = await cur.fetchone()
+    found = await fetch_one(
+        conn,
+        """
+        SELECT s.extension_key AS key, a.app_url
+        FROM shop_fake_shop s
+        JOIN shop_fake_app a ON a.flavour = s.flavour AND a.app = s.app
+        WHERE s.flavour = %(flavour)s AND s.app = %(app)s AND s.shop = %(shop)s
+        """,
+        {"flavour": at.flavour, "app": at.app, "shop": at.shop},
+        _Extension,
+    )
     return _Extension(None, None) if found is None else found
 
 
 async def _lock_cart(conn: FakeConnection, at: _At, token: str) -> _Cart | None:
-    async with conn.cursor(row_factory=class_row(_Cart)) as cur:
-        await cur.execute(
-            """
-            SELECT id AS token, lines, request, asked, checkout FROM shop_fake_cart
-            WHERE id = %(id)s AND flavour = %(flavour)s AND app = %(app)s
-              AND shop = %(shop)s
-            FOR UPDATE
-            """,
-            {"id": token, "flavour": at.flavour, "app": at.app, "shop": at.shop},
-        )
-        return await cur.fetchone()
+    return await fetch_one(
+        conn,
+        """
+        SELECT id AS token, lines, request, asked, checkout FROM shop_fake_cart
+        WHERE id = %(id)s AND flavour = %(flavour)s AND app = %(app)s
+          AND shop = %(shop)s
+        FOR UPDATE
+        """,
+        {"id": token, "flavour": at.flavour, "app": at.app, "shop": at.shop},
+        _Cart,
+    )
 
 
 async def _ask_us(
@@ -1459,7 +1392,7 @@ async def handle_shelves(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         products = await _products(conn, at)
     fields: list[Child] = []
@@ -1500,22 +1433,22 @@ async def handle_fill_cart(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with request.form() as sent:
         variants = [str(each) for each in sent.getlist("variant")]
         quantities = [str(each) for each in sent.getlist("quantity")]
     if len(variants) != len(quantities):
-        return _error(400, "invalid_form")
+        return error_response(400, "invalid_form")
     lines: list[CartLine] = []
     for variant, quantity in zip(variants, quantities, strict=True):
         if not (quantity.isascii() and quantity.isdigit()):
-            return _error(400, "invalid_form")
+            return error_response(400, "invalid_form")
         if int(quantity) > 0:
             lines.append(CartLine(variant, int(quantity)))
     async with await open_connection(database_url) as conn, transaction(conn):
         if await _lock_shop(conn, at) is None:
-            return _error(404, "unknown_shop")
-        token = await _new_token(conn, "cart")
+            return error_response(404, "unknown_shop")
+        token = await new_id(conn, "cart_")
         await conn.execute(
             """
             INSERT INTO shop_fake_cart (id, flavour, app, shop, lines)
@@ -1540,7 +1473,7 @@ async def handle_cart(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     cart_path = request.url.path
     said = ""
     async with await open_connection(database_url) as conn:
@@ -1548,7 +1481,7 @@ async def handle_cart(
             cart = await _lock_cart(conn, at, request.path_params["cart"])
             extension = await _extension(conn, at)
         if cart is None:
-            return _error(404, "unknown_cart")
+            return error_response(404, "unknown_cart")
         lines = msgspec.json.decode(cart.lines, type=list[CartLine])
         if cart.checkout is not None:
             path = f"/extension/v1/checkouts/{cart.checkout}"
@@ -1582,7 +1515,7 @@ async def handle_buy_abroad(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with request.form() as sent:
         country = _field(sent, "country").strip().upper()
     cart_path = request.url.path.removesuffix("/abroad")
@@ -1590,7 +1523,7 @@ async def handle_buy_abroad(
         async with transaction(conn):
             cart = await _lock_cart(conn, at, request.path_params["cart"])
             if cart is None:
-                return _error(404, "unknown_cart")
+                return error_response(404, "unknown_cart")
             extension = await _extension(conn, at)
             lines = msgspec.json.decode(cart.lines, type=list[CartLine])
             asks = CheckoutAsk(
@@ -1602,7 +1535,7 @@ async def handle_buy_abroad(
             asked = msgspec.json.encode(asks).decode()
             if asked != cart.asked:  # another request than the one without an answer
                 asks = msgspec.structs.replace(
-                    asks, request=await _new_token(conn, "request")
+                    asks, request=await new_id(conn, "request_")
                 )
                 asked = msgspec.json.encode(asks).decode()
                 await conn.execute(
@@ -1693,7 +1626,7 @@ async def _new_refresh(
 ) -> _Granted:
     if at.flavour == "strict":
         await _end_every_refresh(conn, at)
-    token = await _new_token(conn, "ref")
+    token = await new_id(conn, "ref_")
     await conn.execute(
         """
         INSERT INTO shop_fake_refresh
@@ -1773,21 +1706,21 @@ async def _take_refresh(
     conn: FakeConnection, at: _At, install: int, form: FormData
 ) -> _Granted | _Refused:
     token = _field(form, "refresh_token")
-    async with conn.cursor(row_factory=class_row(_RefreshRow)) as cur:
-        await cur.execute(
-            """
-            SELECT install, follows, ended FROM shop_fake_refresh
-            WHERE token = %(token)s AND flavour = %(flavour)s AND app = %(app)s
-              AND shop = %(shop)s
-            """,
-            {
-                "token": token,
-                "flavour": at.flavour,
-                "app": at.app,
-                "shop": at.shop,
-            },
-        )
-        held = await cur.fetchone()
+    held = await fetch_one(
+        conn,
+        """
+        SELECT install, follows, ended FROM shop_fake_refresh
+        WHERE token = %(token)s AND flavour = %(flavour)s AND app = %(app)s
+          AND shop = %(shop)s
+        """,
+        {
+            "token": token,
+            "flavour": at.flavour,
+            "app": at.app,
+            "shop": at.shop,
+        },
+        _RefreshRow,
+    )
     if held is None or held.ended or held.install != install:
         return _Refused("refresh_token_ended")
     match at.flavour:
@@ -1810,23 +1743,23 @@ async def handle_token(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     form = await request.form()
     now = clock()
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "token")
         if fault == "fail_500":
-            return _error(500, "internal")
+            return error_response(500, "internal")
         app = await _read_app(conn, at.flavour, at.app)
         shop = await _lock_shop(conn, at)
         if app is None or shop is None or not shop.installed:
-            return _error(401, "not_installed")
+            return error_response(401, "not_installed")
         if _field(form, "client_id") != app.client:
-            return _error(401, "unknown_client")
+            return error_response(401, "unknown_client")
         if at.flavour != "signed" and not hmac.compare_digest(
             _field(form, "client_secret").encode(), app.client_secret.encode()
         ):
-            return _error(401, "client_secret")
+            return error_response(401, "client_secret")
         grant = _field(form, "grant_type")
         if at.flavour == "signed" and grant == "client_credentials":
             taken = await _take_assertion(conn, at, app, form, str(request.url), now)
@@ -1835,12 +1768,12 @@ async def handle_token(
         elif at.flavour != "signed" and grant == "refresh_token":
             taken = await _take_refresh(conn, at, shop.install, form)
         else:
-            return _error(400, "grant_type")
+            return error_response(400, "grant_type")
         if isinstance(taken, _Refused):
             if grant == "token_exchange":
-                return _error(400, "invalid_subject_token")
-            return _error(401, taken.reason)
-        token = await _new_token(conn, "acc")
+                return error_response(400, "invalid_subject_token")
+            return error_response(401, taken.reason)
+        token = await new_id(conn, "acc_")
         await conn.execute(
             """
             INSERT INTO shop_fake_access (token, flavour, app, shop, install, ends_at)
@@ -1899,14 +1832,14 @@ async def handle_shop(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "shop")
         if fault == "fail_500":
-            return _error(500, "internal")
+            return error_response(500, "internal")
         shop = await _shop_of_token(conn, at, request, clock())
     if shop is None:
-        return _error(401, "token")
+        return error_response(401, "token")
     if fault == "timeout_after_work":
         await hang()
     return json_answer(
@@ -1928,14 +1861,14 @@ async def handle_brand(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "brand")
         if fault == "fail_500":
-            return _error(500, "internal")
+            return error_response(500, "internal")
         shop = await _shop_of_token(conn, at, request, clock())
     if shop is None:
-        return _error(401, "token")
+        return error_response(401, "token")
     if fault == "timeout_after_work":
         await hang()
     return json_answer(Brand(shop.logo_url, shop.color))
@@ -2045,19 +1978,19 @@ async def handle_products(
     """A page of the products, or the one the path names."""
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "products")
         if fault == "fail_500":
-            return _error(500, "internal")
+            return error_response(500, "internal")
         if fault == "rate_limited":
-            refused = _error(429, "asked_too_often")
+            refused = error_response(429, "asked_too_often")
             seconds = int(RETRY_AFTER.total_seconds())
             refused.headers["Retry-After"] = str(seconds)
             return refused
         shop = await _shop_of_token(conn, at, request, clock())
         if shop is None:
-            return _error(401, "token")
+            return error_response(401, "token")
         products = await _products(conn, at)
     if fault == "timeout_after_work":
         await hang()
@@ -2081,7 +2014,7 @@ async def handle_products(
     for product in products:
         if product.product == wanted:
             return json_answer(product)
-    return _error(404, "unknown_product")
+    return error_response(404, "unknown_product")
 
 
 # --- orders of ours ------------------------------------------------------------------
@@ -2092,12 +2025,12 @@ async def handle_write_key(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         shop = await _lock_shop(conn, at)
         if shop is None or not shop.installed:
-            return _error(409, "not_installed")
-        write_key = await _new_token(conn, "write")
+            return error_response(409, "not_installed")
+        write_key = await new_id(conn, "write_")
         await conn.execute(
             """
             UPDATE shop_fake_shop SET write_key = %(key)s
@@ -2135,7 +2068,7 @@ async def _may_write(conn: FakeConnection, at: _At, request: Request) -> bool:
 
 
 def _asked_too_often() -> Response:
-    refused = _error(429, "asked_too_often")
+    refused = error_response(429, "asked_too_often")
     refused.headers["Retry-After"] = str(int(RETRY_AFTER.total_seconds()))
     return refused
 
@@ -2261,21 +2194,21 @@ async def handle_create_order(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     try:
         raw = await request.body()
         asked = msgspec.json.decode(raw, type=OrderBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn) as tx:
             fault = await _take_fault(conn, "orders")
             if fault == "fail_500":
-                return _error(500, "internal")
+                return error_response(500, "internal")
             if fault == "rate_limited":
                 return _asked_too_often()
             if not await _may_write(conn, at, request):
-                return _error(401, "write_key")
+                return error_response(401, "write_key")
             webhooks: list[_Webhook] = []
             before: list[OrderAnswer] = []
             if asked.keyed:
@@ -2285,14 +2218,14 @@ async def handle_create_order(
             else:
                 wanted = await _items_of(conn, at, asked.lines)
                 if wanted is None:
-                    return _error(422, "unknown_variant")
+                    return error_response(422, "unknown_variant")
                 for item, quantity in sorted(wanted.items()):
                     if not await _move_stock(
                         conn, at, item, -quantity, at_least=quantity
                     ):
                         tx.force_rollback = True
-                        return _error(409, "too_few_left")
-                made = OrderAnswer(await _new_token(conn, "order"), bool(wanted))
+                        return error_response(409, "too_few_left")
+                made = OrderAnswer(await new_id(conn, "order_"), bool(wanted))
                 await conn.execute(
                     """
                     INSERT INTO shop_fake_order
@@ -2332,10 +2265,10 @@ async def handle_find_orders(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
+        return error_response(404, "unknown_flavour")
     async with await open_connection(database_url) as conn, transaction(conn):
         if not await _may_write(conn, at, request):
-            return _error(401, "write_key")
+            return error_response(401, "write_key")
         reference = request.query_params.get("reference", "")
         found = await _orders_of(conn, at, reference, keyed=False)
     return json_answer(OrdersAnswer(found))
@@ -2356,21 +2289,20 @@ async def handle_cancel_order(
 ) -> Response:
     at = _at(request)
     if at is None:
-        return _error(404, "unknown_flavour")
-    try:
-        asked = msgspec.json.decode(await request.body(), type=CancelOrderBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_response(404, "unknown_flavour")
+    asked = await read_json(request, CancelOrderBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     named = request.path_params["order"]
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, "orders")
             if fault == "fail_500":
-                return _error(500, "internal")
+                return error_response(500, "internal")
             if fault == "rate_limited":
                 return _asked_too_often()
             if not await _may_write(conn, at, request):
-                return _error(401, "write_key")
+                return error_response(401, "write_key")
             cancelled = await has_row(
                 conn,
                 """
@@ -2413,12 +2345,11 @@ async def handle_cancel_order(
 async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    try:
-        asked = msgspec.json.decode(await request.body(), type=FaultBody)
-    except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+    asked = await read_json(request, FaultBody)
+    if asked is None:
+        return error_response(400, "invalid_body")
     if asked.fault == "rate_limited" and asked.operation not in ("products", "orders"):
-        return _error(400, "only_products_and_orders_are_limited")
+        return error_response(400, "only_products_and_orders_are_limited")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
