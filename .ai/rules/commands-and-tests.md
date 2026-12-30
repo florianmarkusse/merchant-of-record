@@ -100,6 +100,7 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   products and orders, 150 for `catalog-flow`, 60 for `shop-runs` and 100 for
   `confirming-runs` (3 to 5 minutes each);
   for signing in, 300 for `sign-in-flow` (about 2 minutes);
+  for merchants' own addresses, 150 for `merchant-host-flow` (about 2 minutes);
   for returns, 130 for `return-flow` and 60 for `return-runs` (3 to 7 minutes each);
   for disputes, 130 for `dispute-flow` and 60 for `dispute-runs` (4 to 6 minutes each);
   for payouts, 130 for `payout-flow` and 100 for `payout-runs` (4 to 6 minutes each).

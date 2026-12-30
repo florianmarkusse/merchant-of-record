@@ -1,10 +1,11 @@
 # Selling inside the merchant's own shop
 
 Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
-shop, when their label is booked, and their pages (§4, `mor.order_copies`). It adds to
+shop, when their label is booked, and their pages (§4, `mor.order_copies`); the merchant's
+own address (§3, `mor.hosts`). It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
-§1 and §8 (nothing is changed in the shop), §6 (one checkout host), §7 (every order from
-the shop's stock waits) and §12 (read-only).
+§1 and §8 (nothing is changed in the shop), §7 (every order from the shop's stock waits)
+and §12 (read-only).
 
 Decided with the owner: Haravan comes last; paid orders are written back to the shop, and
 stay on our platform too; the storefront we host stays; what varies is a small adapter on
@@ -67,7 +68,7 @@ buyer's browser        the shop, our extension              ours
 - **Coupons and gift cards of the shop do not carry over** in the first version, and the
   page says so before the buyer leaves the cart.
 - **Checkout is a page at the merchant's address, not a frame.** Its cookies are then the
-  page's own, wallets have one domain to register, and it works without JavaScript. It
+  page's own, a wallet has one name to register, and it works without JavaScript. It
   names us as the seller, as our own host does.
 
 An extension holds no rule of ours: no tax, fee, stock or country logic. If one needs an
@@ -91,16 +92,53 @@ would see our price, or "not sold there", on product pages, lists, search and th
 
 ## 3. The merchant's own address
 
-One table: host, merchant, what it serves (`storefront` or `checkout`), and its state
-(`asked`, `serving`, `ended`). S §6 already looks a storefront up by its host.
+Built (`mor.hosts`, `mor.web.shop_address`). A merchant may give its storefront a name of
+its own, and its checkout another. The name is below a domain it owns, its shop's or
+another: `abroad.fruit.vn`, `www.fruit-global.com`. It never needs one to sell: without it
+its buyers are at an address of ours.
 
-- The merchant adds one DNS record that points to us. We serve the host once we see it,
-  and get a certificate only for hosts in this table.
-- A record that no longer points to us ends the host, and the slug's address serves again.
-  A host is one merchant's at a time.
-- Cookies are for that host alone. Its wallet domains are registered through the PSP port,
-  as a capability; without it the wallet is not offered there.
-- Without an own address, checkout stays on ours. So this is never a condition for selling.
+**One record.** Its page names one CNAME record, from the name to
+`to-<random>.bordertabby.com`, made for that merchant and use alone. A target shared by all
+would let anyone take over a name whose record its owner forgot to remove. The domain itself
+(`fruit.vn`) cannot have a CNAME, so we refuse it and ask for a word before it; the merchant
+can forward the one to the other at its registrar.
+
+| State | We answer there | Buyers are sent there |
+|---|---|---|
+| `asked` | no | no |
+| `pointing`: its record leads to us | yes, and it may have a certificate | no |
+| `serving`: we opened it over https ourselves | yes | yes |
+| `ended`: the merchant took it away | no | no |
+
+- **Anyone may ask for a name, and only its record gives it.** A name is one merchant's at a
+  time only while `pointing` or `serving` (a unique index), so nobody can keep a name from
+  its owner by asking first. If the record names another merchant than the one that has the
+  name, we look at that one's at once, and it loses it.
+- **A record that no longer leads to us puts the address back to `asked`**, not to `ended`:
+  the slug's address serves again, and if the record returns so does the address, without
+  the merchant doing anything here.
+- **Looking** is one effect consumer (`host_look`): each minute in the first hour of a
+  state, every ten minutes for three days, then once a day; at once when the merchant
+  asks. No answer from the resolver changes nothing, and is tried again. An address that
+  serves and does not open for a moment goes on serving, as its record is still right.
+- **The storefront's** address of ours leads to the own one once that serves. A cart is a
+  cookie of one host, so one filled at our address does not move along.
+- **The checkout's** answers that merchant's checkouts and orders alone, and no other page
+  of ours. New links go there, the API's too; our own host keeps answering every link,
+  so one sent before still opens. It names us as the seller, as on our host.
+- **Certificates.** `GET /hosts/certificate?domain=` says whether a name may have one: only
+  while `pointing` or `serving`, so nobody makes us ask an authority for names that do not
+  lead here. What fetches them is chosen with the server (`README.md`, Deploy).
+- **In dev** there is no DNS: a name below `localhost` is taken as leading here, and no
+  other (`on_this_machine`).
+
+**Tested** by a state machine (`tests/flow/test_merchant_host_fuzz.py`): two merchants, the
+same names, records that change, a resolver and an authority that fail. It has no concurrent
+run (`design-architecture.md` §10, layer 3): a look moves no money and does nothing at a
+vendor. The one race, two merchants taking a name at once, is pinned in
+`tests/hosts/test_addresses.py`.
+
+Apple Pay and Google Pay at such an address: `design-wallets.md`.
 
 ## 4. Orders in the shop too
 

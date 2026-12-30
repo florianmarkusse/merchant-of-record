@@ -835,6 +835,48 @@
     },
     "$ref": "#/$defs/DutyRateUnknownCodeV1"
   },
+  "host_doubted/v1": {
+    "$defs": {
+      "HostDoubtedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "merchant_host_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "merchant_host_id"
+        ],
+        "title": "HostDoubtedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/HostDoubtedV1"
+  },
+  "host_look_due/v1": {
+    "$defs": {
+      "HostLookDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "look_number": {
+            "type": "integer"
+          },
+          "merchant_host_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "merchant_host_id",
+          "look_number"
+        ],
+        "title": "HostLookDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/HostLookDueV1"
+  },
   "invoice_issued/v1": {
     "$defs": {
       "InvoiceIssuedV1": {

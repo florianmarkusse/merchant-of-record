@@ -3,7 +3,8 @@ signed in to us (docs/design-sign-in.md §5): its products and what each still n
 product with its prices abroad, the shop's defaults, and its boxes. Its storefront's
 pages are in `mor.web.shop_storefront_html`, how many it sells in
 `mor.web.shop_quantities_html`, where its orders are kept in
-`mor.web.shop_keeping_html`, and its people in `mor.web.shop_people`.
+`mor.web.shop_keeping_html`, its own addresses in `mor.web.shop_address_html`, and its
+people in `mor.web.shop_people`.
 On top of each, until it is answered, how to read the prices of a shop whose prices
 include tax. The handlers are in `mor.web.shop_pages`.
 
@@ -104,6 +105,10 @@ class Said(StrEnum):
     COPY_ASKED = "copy_asked"
     COPY_NOT_OPEN = "copy_not_open"
     KEEPING_SAVED = "keeping_saved"
+    ADDRESS_ASKED = "address_asked"
+    ADDRESS_LOOKED = "address_looked"
+    ADDRESS_REMOVED = "address_removed"
+    ADDRESS_GONE = "address_gone"
     PERSON_ADDED = "person_added"
     PERSON_ADDED_BEFORE = "person_added_before"
     PERSON_REMOVED = "person_removed"
@@ -190,6 +195,14 @@ def said_text(said: Said) -> str:
             return "Nothing changed: that is settled already."
         case Said.KEEPING_SAVED:
             return "Saved: it holds for each order from now."
+        case Said.ADDRESS_ASKED:
+            return "Saved. Add the record below at your domain: we look for it."
+        case Said.ADDRESS_LOOKED:
+            return "We are looking: open this page again in a moment."
+        case Said.ADDRESS_REMOVED:
+            return "Removed: buyers are sent to our address again."
+        case Said.ADDRESS_GONE:
+            return "Nothing changed: that address was removed before."
         case Said.PERSON_ADDED:
             return "Added. We sent no email: tell your colleague where to sign in."
         case Said.PERSON_ADDED_BEFORE:
@@ -272,6 +285,7 @@ def _menu(view: View, current: str) -> list[MenuLink]:
     if view.has_storefront:
         pages.append(("storefront", "Storefront"))
         pages.append(("share", "Share your store"))
+    pages.append(("address", "Your own address"))
     if view.visitor.person is not None:
         pages.append(("people", "People"))
     links: list[MenuLink] = []

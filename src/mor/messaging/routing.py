@@ -79,6 +79,7 @@ class ConsumerName(StrEnum):
     ORDER_COPY_END = "order_copy_end"
     ORDER_CONFIRM_TAKEN = "order_confirm_taken"
     SHOP_ORDER_COPY = "shop_order_copy"
+    HOST_LOOK = "host_look"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -158,6 +159,7 @@ type EffectConsumer = Literal[
     ConsumerName.RAIL_TRANSFER_CREATE,
     ConsumerName.RAIL_TRANSFER_POLL,
     ConsumerName.SHOP_ORDER_COPY,
+    ConsumerName.HOST_LOOK,
 ]
 
 
@@ -422,6 +424,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.CATALOG_RUN_START,)
         case MessageType.CART_EXPIRY_DUE:
             return (ConsumerName.CART_EXPIRE,)
+        case MessageType.HOST_LOOK_DUE | MessageType.HOST_DOUBTED:
+            return (ConsumerName.HOST_LOOK,)
         case (
             MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
@@ -501,6 +505,7 @@ EFFECT_CONSUMERS = (
     ConsumerName.RAIL_TRANSFER_CREATE,
     ConsumerName.RAIL_TRANSFER_POLL,
     ConsumerName.SHOP_ORDER_COPY,
+    ConsumerName.HOST_LOOK,
 )
 
 

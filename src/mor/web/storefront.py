@@ -1,4 +1,5 @@
-"""A merchant's storefront (docs/design-storefront.md §6), each on a host of its own:
+"""A merchant's storefront (docs/design-storefront.md §6), each on a host of its own, by
+its slug or an address of the merchant's (docs/design-in-shop.md §3):
 
     GET  /                                     where the buyer is
     GET  /products/{product_id}                the same, for a link to one product
@@ -7,7 +8,7 @@
     GET  /{language}/{country}/cart
     POST /{language}/{country}/cart/lines      {"variant", "quantity"}, 0 takes it out
     POST /{language}/{country}/cart/total      asks for what the estimate lacks
-    POST /{language}/{country}/cart/checkout   on to checkout, on our own host
+    POST /{language}/{country}/cart/checkout   on to checkout, at another host
     GET  /{language}/{country}/terms, /returns, /contact
     GET  /brand/{color}.css                    a merchant's color, as a stylesheet
 
@@ -41,7 +42,10 @@ from mor.checkout.countries import countries_named, sold_into
 from mor.checkout.records import CheckoutSession
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import StorefrontId, VariantId
+from mor.hosts.names import without_port
+from mor.hosts.serving import checkout_address, storefront_address
+from mor.hosts.store import host_named
+from mor.ids import HostName, StorefrontId, VariantId
 from mor.markets.records import Country, MarketSet
 from mor.markets.store import market_in_force
 from mor.merchants.store import read_merchant
@@ -83,7 +87,7 @@ from mor.storefront.showing import (
     shown_product,
     shown_products,
 )
-from mor.storefront.store import storefront_at
+from mor.storefront.store import storefront_at, storefront_of
 from mor.web import csp
 from mor.web.brand_css import brand_css
 from mor.web.forms import posted_form, same_origin
@@ -117,10 +121,8 @@ def _page(page: Html, status: int = 200, *, csp_header: str | None = None) -> Re
 
 
 def _visit_page(visit: Visit, page: Html, status: int = 200) -> Response:
-    header: str | None = None
-    if visit.media_origins:
-        origins = (*registry.image_origins(), *visit.media_origins)
-        header = csp.storefront_policy(visit.self_url, origins)
+    origins = (*registry.image_origins(), *visit.media_origins)
+    header = csp.storefront_policy(visit.checkout, origins)
     return _page(page, status, csp_header=header)
 
 
@@ -137,7 +139,8 @@ class Visit:
     market: MarketSet
     countries: tuple[Country, ...]  # we sell into, by name
     media_origins: tuple[str, ...]
-    self_url: str
+    origin: str  # this storefront's address, its own or by its slug
+    checkout: str  # where its cart goes on
 
 
 @dataclass(frozen=True)
@@ -175,13 +178,19 @@ def _entrance(request: Request, found: Storefront) -> _Entrance | Response:
 async def _visit(
     conn: Connection, request: Request, settings: Settings, now: datetime
 ) -> Visit | Response:
-    slug = slug_at(settings, request.headers.get("host", ""))
-    assert slug is not None, "only a storefront's host leads here (main.py)"
-    found = await storefront_at(conn, slug)
+    host = request.headers.get("host", "")
+    slug = slug_at(settings, host)
+    if slug is None:
+        named = await host_named(conn, HostName(without_port(host)))
+        assert named is not None, "only a storefront's host leads here (mor.web.hosts)"
+        found = await storefront_of(conn, named.merchant_id)
+    else:
+        found = await storefront_at(conn, slug)
     if found is None:
         return _not_found()
-    if found.slug != slug:
-        moved = f"{storefront_origin(settings, found.slug)}{request.url.path}"
+    origin = await storefront_address(conn, settings, found)
+    if slug is not None and origin != storefront_origin(settings, slug):
+        moved = f"{origin}{request.url.path}"
         query = f"?{request.url.query}" if request.url.query else ""
         return RedirectResponse(f"{moved}{query}", status_code=303)
     entrance = _entrance(request, found)
@@ -203,7 +212,8 @@ async def _visit(
         market=market,
         countries=countries_named(market, sold_into(market, now.date())),
         media_origins=await media_origins_of(conn, seller.id),
-        self_url=settings.self_url,
+        origin=origin,
+        checkout=await checkout_address(conn, settings, seller.id),
     )
 
 
@@ -538,19 +548,18 @@ async def post_checkout(
                 return stand
             shop = stand.visit.shop
             path = country_path(shop.base, stand.place.country.iso2)
-            origin = storefront_origin(settings, shop.storefront.slug)
             cart = await _cart(conn, request, settings, shop.storefront.id, now)
             locked = None if cart is None else await lock_cart(conn, cart.id, now)
             started = (
                 EmptyCart()
                 if locked is None
                 else await start_checkout(
-                    conn, locked, f"{origin}{path}/cart", now, rng
+                    conn, locked, f"{stand.visit.origin}{path}/cart", now, rng
                 )
             )
         match started:
             case CheckoutSession(id=session_id):
-                checkout = f"{settings.self_url}/c/{session_public_id(session_id)}"
+                checkout = f"{stand.visit.checkout}/c/{session_public_id(session_id)}"
                 return RedirectResponse(checkout, status_code=303)
             case EmptyCart() | LinesRefused() | TooHeavy():
                 words = "Your cart has changed. Look at it again, please."

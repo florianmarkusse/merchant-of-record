@@ -28,6 +28,7 @@ from watchfiles.main import FileChange
 
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
+from mor.hosts.looking import LookAtHost, on_this_machine, over_network
 from mor.messaging import consumers
 from mor.messaging.delivery import Candidate, EffectRun
 from mor.messaging.facts import decode
@@ -80,12 +81,14 @@ async def run_one(
     candidate: Candidate,
     now: datetime,
     rng: random.Random,
+    look_at_host: LookAtHost = on_this_machine,
 ) -> RunResult:
     """Run one delivery. A local consumer runs in one transaction under the
     delivery's row lock and locks the rows it changes. An effect consumer
     spans commits, so it also holds the aggregate's advisory lock: without
     it a second worker's `prepare` would take a call still in flight for a
-    dead one. `conn` is the worker's own connection, held for its life."""
+    dead one. `conn` is the worker's own connection, held for its life. Only the
+    worker of prod looks at merchants' own addresses over the network."""
     match consumer_kind(candidate.consumer):
         case Local(consumer=local):
             try:
@@ -112,6 +115,7 @@ async def run_one(
                     http=http,
                     environment=environment,
                     secret_keys=secret_keys,
+                    look_at_host=look_at_host,
                     candidate=candidate,
                     now=now,
                     rng=rng,
@@ -141,12 +145,22 @@ async def drain_once(
     now: datetime,
     rng: random.Random,
     limit: int = 100,
+    look_at_host: LookAtHost = on_this_machine,
 ) -> list[RunResult]:
     """Try each due candidate once. Returns what happened to each."""
     results: list[RunResult] = []
     for candidate in await find_candidates(conn, now, limit):
         results.append(
-            await run_one(conn, http, environment, secret_keys, candidate, now, rng)
+            await run_one(
+                conn,
+                http,
+                environment,
+                secret_keys,
+                candidate,
+                now,
+                rng,
+                look_at_host,
+            )
         )
     return results
 
@@ -155,6 +169,11 @@ async def run_worker(settings: Settings, fallback_poll: timedelta) -> None:
     """Drain until nothing runs, then wait for a notification, the next
     retry or the fallback poll. Runs until cancelled or killed: a step in
     flight rolls back, and its advisory lock goes with the connection."""
+    match settings.environment:
+        case Environment.PROD:
+            look_at_host = over_network(settings)
+        case Environment.DEV | Environment.TEST:
+            look_at_host = on_this_machine
     async with (
         await connect(settings.database_url) as conn,
         httpx2.AsyncClient() as http,
@@ -164,7 +183,13 @@ async def run_worker(settings: Settings, fallback_poll: timedelta) -> None:
             now = datetime.now(UTC)
             rng = random.SystemRandom()
             results = await drain_once(
-                conn, http, settings.environment, settings.secret_keys, now, rng
+                conn,
+                http,
+                settings.environment,
+                settings.secret_keys,
+                now,
+                rng,
+                look_at_host=look_at_host,
             )
             ran = False
             for result in results:

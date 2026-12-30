@@ -39,6 +39,7 @@ from mor.ids import (
     DisputeId,
     DutyLookupId,
     InvoiceId,
+    MerchantHostId,
     MerchantId,
     MerchantPayoutId,
     OrderCopyId,
@@ -112,6 +113,7 @@ class AggregateType(StrEnum):
     RAIL_ACCOUNT = "rail_account"
     MERCHANT_PAYOUT = "merchant_payout"
     ORDER_COPY = "order_copy"
+    MERCHANT_HOST = "merchant_host"
 
 
 class MessageType(StrEnum):
@@ -221,6 +223,8 @@ class MessageType(StrEnum):
     CATALOG_PAGE_DUE = "catalog_page_due"
     CATALOG_RUN_DUE = "catalog_run_due"
     CART_EXPIRY_DUE = "cart_expiry_due"
+    HOST_LOOK_DUE = "host_look_due"
+    HOST_DOUBTED = "host_doubted"
     PSP_DISPUTES_DUE = "psp_disputes_due"
     DISPUTE_EVENT_RECEIVED = "dispute_event_received"
     DISPUTE_EVENTS_WANTED = "dispute_events_wanted"
@@ -253,6 +257,7 @@ class MessageType(StrEnum):
 type AggregateId = (
     ProbeId
     | CartId
+    | MerchantHostId
     | DutyLookupId
     | ShippingPriceLookupId
     | CheckoutSessionId
@@ -454,6 +459,26 @@ class CartExpiryDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     schema_version: ClassVar[int] = 1
 
     cart_id: CartId
+
+
+class HostLookDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: look at a merchant's own address again. Nothing to do once a look with
+    a higher number is due."""
+
+    message_type: ClassVar[MessageType] = MessageType.HOST_LOOK_DUE
+    schema_version: ClassVar[int] = 1
+
+    merchant_host_id: MerchantHostId
+    look_number: int
+
+
+class HostDoubtedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Something says that a merchant's own address changed: a look tells."""
+
+    message_type: ClassVar[MessageType] = MessageType.HOST_DOUBTED
+    schema_version: ClassVar[int] = 1
+
+    merchant_host_id: MerchantHostId
 
 
 class CheckoutSessionExpiredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -1836,6 +1861,8 @@ type Fact = (
     | BankShowedTransferV1
     | BankShowedConversionV1
     | CartExpiryDueV1
+    | HostLookDueV1
+    | HostDoubtedV1
 )
 
 
@@ -2037,6 +2064,11 @@ def aggregate_of(fact: Fact) -> Aggregate:
             return Aggregate(AggregateType.MERCHANT, merchant_id)
         case CartExpiryDueV1(cart_id=cart_id):
             return Aggregate(AggregateType.CART, cart_id)
+        case (
+            HostLookDueV1(merchant_host_id=host_id)
+            | HostDoubtedV1(merchant_host_id=host_id)
+        ):
+            return Aggregate(AggregateType.MERCHANT_HOST, host_id)
 
 
 def decode(
@@ -2321,6 +2353,10 @@ def decode(
             decoded = decode_payload(payload, BankShowedConversionV1)
         case MessageType.CART_EXPIRY_DUE:
             decoded = decode_payload(payload, CartExpiryDueV1)
+        case MessageType.HOST_LOOK_DUE:
+            decoded = decode_payload(payload, HostLookDueV1)
+        case MessageType.HOST_DOUBTED:
+            decoded = decode_payload(payload, HostDoubtedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

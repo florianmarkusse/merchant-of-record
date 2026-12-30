@@ -27,6 +27,7 @@ import mor.disputes.inbound
 import mor.disputes.polling
 import mor.disputes.resuming
 import mor.duties.lookups
+import mor.hosts.flow
 import mor.invoices.credit_notes
 import mor.invoices.store
 import mor.order_copies.flow
@@ -91,6 +92,8 @@ from mor.messaging.facts import (
     DutyRateNeedsPersonV1,
     DutyRateUnknownCodeV1,
     Fact,
+    HostDoubtedV1,
+    HostLookDueV1,
     InvoiceIssuedV1,
     MerchantPayoutApprovedV1,
     MerchantPayoutDueV1,
@@ -390,6 +393,16 @@ async def run_effect(
                 prepare=mor.order_copies.flow.prepare_copy,
                 call=mor.order_copies.flow.call_shop,
                 complete=mor.order_copies.flow.complete_copy,
+            )
+        case ConsumerName.HOST_LOOK:
+            if not isinstance(fact, HostLookDueV1 | HostDoubtedV1):
+                raise WrongFact(expected="host_look", actual=fact)
+            return await run_steps(
+                run,
+                mor.hosts.flow.Looking(fact, run.look_at_host),
+                prepare=mor.hosts.flow.prepare_look,
+                call=mor.hosts.flow.call_look,
+                complete=mor.hosts.flow.complete_look,
             )
         case ConsumerName.CATALOG_PAGE_READ:
             return await run_steps(

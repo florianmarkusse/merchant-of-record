@@ -34,6 +34,7 @@ from mor.disputes.review import (
     merchant_dispute,
     merchant_disputes,
 )
+from mor.hosts.serving import checkout_address
 from mor.ids import ActorId, ApiIdempotencyKey, CountryCode, MerchantId
 from mor.invoices.store import invoice_for_order
 from mor.markets.store import market_in_force
@@ -278,7 +279,8 @@ async def create_checkout_session(
             return error_response(draft)
         actor = Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id)))
         session = await create_session(conn, merchant_id, draft, actor, now, rng)
-        body = session_out(session, settings.self_url, None, None, None)
+        checkout = await checkout_address(conn, settings, merchant_id)
+        body = session_out(session, checkout, None, None, None)
         await store_response(conn, merchant_id, key, 201, body)
     return json_response(201, body)
 
@@ -307,10 +309,9 @@ async def get_checkout_session(
         if session.quote_id is not None:
             quote = await read_quote(conn, session.quote_id)
         order = await order_by_session(conn, session.id)
+        checkout = await checkout_address(conn, settings, auth.merchant.id)
     order_id = None if order is None else order.id
-    return json_response(
-        200, session_out(session, settings.self_url, country, quote, order_id)
-    )
+    return json_response(200, session_out(session, checkout, country, quote, order_id))
 
 
 async def get_order(
@@ -344,6 +345,7 @@ async def get_order(
         refunds = await refunds_of_order(conn, order.id)
         returns = await returns_of_order(conn, order.id, now)
         disputes = await disputes_of_order(conn, order.id, now)
+        checkout = await checkout_address(conn, settings, auth.merchant.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     return json_response(
         200,
@@ -361,6 +363,7 @@ async def get_order(
             returns,
             disputes,
             settings.self_url,
+            checkout,
         ),
     )
 

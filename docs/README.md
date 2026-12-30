@@ -75,6 +75,13 @@ Slices of their own, placed when needed:
   from the backups (`design-test-setup.md` §2). Its `sql_checks` hold the alert for
   payouts that are late or did not arrive: the queries of `late_payouts` and `not_arrived`
   in `mor.payouts.review` (`design-payouts.md` §6).
+  Merchants' own addresses (`design-in-shop.md` §3) ask of it: the wildcard
+  `*.bordertabby.com` as A and AAAA records, since our look reads where a merchant's
+  CNAME ends, and a wildcard that is itself a CNAME ends elsewhere; a certificate for each name that
+  `GET /hosts/certificate?domain=` allows, asked for as it appears (a client beside
+  nginx, or a server that does it itself), within the authority's limits on failed
+  requests; that route closed to the outside; and a default server that refuses names
+  nobody asked for, as the app answers those with our own pages.
 - **Merchant surfaces**: payment links and products, the rest of the API,
   the dashboard (`design-merchant-surfaces.md`).
 - **Market data in the database**, after staff sign-in, designed first: staff
@@ -145,6 +152,7 @@ Slices of their own, placed when needed:
   pages, the dashboard.
 - `design-in-shop.md` (being built, 13a to 13i of the plan): selling inside the merchant's own shop, at its own
   address, with orders copied back.
+- `design-wallets.md` (proposed, 13j of the plan): Apple Pay and Google Pay.
 - `design-sign-in.md` (built, but for staff): how a merchant signs in to us, and its pages
   there.
 - `design-storefront.md` (being built): the storefront we host for merchants on

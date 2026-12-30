@@ -505,6 +505,13 @@ Tier: heavy — its rules on checkouts, and orders without a guard known.
 
 Once BigCommerce has answered (I §6).
 
+### 13j. Apple Pay and Google Pay
+
+Tier: heavy — a payment method, and names registered at a vendor.
+
+`docs/design-wallets.md`: proposed, and its §5 is open. The owner answers that first. The
+port, the fake and the page can be built without a real PSP; the real buttons cannot.
+
 ### 14. Haravan
 
 Postponed by the owner on 30-Dec-2026, until after 13a to 13i.

@@ -60,7 +60,7 @@ def embedded_policy(script_url: str, framed_by: tuple[str, ...]) -> str:
 
 def storefront_policy(checkout: str, images: tuple[str, ...]) -> str:
     """A storefront's pages show the pictures its shop's platform keeps, and the cart's
-    form ends at checkout on our own host, which a browser holds `form-action` to."""
+    form ends at `checkout`, another host, which a browser holds `form-action` to."""
     return _policy((), "'none'", "'none'", images, (checkout,))
 
 

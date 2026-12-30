@@ -22,9 +22,9 @@ from starlette.responses import Response
 from mor.checkout.countries import sold_into
 from mor.config import Settings
 from mor.db.connect import Connection, connect
+from mor.hosts.serving import storefront_address
 from mor.ids import CountryCode
 from mor.merchants.store import set_support_email, was_approved
-from mor.storefront.addresses import storefront_origin
 from mor.storefront.settings import (
     Moved,
     NameSet,
@@ -89,7 +89,7 @@ async def _show(
     stand = Stand(
         view=view,
         storefront=storefront,
-        origin=storefront_origin(settings, storefront.slug),
+        origin=await storefront_address(conn, settings, storefront),
         blocker=live_blocker(storefront, visitor.seller, settings.environment),
         name_settled=name_settled,
     )

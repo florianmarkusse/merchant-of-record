@@ -302,3 +302,5 @@ checkout and never in place of it (`design-storefront.md`).
    buyer countries come first?
 3. Expected buyer mix by method (cards vs QR and wallets), once the first
    merchants are known.
+4. May we register names of merchants' own domains for Apple Pay and Google Pay, as
+   the seller there? Ask each PSP (`design-wallets.md` §5).

@@ -381,15 +381,16 @@ function as the API**, and the buyer goes on at the existing checkout.
   another merchant; one that never was is free again once changed. Names we keep for
   ourselves (`mor.storefront.slugs.RESERVED`) are given to nobody. Whoever finds an
   address taken holds no lock on it, or a new shop looking for a free one could wait
-  for a storefront that waits for it. A
-  merchant's own domain comes later: the host is looked up in a table from the start.
+  for a storefront that waits for it. A merchant may use a name of its own domain instead,
+  and this one then leads there (`design-in-shop.md` §3).
   A storefront's host serves its pages and our static files alone, and our own host none
   of them (`mor.web.hosts`). No cookie is ever set for the
   parent domain, as every storefront shares it. A browser takes them all for one site, so
   `SameSite` does not keep them apart: each form's origin is checked.
-- **The policy** of these pages names the platform's image servers, and our own host in
-  `form-action`, as the cart's form is redirected to checkout there.
-- **Checkout stays on one host of ours in v1**: wallets register each domain with the PSP.
+- **The policy** of these pages names the platform's image servers, and the checkout's host
+  in `form-action`, as the cart's form is redirected there.
+- **Checkout** is on our own host, or at the merchant's own address for it
+  (`design-in-shop.md` §3).
 - **Search engines.** Every storefront page is `noindex` by default, so it never competes
   with the merchant's own shop. Being found abroad, with `hreflang` between the two
   shops, is a later setting the merchant turns on.
@@ -950,7 +951,7 @@ cart (one payment splitting into one order and shipment per merchant); optional
 `write_inventory` (`inventoryAdjustQuantities`) stock decrement if merchants ask for it;
 CSV catalog import for merchants
 without a connected shop; choosing products and countries, and other prices abroad;
-sending part of an oversold order; other languages; the merchant's own domain; being
+sending part of an oversold order; other languages; being
 found in search engines; more templates.
 
 ## 13. Rules this applies

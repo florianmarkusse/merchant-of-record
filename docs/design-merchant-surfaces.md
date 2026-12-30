@@ -141,8 +141,8 @@ Still to build:
      don't recognise this" chargebacks, which we pay for. Dynamic
      descriptor support is a PSP selection criterion.
 
-  Later: checkout on the merchant's own domain (`checkout.merchant.com`
-  via a CNAME).
+  Checkout may be on a name of the merchant's own domain
+  (`checkout.merchant.com`, `design-in-shop.md` §3).
 - **Language**: English plus the buyers' languages (Thai, Bahasa
   Indonesia, Malay; Vietnamese for merchant-facing text; Filipino and
   Chinese later). Text is a typed table of messages per language, never

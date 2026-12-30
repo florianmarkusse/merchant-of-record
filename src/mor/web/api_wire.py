@@ -720,7 +720,7 @@ class SessionOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_onl
 
 def session_out(
     session: CheckoutSession,
-    self_url: str,
+    checkout_origin: str,
     ship_to_country: CountryCode | None,
     quote: StoredQuote | None,
     order_id: OrderId | None,
@@ -734,7 +734,7 @@ def session_out(
         object="checkout_session",
         merchant=merchant_public_id(session.merchant_id),
         state=session.state,
-        url=f"{self_url}/c/{session_id}",
+        url=f"{checkout_origin}/c/{session_id}",
         created_at=rfc3339_seconds(session.created_at),
         expires_at=rfc3339_seconds(session.expires_at),
         merchant_reference=session.merchant_reference,
@@ -982,6 +982,7 @@ def order_out(
     returns: list[ReturnSeen],
     disputes: list[MerchantDispute],
     self_url: str,
+    checkout_origin: str,
 ) -> bytes:
     returns_shown: list[ReturnOut] = []
     for seen in returns:
@@ -1027,7 +1028,7 @@ def order_out(
             country=address.country,
         ),
         invoice_number=invoice_number,
-        order_url=f"{self_url}/o/{order.buyer_token}",
+        order_url=f"{checkout_origin}/o/{order.buyer_token}",
         confirmation=(
             None
             if confirmation is None

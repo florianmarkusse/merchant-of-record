@@ -44,6 +44,7 @@ from mor.dates import utc_minute_text
 from mor.db.connect import connect
 from mor.dev_vendors.carrier_invoices import invoice_file
 from mor.disputes.answers import StatementAdded, add_statement
+from mor.hosts.records import HostUse
 from mor.ids import (
     BrandColor,
     CarrierEventId,
@@ -110,6 +111,14 @@ from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.disputes.support import dispute, our_dispute
 from tests.helpers import KEYS, VENDOR_TIMEOUT, Wired
+from tests.hosts.support import (
+    ABROAD,
+    Names,
+    its,
+    look_until_quiet,
+    looking_at,
+    target_of,
+)
 from tests.payments.psp_calls import script
 from tests.payments.support import (
     ACTOR,
@@ -1359,6 +1368,56 @@ async def copied_order_pages(database_url: str) -> list[PageState]:
         pages.append(_state(f"{SIGNED_IN}/keeping", "a shop", "Only here", signed_in))
 
     await with_shops(database_url, "signed", body, kind)
+    return pages
+
+
+async def own_address_pages(database_url: str) -> list[PageState]:
+    """A merchant's own addresses: none, one refused, each way one can stand, and what
+    staff and a merchant without a shop see."""
+    pages: list[PageState] = []
+
+    async def body(shops: Shops) -> None:
+        merchant_id = await live_shop(shops, goods("p-1", SMALL))
+        names = Names(gives_certificates=False)
+        look = looking_at(shops.url, names, shops.wired)
+        shown = {"used_for": "storefront", "host": ABROAD}
+
+        async def as_it_stands(state: str, said: str) -> None:
+            now = shops.clock[0]
+            await look_until_quiet(shops.url, shops.wired, look, now, shops.rng)
+            pages.append(await _in_admin(shops, "address", state, said))
+
+        pages.append(await _in_admin(shops, "address", "none", "A name of a domain"))
+        typed = shown | {"host": "fruit.example"}
+        bare = await tests.shops.pages.send(shops, "address", typed)
+        pages.append(_state(f"{ADMIN}/address", "refused", "the domain itself", bare))
+        await enter(shops, "address", shown)
+        pages.append(await _in_admin(shops, "address", "asked", "not looked for it"))
+        await as_it_stands("no record", "we do not find the record")
+        names.records[ABROAD] = "shops.elsewhere.example"
+        await enter(shops, "address/look", shown)
+        await as_it_stands("elsewhere", "its record leads to shops.elsewhere")
+        async with await connect(shops.url) as conn:
+            host = await its(conn, merchant_id, HostUse.STOREFRONT)
+        names.records[ABROAD] = target_of(shops.url, host)
+        await enter(shops, "address/look", shown)
+        await as_it_stands("not open", "Your record is right")
+        names.gives_certificates = True
+        await enter(shops, "address/look", shown)
+        await as_it_stands("in use", "In use: new buyers")
+        one = f"http://mor/staff/merchants/{merchant_public_id(merchant_id)}"
+        route = "/staff/merchants/{merchant_id}"
+        staffs = await shops.wired.control.get(one)
+        pages.append(_state(route, "its own address", "is in use", staffs))
+        await give(shops.wired, merchant_id, "chi@example.com")
+        token = await sign_in(shops.wired, "chi@example.com")
+        place = shop_public_id((await the_connection(shops)).id)
+        signed_in = await tests.people.support.fetch(
+            shops.wired, f"/merchant/{place}/address", token
+        )
+        pages.append(_state(f"{SIGNED_IN}/address", "a shop", "In use", signed_in))
+
+    await with_shops(database_url, "signed", body)
     return pages
 
 

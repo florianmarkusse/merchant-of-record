@@ -42,6 +42,7 @@ from mor.checkout.records import AfterPayment, QuoteState, SessionState
 from mor.disputes.records import DisputeAnswerOutcome, DisputeBearer, DisputeCause
 from mor.duties.port import DutyProvider
 from mor.duties.records import LookupState
+from mor.hosts.records import HostFinding, HostState, HostUse
 from mor.invoices.records import InvoiceSection
 from mor.ledger.account import AccountKind
 from mor.markets.records import (
@@ -209,6 +210,9 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("duty_provider", DutyProvider),
     DatabaseEnum("fee_component", FeeComponent),
     DatabaseEnum("fuel_applies", FuelApplies),
+    DatabaseEnum("host_finding", HostFinding),
+    DatabaseEnum("host_state", HostState),
+    DatabaseEnum("host_use", HostUse),
     DatabaseEnum("incoterm", Incoterm),
     DatabaseEnum("invoice_section", InvoiceSection),
     DatabaseEnum("landed_band", Band),

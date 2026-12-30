@@ -6,7 +6,7 @@ so local development is one web server.
 """
 
 import random
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -30,6 +30,7 @@ from mor.web import (
     order_pages,
     order_return_form,
     sandbox,
+    shop_address,
     shop_keeping,
     shop_orders,
     shop_pages,
@@ -59,7 +60,14 @@ from mor.web import (
     webhooks,
 )
 from mor.web.api_wire import ApproveIn, RejectIn
-from mor.web.hosts import by_host
+from mor.web.hosts import (
+    Endpoint,
+    HostApps,
+    by_host,
+    may_have_certificate,
+    of_its_merchant,
+    open_page,
+)
 from mor.web.staff_layout import STATIC_DIR
 
 
@@ -77,9 +85,6 @@ class Fakes:
 
     app: Starlette
     http: httpx2.AsyncClient
-
-
-type Endpoint = Callable[[Request], Awaitable[Response]]
 
 
 def _get(path: str, endpoint: Endpoint) -> Route:
@@ -215,6 +220,27 @@ def make_app(
         return await shop_orders.post_copy(
             request, settings, open_connection, clock(), make_rng()
         )
+
+    async def shop_address_page(request: Request) -> Response:
+        return await shop_address.page(request, settings, open_connection, clock())
+
+    async def shop_ask_address(request: Request) -> Response:
+        return await shop_address.post_address(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_look_at_address(request: Request) -> Response:
+        return await shop_address.post_step(
+            request, "look", settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_remove_address(request: Request) -> Response:
+        return await shop_address.post_step(
+            request, "remove", settings, open_connection, clock(), make_rng()
+        )
+
+    async def host_certificate(request: Request) -> Response:
+        return await may_have_certificate(request, settings, open_connection)
 
     async def shop_keeping_page(request: Request) -> Response:
         return await shop_keeping.page(request, settings, open_connection, clock())
@@ -824,6 +850,10 @@ def make_app(
         _post("/orders/{order_id}/copy", shop_ask_copy),
         _get("/keeping", shop_keeping_page),
         _post("/keeping", shop_choose_keeping),
+        _get("/address", shop_address_page),
+        _post("/address", shop_ask_address),
+        _post("/address/look", shop_look_at_address),
+        _post("/address/remove", shop_remove_address),
         _get("/quantities", shop_quantities_page),
         _post("/quantities", shop_set_quantity),
         _post("/quantities/remove", shop_take_back_quantity),
@@ -848,16 +878,53 @@ def make_app(
         _get("/{language}/{country}/returns", storefront_returns),
         _get("/{language}/{country}/contact", storefront_contact),
     ]
+    # What a buyer opens from us, at our host or its merchant's own.
+    buyer_pages: list[Route] = [
+        # The buyer's checkout page: its link is its own bearer token.
+        _get("/c/{session_id}", buyer_page),
+        _post("/c/{session_id}/address", buyer_address),
+        _post("/c/{session_id}/refresh", buyer_refresh),
+        _post("/c/{session_id}/pay", buyer_pay),
+        _post("/c/{session_id}/pay-another-way", buyer_another_way),
+        _get("/c/{session_id}/status", buyer_status),
+        # The buyer's order page and invoice: its token is the bearer secret.
+        _get("/o/{token}", order_page),
+        _get("/o/{token}/status", order_status),
+        _get("/o/{token}/cancel", order_cancel_page),
+        _post("/o/{token}/cancel", order_cancel),
+        _get("/o/{token}/withdraw", withdraw_page),
+        _post("/o/{token}/withdraw", post_withdraw),
+        _get("/o/{token}/claim", claim_page),
+        _post("/o/{token}/claim", post_claim),
+        _get("/o/{token}/returns/{number}/label.pdf", return_label),
+        _get("/o/{token}/invoice", invoice_page),
+        _get("/o/{token}/invoice.pdf", invoice_pdf),
+        # The PDF first: the page's path would take its name too.
+        _get("/o/{token}/credit-notes/{number}.pdf", credit_note_pdf),
+        _get("/o/{token}/credit-notes/{number}", credit_note_page),
+    ]
+    checkout_pages: list[Route] = []
+    for buyers in buyer_pages:
+        own = of_its_merchant(buyers.endpoint, settings, open_connection)
+        checkout_pages.append(Route(buyers.path, own, methods=buyers.methods))
     static = Mount(
         "/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static"
     )
     storefronts = Starlette(
         routes=[
             static,
+            _get("/.well-known/merchant-address", open_page),
             # Before the pages: `/{language}/{country}` would take it.
             _get("/brand/{color}.css", storefront.brand_stylesheet),
             Mount("/preview/{token}", routes=storefront_pages),
             *storefront_pages,
+        ]
+    )
+    checkouts = Starlette(
+        routes=[
+            static,
+            _get("/.well-known/merchant-address", open_page),
+            *checkout_pages,
         ]
     )
 
@@ -866,6 +933,8 @@ def make_app(
         _post("/webhooks/carrier/{account_id}", carrier_webhook),
         _post("/webhooks/rail/{account_id}", rail_webhook),
         _post("/webhooks/shop/{app_id}", shop_webhook),
+        # Asked by what fetches the certificates of merchants' own addresses.
+        _get("/hosts/certificate", host_certificate),
         # A merchant that signs in to us.
         _get("/sign-in", sign_in_page),
         _post("/sign-in", sign_in_ask),
@@ -905,28 +974,7 @@ def make_app(
         _post("/v1/disputes/{dispute_id}/statements", api_add_statement),
         _get("/v1/merchant/returns", api_get_returns),
         _post("/v1/merchant/returns", api_post_returns),
-        # The buyer's checkout page: its link is its own bearer token.
-        _get("/c/{session_id}", buyer_page),
-        _post("/c/{session_id}/address", buyer_address),
-        _post("/c/{session_id}/refresh", buyer_refresh),
-        _post("/c/{session_id}/pay", buyer_pay),
-        _post("/c/{session_id}/pay-another-way", buyer_another_way),
-        _get("/c/{session_id}/status", buyer_status),
-        # The buyer's order page and invoice: its token is the bearer secret.
-        _get("/o/{token}", order_page),
-        _get("/o/{token}/status", order_status),
-        _get("/o/{token}/cancel", order_cancel_page),
-        _post("/o/{token}/cancel", order_cancel),
-        _get("/o/{token}/withdraw", withdraw_page),
-        _post("/o/{token}/withdraw", post_withdraw),
-        _get("/o/{token}/claim", claim_page),
-        _post("/o/{token}/claim", post_claim),
-        _get("/o/{token}/returns/{number}/label.pdf", return_label),
-        _get("/o/{token}/invoice", invoice_page),
-        _get("/o/{token}/invoice.pdf", invoice_pdf),
-        # The PDF first: the page's path would take its name too.
-        _get("/o/{token}/credit-notes/{number}.pdf", credit_note_pdf),
-        _get("/o/{token}/credit-notes/{number}", credit_note_page),
+        *buyer_pages,
         # Stylesheets and compiled scripts (static/js/ comes from ts/).
         static,
     ]
@@ -1107,11 +1155,17 @@ def make_app(
     header = csp.policy(mor.psp.registry.browser_origins(settings))
     return by_host(
         settings,
-        csp.with_policy(Starlette(routes=routes, lifespan=lifespan), header=header),
-        csp.with_policy(
-            storefronts,
-            header=csp.storefront_policy(
-                settings.self_url, mor.shops.registry.image_origins()
+        open_connection,
+        HostApps(
+            ours=csp.with_policy(
+                Starlette(routes=routes, lifespan=lifespan), header=header
             ),
+            storefronts=csp.with_policy(
+                storefronts,
+                header=csp.storefront_policy(
+                    settings.self_url, mor.shops.registry.image_origins()
+                ),
+            ),
+            checkouts=csp.with_policy(checkouts, header=header),
         ),
     )

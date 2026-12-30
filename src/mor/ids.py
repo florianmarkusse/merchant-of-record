@@ -54,6 +54,7 @@ SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 
 # People who sign in to us
 PersonId = NewType("PersonId", uuid.UUID)
+MerchantHostId = NewType("MerchantHostId", uuid.UUID)
 SignInCodeId = NewType("SignInCodeId", uuid.UUID)
 
 # The catalog
@@ -196,6 +197,8 @@ ShopProductId = NewType("ShopProductId", str)  # a product, as the platform name
 ShopVariantId = NewType("ShopVariantId", str)
 ShopItemId = NewType("ShopItemId", str)  # what its variants' stock is counted of
 ShopOrderId = NewType("ShopOrderId", str)  # an order there, copied from ours
+HostName = NewType("HostName", str)  # a merchant's own address, without a port
+DnsLabel = NewType("DnsLabel", str)  # what its record points to, below our domain
 BrandColor = NewType("BrandColor", str)  # a shop's own, `#1d5fd1`, in lower case
 
 # The PSP's ids for what it reports

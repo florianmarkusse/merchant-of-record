@@ -11,7 +11,8 @@ message: >-
   (ShopTopic), and its products, their variants and what stock is counted of
   (ShopProductId, ShopVariantId, ShopItemId), an order copied
   there (ShopOrderId), and a storefront's name in its address
-  (StorefrontSlug), and a shop's own color (BrandColor).
+  (StorefrontSlug), what the record of a merchant's own address points to
+  (DnsLabel), and a shop's own color (BrandColor).
   Annotate it with that type, given where the value
   is made or parsed; name text not checked yet for what it is (`raw_category`,
   `card_text`).
@@ -26,7 +27,7 @@ utils:
       - kind: assignment
   one-code:
     kind: identifier
-    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code|language|shop_domain|topic|platform_(product|variant|item)_id|shop_order_id|slug|brand_color)$
+    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code|language|shop_domain|topic|platform_(product|variant|item)_id|shop_order_id|slug|dns_label|brand_color)$
   many-codes:
     kind: identifier
     regex: ^(vendors|vendor_names|(goods_)?categories|rate_cards|zones|entities|public_ids|charge_codes)$

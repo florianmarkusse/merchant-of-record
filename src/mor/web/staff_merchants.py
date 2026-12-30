@@ -49,6 +49,9 @@ from starlette.responses import HTMLResponse, Response
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
 from mor.db.connect import Connection, connect
+from mor.hosts.records import HostState, HostUse, MerchantHost
+from mor.hosts.serving import storefront_address
+from mor.hosts.store import hosts_of
 from mor.ids import (
     ActorId,
     MerchantId,
@@ -149,6 +152,7 @@ class MerchantSeen:
     counts: ConfirmationCounts
     people: tuple[PersonWithAccess, ...]
     left_open: tuple[OrderCopy, ...]
+    hosts: tuple[MerchantHost, ...]
 
 
 def merchant_address(merchant_id: MerchantId) -> str:
@@ -177,6 +181,23 @@ def _state_text(state: StorefrontState) -> str:
             return "closed"
 
 
+def _host_text(host: MerchantHost) -> str:
+    match host.used_for:
+        case HostUse.STOREFRONT:
+            use = "for its storefront"
+        case HostUse.CHECKOUT:
+            use = "for its checkout"
+    match host.state:
+        case HostState.ASKED:
+            return f"{use}, waits for its DNS record"
+        case HostState.POINTING:
+            return f"{use}, leads to us and does not open yet"
+        case HostState.SERVING:
+            return f"{use}, is in use"
+        case HostState.ENDED:
+            return f"{use}, is gone"
+
+
 # --- the list ------------------------------------------------------------------------
 
 
@@ -189,7 +210,7 @@ async def page(settings: Settings, open_connection: Connect) -> Response:
             storefront = await storefront_of(conn, seller.id)
             address = state = ""
             if storefront is not None:
-                address = storefront_origin(settings, storefront.slug)
+                address = await storefront_address(conn, settings, storefront)
                 state = _state_text(storefront.state)
             rows.append(
                 tr(
@@ -323,6 +344,8 @@ def _about(seen: MerchantSeen, settings: Settings) -> list[Child]:
         domains.append(str(shop.shop_domain))
     if domains:
         said.append(p({}, f"Its shops: {', '.join(domains)}."))
+    for host in seen.hosts:
+        said.append(p({}, f"Its own address, {host.host}, {_host_text(host)}."))
     storefront = seen.storefront
     if storefront is None:
         said.append(
@@ -524,6 +547,7 @@ async def _seen(conn: Connection, merchant_id: MerchantId) -> MerchantSeen | Non
         counts=await confirmation_counts(conn, merchant_id),
         people=tuple(await people_of(conn, merchant_id)),
         left_open=tuple(await copies_left_open(conn, merchant_id)),
+        hosts=tuple(await hosts_of(conn, merchant_id)),
     )
 
 
