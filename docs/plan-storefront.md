@@ -5,7 +5,7 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 13e are built and not deployed: `mor.catalog` and
+Steps 1 to 13f are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -24,12 +24,12 @@ one from the command line was not), `mor.web.shops` (the shell, and opening our 
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop` (including the `static` polling-only flavour), `mor.storefront` (addresses, slugs, store, settings, approving,
 carts, selling, showing, brands), copies of our orders in a shop (`mor.order_copies`, on the
-fake alone; the merchant's page is `mor.web.shop_keeping`), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
+fake alone; the merchant's page is `mor.web.shop_keeping`), selling inside the merchant's own shop (`mor.extension`, its requests in `mor.web.extension`, the merchant's page `mor.web.shop_selling`; on the fake alone), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
 alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095`, `0096`, `0097` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
-`0030`, `0031`, `0032`, `0033`, `0034`, `0035`. Shopify's module was tried on
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095`, `0096`, `0097`, `0098` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0030`, `0031`, `0032`, `0033`, `0034`, `0035`, `0036`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
@@ -40,9 +40,18 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13f**, the extension's protocol. 13e is done: a merchant's own address is
-`mor.hosts` with its page `mor.web.shop_address`, and `mor.web.hosts` picks the app that
-answers at a host. A new link to a buyer's checkout or order starts from
+**Next: step 13g**, WooCommerce's extension. 13f is done, and 13g starts from what it left:
+the protocol is I §2, with what an extension has to do; the fake shop's extension
+(`handle_buy_abroad` and `handle_cart` in `mor.dev_vendors.shop`) is the one to copy;
+`extensions/protocol/signed_requests.json` has signed examples for the PHP tests. The new one
+joins `tests.extension.support.EXTENSIONS`, so `tests/extension/test_protocol.py` runs
+against it, and `mor.shops.registry.has_extension` says yes for its platform, which shows
+the merchant the page with its key. The country in the cart is the shop's own list: we
+refuse one that we do not serve, with a sentence. A shop's extension is not told which
+countries we serve; that comes with our prices on its pages (I §2, Later).
+
+A merchant's own address is `mor.hosts` with its page `mor.web.shop_address`, and
+`mor.web.hosts` picks the app that answers at a host. A new link to a buyer's checkout or order starts from
 `mor.hosts.serving.checkout_address`, never from `self_url`, so the extension's answer does
 too; a new page of a buyer's joins `buyer_pages` in `mor.web.main` and is then also served
 at merchants' checkouts. On a laptop an address below `localhost` works by itself
@@ -58,10 +67,11 @@ pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
 `mor.web.shop_people`, migrations `0093` and `0094`. A new page of a merchant's joins
 `merchant_pages` in `mor.web.main` once and is served at both addresses; its refused form
 is the page again, through `NotRead` and `Refused`.
-To check before starting 13f: the newest logs in `~/.local/state/soak/mor/logs`. The first
-soak of 13c, 13d and 13e is the first one on their commits or later; `catalog-flow` failing on
+To check before starting 13g: the newest logs in `~/.local/state/soak/mor/logs`. The first
+soak of 13c to 13f is the first one on their commits or later; `catalog-flow` failing on
 `3834246` was fixed in `2b356e7`. In `catalog-flow` "waits though its merchant wants its
-label at once" is reached in about 2% of runs (240 runs), so it needs most of its budget.
+label at once" is reached in 1 to 2% of runs (with 13f 3 of 329, before it 7 of 338, too few to tell
+apart), so its next soak may fall short of 100.
 13a to 13i build I: selling inside the merchant's own shop, at its own address,
 with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
@@ -499,6 +509,8 @@ Tier: heavy — a signed contract that every extension keeps.
 
 I §2, §5: from the shop's cart to our checkout. The shop's pages keep its own prices; ours on
 them are postponed (I §2, Later).
+
+Done.
 
 ### 13g. WooCommerce's extension
 
