@@ -93,7 +93,15 @@ reads its account with the line. The worker makes the `EffectRun`, and the tuple
 `release_events` and `labels_at_the_carrier`. The reports' medium findings (`live_prices`, the
 empty success records, a wider `expect`, `test_a_price_in_another_currency…` and the wake tests)
 were left.
-**Next is step 10.**
+Step 10 is done. `content_sha256` (`markets/records.py`) encodes `MarketSet` with deterministic
+`msgspec.json.encode` (`PerLine` and `PerParcel` are tagged `msgspec.Struct`s so they stay
+distinct), fixing the live route service hash bug. `markets/source.py` decodes all 20 CSVs into
+`msgspec.Struct`s and shares `_known` and `_place_known`. `tax/explain.py`, `markets/store.py`,
+`markets/load.py`, `markets/rules.py` (`places_of`), `markets/changes.py`, `tax/line_rates.py`,
+`duties/lookups.py` and `scripts/markets.py` (now validating through `mor.markets.source.parse`
+and sharing `scroll_table`, `status_cell`, `exponent`, `chained_rate` and domain enums) are
+simplified, and redundant tests in `tests/markets` and `tests/tax` are trimmed.
+**Next is step 11.**
 
 ## Decisions
 
@@ -312,6 +320,8 @@ Tier: standard — 08, with the CSV reading by msgspec that `README.md` plans.
 It fixes a bug: `_canonical_lines` (`markets/records.py`) leaves a route's `service` out of the
 hash, so a changed live route is "unchanged" and never loads. Write its test first. The script is
 checked against its old version as `.ai/rules/commands-and-tests.md` says.
+
+Done.
 
 ### 11. Fake vendors and the seed
 

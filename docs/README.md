@@ -55,7 +55,7 @@ Then the slices next in line:
    (`plan-logistics-next.md`).
 
 **Beside these**: less code by sharing what the domains repeat (`plan-simplify.md`, steps
-10 to 12 remaining).
+11 to 12 remaining).
 
 Slices of their own, placed when needed:
 
@@ -99,8 +99,6 @@ Slices of their own, placed when needed:
   first tax filing and a tax adviser. Until then we go on owing it.
 - Messaging: the message's own uuid, version draining, replay
   (`design-messaging.md` §12).
-- `src/mor/markets/source.py` decoded with msgspec structs instead of
-  hand-parsed files with `isinstance` checks.
 
 ## Decisions waiting on people
 
@@ -142,7 +140,7 @@ Slices of their own, placed when needed:
 - `plan-demo.md`: sandbox VPS deployment (`sandbox.bordertabby.com`), demo shops VPS
   (`demo.bordertabby.com`), staff sign-in, and live demos of Shopify, BigCommerce,
   WooCommerce and Magento 2.
-- `plan-simplify.md`: codebase simplification (steps 10 to 12 remaining).
+- `plan-simplify.md`: codebase simplification (steps 11 to 12 remaining).
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 
 **Input for slices not built yet**:
