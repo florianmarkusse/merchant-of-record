@@ -5,7 +5,7 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 13c are built and not deployed: `mor.catalog` and
+Steps 1 to 13d are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -24,11 +24,11 @@ one from the command line was not), `mor.web.shops` (the shell, and opening our 
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop` (including the `static` polling-only flavour), `mor.storefront` (addresses, slugs, store, settings, approving,
 carts, selling, showing, brands), copies of our orders in a shop (`mor.order_copies`, on the
-fake alone, from the command line), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
+fake alone; the merchant's page is `mor.web.shop_keeping`), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
 alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095`, `0096` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`, `0031`, `0032`, `0033`, `0034`, `0035`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
@@ -40,20 +40,19 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13d**, labels once taken, and the pages of order copies. What 13c left for it:
-`mor.order_copies.store.set_copies` and `flow.ask_again` are what the pages call, and
-`mor.shops.__main__.switch_copies` shows what to refuse first; a copy that takes stock
-holds `takes_stock`, and one made after the shop had too few does not, which is when the
-merchant is asked to correct its count. The sandbox's shops that were seeded before 13c
-take no copies: only apps the seed makes from now on do. A merchant signs in to us and has its
+**Next: step 13e**, the merchant's own address. 13d is done: what a shop may choose and why
+not is `mor.order_copies.settings`, for the page and the command line; a later platform
+gets both by its entry in `mor.shops.registry` alone. The sandbox's shops that were seeded
+before 13c take no copies: only apps the seed makes from then on do. A merchant signs in to us and has its
 pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
 `mor.web.sign_in`, `mor.web.shop_session` (who asks, at either address),
 `mor.web.shop_people`, migrations `0093` and `0094`. A new page of a merchant's joins
 `merchant_pages` in `mor.web.main` once and is served at both addresses; its refused form
 is the page again, through `NotRead` and `Refused`.
-To check before starting 13d: the newest logs in `~/.local/state/soak/mor/logs`. The first
-soak of 13c is the first one on `2b356e7` or later; `catalog-flow` failing on `3834246` is
-fixed there. `once_taken` joins `catalog-flow` and `confirming-runs`, which draw the copies.
+To check before starting 13e: the newest logs in `~/.local/state/soak/mor/logs`. The first
+soak of 13c and 13d is the first one on 13d's commit or later; `catalog-flow` failing on
+`3834246` was fixed in `2b356e7`. In `catalog-flow` "waits though its merchant wants its
+label at once" is reached in about 2% of runs (240 runs), so it needs most of its budget.
 13a to 13i build I: selling inside the merchant's own shop, at its own address,
 with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
@@ -70,6 +69,12 @@ count (`manage_stock` off) may be read as counted.
 Open, blocking no step: a merchant whose shop uninstalled our app sees none of its pages, so
 neither the orders nor the labels it still has, in the shop's admin or signed in to us.
 Until that is designed it writes to us.
+
+Open, blocking no step: a merchant whose order was booked as its shop took the goods, and
+that then finds none on the shelf, can only cancel it. The shop puts the goods back on its
+count, and nothing is held back as after "out of stock" (S §7), so the next buyer may pay
+for the same missing one until the merchant corrects its count, as its page asks. The same
+holds for an order it confirmed itself and then cancels.
 
 Waiting on the owner, blocking 13i alone: asking BigCommerce whether we may send buyers
 abroad to our own checkout, also from a private app (I §6).
@@ -470,6 +475,8 @@ I §4: the setting `once_taken`, where the copies confirm the order through
 `mor.orders.confirming`; the merchant's page for both settings; the copy on its Orders page
 (which now tells it to take the goods off by hand, also where the copy did) and on staff's,
 with trying again; asking it to correct its count where the shop had too few.
+
+Done.
 
 ### 13e. The merchant's own address
 

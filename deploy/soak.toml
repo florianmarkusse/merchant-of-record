@@ -17,7 +17,7 @@
 # - refund-flow (26-Dec-2026, 400 alone): ~1.36 s/example (~90m at 4000, ~204m at 9000)
 # - refund-runs (26-Dec-2026, 100 alone): ~1.48 s/run (~31m at 1250; rarest 13%)
 # - connecting-flow (27-Dec-2026, 6 side by side): ~1.4 s/example (~93m at 4000, ~163m at 7000; rarest 3%)
-# - catalog-flow (30-Dec-2026, 25 beside another): ~1.8 s/example (~60m at 2000, ~180m at 6000; rarest 3%)
+# - catalog-flow (30-Dec-2026, 240 beside others): ~1.8 s/example (~60m at 2000, ~180m at 6000; rarest 2%)
 # - shop-runs (27-Dec-2026, 3 side by side): ~3.4 s/run (~28m at 500, ~170m at 3000; rarest 3%, 327 runs on 30-Dec-2026)
 # - confirming-runs (30-Dec-2026, 60 beside others): ~1.7 s/run (~15m at 500, ~100m at 3500; rarest 3%)
 # - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
