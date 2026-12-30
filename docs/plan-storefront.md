@@ -51,6 +51,9 @@ pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
 `mor.web.shop_people`, migrations `0093` and `0094`. A new page of a merchant's joins
 `merchant_pages` in `mor.web.main` once and is served at both addresses; its refused form
 is the page again, through `NotRead` and `Refused`.
+To check before starting 13d: the newest logs in `~/.local/state/soak/mor/logs`. The first
+soak of 13c is the first one on `2b356e7` or later; `catalog-flow` failing on `3834246` is
+fixed there. `once_taken` joins `catalog-flow` and `confirming-runs`, which draw the copies.
 13a to 13i build I: selling inside the merchant's own shop, at its own address,
 with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
@@ -136,6 +139,12 @@ maybe a check of the label in Shopify's mobile app (`README.md`, Waiting until n
   one checkout wait for its test database, and each begins with the same first example, so
   it counts once. In `shop-runs` "opened while it was removed" is reached in about 3% of
   runs (30-Dec-2026), so its next soak may fall short.
+- In the catalog fuzzer a scene goes on from a change at a shop only through
+  `_read_the_change`: a comparison that waits to be retried keeps a new one from
+  starting. A check that wants something of a shop asks that its connection is
+  `connected`, as one that left without telling us keeps its `write_key`. A scene can be
+  pinned by calling the machine's rules in order, as the tests at the end of
+  `test_catalog_flow_fuzz.py` do.
 - A migration takes the next free number after a rebase on `origin/main`, just before
   the commit; look again if the push has to rebase, as two files with one number do not
   conflict in git. It is applied to `mor_dev` and `mor_sandbox` once it is pushed.
