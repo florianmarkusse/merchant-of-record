@@ -17,11 +17,14 @@ from mor.ids import (
     BrandColor,
     CountryCode,
     LanguageCode,
+    PublicOrderId,
     ShopDomain,
     ShopItemId,
+    ShopOrderId,
     ShopProductId,
     ShopVariantId,
 )
+from mor.money.amount import Money
 from mor.vendor_failures import CallFailure
 
 
@@ -206,6 +209,87 @@ class CatalogPage:
 
 
 type PageResult = CatalogPage | AccessRefused | RateLimited | CallFailure
+
+
+# --- orders of ours, kept in the shop too (docs/design-in-shop.md §4) ----------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class CopyLine:
+    platform_variant_id: ShopVariantId
+    name: str
+    quantity: int
+    unit_price: Money  # what the merchant receives, without tax
+    takes_stock: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class ShippingAddress:
+    """Where the parcel goes. The buyer's email and phone are not the shop's, which
+    would write to them."""
+
+    name: str
+    line1: str
+    line2: str | None
+    city: str
+    region: str | None
+    postcode: str | None
+    country: CountryCode
+
+
+@dataclass(frozen=True, kw_only=True)
+class CopyRequest:
+    """`reference` is the same however often the order is sent."""
+
+    reference: str
+    order_number: PublicOrderId
+    ships_to: ShippingAddress
+    lines: tuple[CopyLine, ...]
+
+
+@dataclass(frozen=True)
+class ShopOrder:
+    """One the shop has, made now or before."""
+
+    shop_order_id: ShopOrderId
+    took_stock: bool
+
+
+@dataclass(frozen=True)
+class TooFewLeft:
+    """It has not as many as the order would take, so it made none."""
+
+
+@dataclass(frozen=True)
+class CopyRefused:
+    """The shop will not have it, in its words."""
+
+    detail: str
+
+
+type CreateCopyResult = (
+    ShopOrder | TooFewLeft | CopyRefused | AccessRefused | RateLimited | CallFailure
+)
+
+
+@dataclass(frozen=True)
+class CopyCancelled:
+    """Now or before, or the shop has no such order any more."""
+
+
+type CancelCopyResult = (
+    CopyCancelled | CopyRefused | AccessRefused | RateLimited | CallFailure
+)
+
+
+@dataclass(frozen=True)
+class ShopOrders:
+    """Those with our reference that are not cancelled, the oldest first."""
+
+    orders: tuple[ShopOrder, ...]
+
+
+type FindCopiesResult = ShopOrders | AccessRefused | RateLimited | CallFailure
 
 
 @dataclass(frozen=True)

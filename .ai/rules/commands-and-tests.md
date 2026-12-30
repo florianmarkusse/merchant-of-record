@@ -12,6 +12,7 @@ uv run python -m mor.merchants           # create/list merchants; `key mer_…` 
 uv run python -m mor.shops               # our app at a real shop platform: `add-shopify <name> <client id> [--mode refresh_token|signed_key]` registers it (secret from SHOPIFY_CLIENT_SECRET; default `refresh_token` for custom apps, `signed_key` makes its signing key); `show <name>` prints its addresses, egress IPs (`EGRESS_IPS`) and public key
 uv run python -m mor.shops add-bigcommerce <name>  # register a polling app, then connect-bigcommerce <name> <merchant id> <store hash> with BIGCOMMERCE_ACCESS_TOKEN (also rotates it)
 uv run python -m mor.shops add-woocommerce <name>  # the same, then connect-woocommerce <name> <merchant id> <domain> with WOOCOMMERCE_CONSUMER_KEY and WOOCOMMERCE_CONSUMER_SECRET
+uv run python -m mor.shops copies <name> <shop domain> on|off  # keep our orders in that shop too, with SHOP_WRITE_KEY (only the fake's shops take any yet); `copy <order id>` shows an order's copies, `copy <order id> look|make` asks again for one left open
 uv run scripts/shop_gateway.py           # what of the local server a tunnel may show, on 127.0.0.1:8750: a tunnel points here, never at 8741
 uv run python -m mor.shipments rule-run  # what a changed tracking rule would change of the shipments there are; `--write --reason "…"` changes them, once every worker runs the new rule
 uv run soak run                          # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; --seed <seed> --ref <commit> reruns one

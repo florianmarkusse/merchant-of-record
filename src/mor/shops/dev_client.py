@@ -3,7 +3,8 @@ platform module: our records in, our result union out, never our database.
 
 How a call ends, beside `mor.vendor_calls`:
 - 401: `AccessRefused`;
-- 429, for the products alone: `RateLimited`;
+- 429, for the products and the orders: `RateLimited`;
+- 409, for a new order: `TooFewLeft`; 422, for an order: `CopyRefused`;
 - anything else it does not document: `UndecodableBody`.
 
 A session is a JWT signed with the app's client secret (HS256), and a request for a
@@ -29,12 +30,14 @@ from mor.ids import (
     LanguageCode,
     ShopDomain,
     ShopItemId,
+    ShopOrderId,
     ShopPersonId,
     ShopProductId,
     ShopTopic,
     ShopVariantId,
     new_uuid7,
 )
+from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.shops import reading
@@ -46,7 +49,13 @@ from mor.shops.port import (
     AccessResult,
     AdminFrame,
     BrandResult,
+    CancelCopyResult,
     CatalogPage,
+    CopyCancelled,
+    CopyRefused,
+    CopyRequest,
+    CreateCopyResult,
+    FindCopiesResult,
     ListedProduct,
     OtherNotice,
     PageResult,
@@ -62,6 +71,8 @@ from mor.shops.port import (
     SessionRequest,
     ShopBrand,
     ShopNotice,
+    ShopOrder,
+    ShopOrders,
     ShopPool,
     ShopProduct,
     ShopProfile,
@@ -69,6 +80,7 @@ from mor.shops.port import (
     SignedRequest,
     StaticProbeRequest,
     StockChanged,
+    TooFewLeft,
     UndecodableNotice,
     Uninstalled,
     WebhookHeaders,
@@ -516,6 +528,145 @@ async def read_page(
         prices_include_tax=include_tax,
         media_origin=media_origin,
     )
+
+
+# --- orders of ours (docs/design-in-shop.md §4) --------------------------------------
+
+
+async def _write(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    method: str,
+    url: str,
+    write_key: str,
+    body: object,
+) -> httpx2.Response | AccessRefused | RateLimited | CopyRefused | CallFailure:
+    request = http.build_request(
+        method, url, json=body, headers={"Shop-Write-Key": write_key}
+    )
+    response = await answer_to(http, app.timeout, request)
+    if not isinstance(response, httpx2.Response):
+        return response
+    match response.status_code:
+        case 401:
+            return AccessRefused(response.text)
+        case 422:
+            return CopyRefused(response.text)
+        case 429:
+            return RateLimited(reading.retry_after(response.headers.get("retry-after")))
+        case _:
+            return response
+
+
+def _shop_order(answer: object) -> ShopOrder | UndecodableBody:
+    if not json_utils.is_object(answer):
+        return UndecodableBody("an order that is no object")
+    named, took_stock = answer.get("order"), answer.get("took_stock")
+    if not isinstance(named, str) or named == "":
+        return UndecodableBody("an order without an id")
+    if not isinstance(took_stock, bool):
+        return UndecodableBody(f"took_stock {took_stock!r} of {named}")
+    return ShopOrder(ShopOrderId(named), took_stock)
+
+
+async def create_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    request: CopyRequest,
+) -> CreateCopyResult:
+    lines: list[dict[str, object]] = []
+    for line in request.lines:
+        lines.append(
+            {
+                "variant": line.platform_variant_id,
+                "name": line.name,
+                "quantity": line.quantity,
+                "price_minor": line.unit_price.amount_minor,
+                "currency": line.unit_price.currency,
+                "takes_stock": line.takes_stock,
+            }
+        )
+    to = request.ships_to
+    body = {
+        "reference": request.reference,
+        "number": request.order_number,
+        "ships_to": {
+            "name": to.name,
+            "line1": to.line1,
+            "line2": to.line2,
+            "city": to.city,
+            "region": to.region,
+            "postcode": to.postcode,
+            "country": str(to.country),
+        },
+        "lines": lines,
+        "keyed": app.copies is not None
+        and app.copies.guard == DuplicateGuard.VENDOR_CONSTRAINT,
+    }
+    url = f"{_shop_url(app, shop_domain)}/orders"
+    response = await _write(http, app, "POST", url, write_key, body)
+    if not isinstance(response, httpx2.Response):
+        return response
+    match response.status_code:
+        case 200:
+            return _shop_order(object_of(response.content))
+        case 409:
+            return TooFewLeft()
+        case status:
+            return UndecodableBody(f"status {status}")
+
+
+async def cancel_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    shop_order_id: ShopOrderId,
+    *,
+    put_back: bool,
+) -> CancelCopyResult:
+    named = quote(shop_order_id, safe="")
+    url = f"{_shop_url(app, shop_domain)}/orders/{named}/cancel"
+    response = await _write(http, app, "POST", url, write_key, {"put_back": put_back})
+    if not isinstance(response, httpx2.Response):
+        return response
+    match response.status_code:
+        case 204 | 404:
+            return CopyCancelled()
+        case status:
+            return UndecodableBody(f"status {status}")
+
+
+async def find_copies(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    reference: str,
+) -> FindCopiesResult:
+    url = f"{_shop_url(app, shop_domain)}/orders?reference={quote(reference, safe='')}"
+    response = await _write(http, app, "GET", url, write_key, None)
+    if isinstance(response, CopyRefused):
+        return UndecodableBody("status 422")
+    if not isinstance(response, httpx2.Response):
+        return response
+    if response.status_code != 200:
+        return UndecodableBody(f"status {response.status_code}")
+    answer = object_of(response.content)
+    if isinstance(answer, UndecodableBody):
+        return answer
+    listed = answer.get("orders")
+    if not json_utils.is_list(listed):
+        return UndecodableBody("no orders")
+    found: list[ShopOrder] = []
+    for each in listed:
+        order = _shop_order(each)
+        if isinstance(order, UndecodableBody):
+            return order
+        found.append(order)
+    return ShopOrders(tuple(found))
 
 
 def read_notice(topic: ShopTopic, body: bytes | None) -> ShopNotice:

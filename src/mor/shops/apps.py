@@ -11,9 +11,18 @@ from psycopg.rows import class_row
 
 from mor.db.connect import Connection
 from mor.ids import ShopAppId, ShopClientId, ShopSigningKeyId, new_uuid7
+from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 from mor.sealed import SecretKeys, seal, unseal
-from mor.shops.records import ShopApp, ShopPlatform, SigningKey, SyncMode, TokenMode
+from mor.shops.records import (
+    CopyStock,
+    OrderCopies,
+    ShopApp,
+    ShopPlatform,
+    SigningKey,
+    SyncMode,
+    TokenMode,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -28,6 +37,7 @@ class NewApp:
     client_id: ShopClientId | None = None
     client_secret: str | None = field(default=None, repr=False)
     signing_key: SigningKey | None = None  # exactly in `signed_key`
+    copies: OrderCopies | None = None
 
 
 def _secret_place(app_id: ShopAppId) -> str:
@@ -63,11 +73,12 @@ async def create_app(
         INSERT INTO shop_app
           (id, platform, kind, name, base_url, timeout_ms, token_mode, sync_mode,
            client_id, client_secret, signing_key_id, signing_key, sealed_with,
-           created_at)
+           copy_stock, copy_guard, created_at)
         VALUES
           (%(id)s, %(platform)s, %(kind)s, %(name)s, %(base_url)s, %(timeout_ms)s,
            %(token_mode)s, %(sync_mode)s, %(client_id)s, %(client_secret)s,
-           %(signing_key_id)s, %(signing_key)s, %(sealed_with)s, %(now)s)
+           %(signing_key_id)s, %(signing_key)s, %(sealed_with)s,
+           %(copy_stock)s, %(copy_guard)s, %(now)s)
         """,
         {
             "id": app_id,
@@ -83,6 +94,8 @@ async def create_app(
             "signing_key_id": signing_key_id,
             "signing_key": signing_key,
             "sealed_with": sealed_with,
+            "copy_stock": None if new.copies is None else new.copies.stock,
+            "copy_guard": None if new.copies is None else new.copies.guard,
             "now": now,
         },
     )
@@ -103,6 +116,8 @@ class _AppRow:
     signing_key_id: ShopSigningKeyId | None
     signing_key: bytes | None
     sealed_with: int | None
+    copy_stock: CopyStock | None
+    copy_guard: DuplicateGuard | None
 
 
 async def find_app(
@@ -113,7 +128,8 @@ async def find_app(
         await cur.execute(
             """
             SELECT platform, kind, name, base_url, timeout_ms, token_mode, sync_mode,
-                   client_id, client_secret, signing_key_id, signing_key, sealed_with
+                   client_id, client_secret, signing_key_id, signing_key, sealed_with,
+                   copy_stock, copy_guard
             FROM shop_app WHERE id = %(app)s
             """,
             {"app": app_id},
@@ -136,6 +152,9 @@ async def find_app(
         client_secret = unseal(
             secret_keys, _secret_place(app_id), row.client_secret, row.sealed_with
         )
+    copies: OrderCopies | None = None
+    if row.copy_stock is not None and row.copy_guard is not None:
+        copies = OrderCopies(row.copy_stock, row.copy_guard)
     return ShopApp(
         id=app_id,
         platform=row.platform,
@@ -148,6 +167,7 @@ async def find_app(
         client_id=row.client_id,
         client_secret=client_secret,
         signing_key=signing_key,
+        copies=copies,
     )
 
 

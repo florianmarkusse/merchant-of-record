@@ -159,6 +159,7 @@ class ReadCall:
     access_number: int
     token: str = field(repr=False)
     platform_product_id: ShopProductId
+    copy_number: int  # the shop's as the read began
     now: datetime
     rng: random.Random
 
@@ -194,6 +195,7 @@ async def prepare_read(
         access_number=connection.access_number,
         token=connection.access.token,
         platform_product_id=named.platform_product_id,
+        copy_number=connection.copy_number,
         now=now,
         rng=rng,
     )
@@ -302,6 +304,7 @@ async def complete_read(
         call.connection_id,
         product_id,
         result,
+        call.copy_number,
         READER,
         now,
         rng,

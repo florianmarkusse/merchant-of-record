@@ -148,7 +148,15 @@ from mor.rails.accounts import create_rail_account, rail_account_by_name
 from mor.rails.port import RailAccount, RailProvider, RailStatusMode
 from mor.settlement.fetch import start_settlement_reading
 from mor.shops.apps import NewApp, app_named, create_app, read_app
-from mor.shops.records import ShopApp, ShopPlatform, SigningKey, SyncMode, TokenMode
+from mor.shops.records import (
+    CopyStock,
+    OrderCopies,
+    ShopApp,
+    ShopPlatform,
+    SigningKey,
+    SyncMode,
+    TokenMode,
+)
 from mor.shops.signing_keys import new_signing_key, public_pem
 from mor.shops.store import link_shop, linked_merchant
 from mor.storefront.addresses import storefront_origin
@@ -661,12 +669,28 @@ async def set_fake_duty_rates(
     return None
 
 
-# Our app at the fake shop platform, by the fake's flavour.
+# Our app at the fake shop platform, by the fake's flavour, and what its shops do with
+# an order of ours: a kind per app, and one takes none, as Shopify.
 SHOP_FLAVOURS = (
-    ("signed", TokenMode.SIGNED_KEY, SyncMode.WEBHOOKS),
-    ("rotating", TokenMode.REFRESH_TOKEN, SyncMode.WEBHOOKS),
-    ("strict", TokenMode.REFRESH_TOKEN, SyncMode.WEBHOOKS),
-    ("static", TokenMode.STATIC_CREDENTIAL, SyncMode.POLLING),
+    ("signed", TokenMode.SIGNED_KEY, SyncMode.WEBHOOKS, None),
+    (
+        "rotating",
+        TokenMode.REFRESH_TOKEN,
+        SyncMode.WEBHOOKS,
+        OrderCopies(CopyStock.TAKES_STOCK, DuplicateGuard.VENDOR_CONSTRAINT),
+    ),
+    (
+        "strict",
+        TokenMode.REFRESH_TOKEN,
+        SyncMode.WEBHOOKS,
+        OrderCopies(CopyStock.RECORDS_ONLY, DuplicateGuard.COMPENSABLE),
+    ),
+    (
+        "static",
+        TokenMode.STATIC_CREDENTIAL,
+        SyncMode.POLLING,
+        OrderCopies(CopyStock.TAKES_STOCK, DuplicateGuard.NONE),
+    ),
 )
 SANDBOX_SHOP = ShopDomain("sandbox-shop.example")
 
@@ -684,7 +708,7 @@ async def seed_shop_apps(
             seller_id = seller.id
     assert seller_id is not None, "seed_merchant runs first"
     seeded: list[ShopApp] = []
-    for flavour, token_mode, sync_mode in SHOP_FLAVOURS:
+    for flavour, token_mode, sync_mode, copies in SHOP_FLAVOURS:
         name = f"sandbox-{flavour}"
         app_id = await app_named(conn, name)
         if app_id is None:
@@ -715,6 +739,7 @@ async def seed_shop_apps(
                     client_id=client_id,
                     client_secret=client_secret,
                     signing_key=signing_key,
+                    copies=copies,
                 ),
                 now,
                 rng,

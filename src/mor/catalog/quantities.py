@@ -12,6 +12,9 @@ and then the row locks of its variants' pools. What it took counts until its att
 ends without money for an order: that state says so by itself, so nothing gives it back
 and nothing can forget to. What was taken of a pool counts only while its order waits
 for the merchant: that takes it off in its shop then, or its buyer has the money back.
+Where the shop takes it off itself, for its copy of the order
+(docs/design-in-shop.md §4), it counts until the pool's count is from a read that began
+after the copy was made.
 What the merchant said it does not have holds its pool back until the count of that
 changes. Never commits."""
 
@@ -112,9 +115,20 @@ async def supplies_of(
                 AND (t.stock_pool_id = s.id OR t.variant_id IN (
                   SELECT d.id FROM variant d WHERE d.stock_pool_id = s.id
                 ))
-                AND NOT EXISTS (
+                AND (NOT EXISTS (
                   SELECT 1 FROM order_ o JOIN order_confirmation c ON c.order_id = o.id
                   WHERE o.attempt_id = a.id AND c.state <> 'awaiting_merchant'
+                ) OR EXISTS (
+                  SELECT 1 FROM order_ o JOIN order_copy b ON b.order_id = o.id
+                  WHERE o.attempt_id = a.id AND b.connection_id = s.connection_id
+                    AND b.takes_stock
+                    AND (b.made_number > s.counted_to
+                      OR b.state IN ('asked', 'deduplicating', 'needs_person'))
+                ))
+                AND NOT EXISTS (
+                  SELECT 1 FROM order_ o JOIN order_copy b ON b.order_id = o.id
+                  WHERE o.attempt_id = a.id AND b.connection_id = s.connection_id
+                    AND b.takes_stock AND b.made_number <= s.counted_to
                 )))
         ) k
         WHERE v.id = ANY(%(variants)s)
@@ -256,6 +270,45 @@ async def hold_back(
         ORDER BY t.variant_id
         """,
         {"order": order_id, "attempt": attempt_id, "now": now},
+    )
+
+
+async def copies_changed_it(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    stock_pool_id: StockPoolId,
+    counted_to: int,
+    copy_number: int,
+) -> bool:
+    """Whether a copy of an order of ours, and not the merchant, may be why the pool's
+    count is another at `copy_number` than it was at `counted_to`: one made or cancelled
+    between the two, or one the shop may be at. Then the count corrects nothing. One
+    cancelled as out of stock puts nothing back, so it changes no count."""
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM order_copy c JOIN order_ o ON o.id = c.order_id
+        JOIN stock_taking t ON t.attempt_id = o.attempt_id
+        WHERE c.connection_id = %(shop)s AND c.takes_stock
+          AND t.stock_pool_id IS NOT NULL
+          AND (t.stock_pool_id = %(pool)s OR t.variant_id IN (
+            SELECT v.id FROM variant v WHERE v.stock_pool_id = %(pool)s
+          ))
+          AND (c.state IN ('asked', 'deduplicating', 'needs_person')
+            OR (c.made_number > %(low)s AND c.made_number <= %(high)s)
+            OR ((c.state = 'cancelling'
+                OR (c.cancelled_number > %(low)s AND c.cancelled_number <= %(high)s))
+              AND NOT EXISTS (
+                SELECT 1 FROM order_confirmation d
+                WHERE d.order_id = o.id AND d.state = 'out_of_stock'
+              )))
+        """,
+        {
+            "shop": connection_id,
+            "pool": stock_pool_id,
+            "low": min(counted_to, copy_number),
+            "high": max(counted_to, copy_number),
+        },
     )
 
 

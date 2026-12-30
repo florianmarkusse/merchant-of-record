@@ -34,6 +34,7 @@ from mor.shops.port import AccessGranted, AccessRefused, ShopBrand, ShopProfile
 from mor.shops.records import (
     ConnectionState,
     LockedConnection,
+    OrderCopies,
     ShopApp,
     ShopPlatform,
     SigningKey,
@@ -104,7 +105,11 @@ def _sync_mode(flavour: Flavour) -> SyncMode:
 
 
 async def make_app(
-    url: str, flavour: Flavour, now: datetime, rng: random.Random
+    url: str,
+    flavour: Flavour,
+    now: datetime,
+    rng: random.Random,
+    copies: OrderCopies | None = None,
 ) -> ShopApp:
     key = _signing_key(flavour)
     mode = _token_mode(flavour)
@@ -126,6 +131,7 @@ async def make_app(
                     None if is_static else "client-secret-of-a-fake-at-least-32-bytes"
                 ),
                 signing_key=key,
+                copies=copies,
             ),
             now,
             rng,
@@ -134,14 +140,17 @@ async def make_app(
 
 
 async def with_shops(
-    url: str, flavour: Flavour, body: Callable[[Shops], Awaitable[None]]
+    url: str,
+    flavour: Flavour,
+    body: Callable[[Shops], Awaitable[None]],
+    copies: OrderCopies | None = None,
 ) -> None:
     """Our app is registered at the platform; no shop has it yet."""
     rng = random.Random(1)
     clock = [NOW]
     wired = wire(url, lambda: clock[0], lambda: rng)
     async with wired.http, wired.control:
-        await body(await register_app(url, flavour, wired, clock, rng))
+        await body(await register_app(url, flavour, wired, clock, rng, copies))
 
 
 async def register_app(
@@ -150,9 +159,11 @@ async def register_app(
     wired: Wired,
     clock: list[datetime],
     rng: random.Random,
+    copies: OrderCopies | None = None,
 ) -> Shops:
-    """Our app, known to us and to the platform."""
-    app = await make_app(url, flavour, clock[0], rng)
+    """Our app, known to us and to the platform. `copies`: what its shops do with an
+    order of ours."""
+    app = await make_app(url, flavour, clock[0], rng, copies)
     shops = Shops(url=url, wired=wired, app=app, clock=clock, rng=rng)
     await at_the_platform(
         shops,

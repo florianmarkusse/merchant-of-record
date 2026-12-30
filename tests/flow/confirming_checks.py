@@ -121,6 +121,7 @@ class _HeldRow:
     variant_id: VariantId
     stock_pool_id: StockPoolId
     quantity: int | None
+    copied: bool  # its shop took of it for an order of ours
 
 
 @dataclass(frozen=True)
@@ -157,7 +158,13 @@ async def check_confirmations(conn: Connection, seen: Seen) -> None:
     for held in await fetch_all(
         conn,
         """
-        SELECT h.order_id, h.variant_id, s.id AS stock_pool_id, s.quantity
+        SELECT h.order_id, h.variant_id, s.id AS stock_pool_id, s.quantity,
+               EXISTS (
+                 SELECT 1 FROM order_copy c JOIN order_ o ON o.id = c.order_id
+                 JOIN stock_taking t ON t.attempt_id = o.attempt_id
+                 WHERE c.takes_stock AND c.connection_id = s.connection_id
+                   AND (t.stock_pool_id = s.id OR t.variant_id = h.variant_id)
+               ) AS copied
         FROM stock_hold h JOIN stock_pool s ON s.id = h.stock_pool_id
         WHERE h.released_at IS NULL
         ORDER BY h.order_id, h.variant_id, s.id
@@ -166,6 +173,8 @@ async def check_confirmations(conn: Connection, seen: Seen) -> None:
         _HeldRow,
     ):
         first = seen.held.setdefault(_HeldKey(held.order_id, held.variant_id), held)
+        if held.copied:
+            continue  # its count may change for our copy, which corrects nothing
         assert held == first, f"its shop corrected its stock: {first}, {held}"
 
 

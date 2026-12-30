@@ -216,6 +216,10 @@ def _refresh_place(connection_id: ShopConnectionId) -> str:
     return f"shop_connection.refresh_token:{connection_id}"
 
 
+def _write_key_place(connection_id: ShopConnectionId) -> str:
+    return f"shop_connection.write_key:{connection_id}"
+
+
 @dataclass(frozen=True, kw_only=True)
 class _ConnectionRow:
     app_id: ShopAppId
@@ -227,6 +231,9 @@ class _ConnectionRow:
     access_ends_at: datetime | None
     refresh_token: bytes | None
     sealed_with: int | None
+    write_key: bytes | None
+    write_key_sealed_with: int | None
+    copy_number: int
 
 
 async def lock_connection(
@@ -238,7 +245,8 @@ async def lock_connection(
         conn,
         """
         SELECT app_id, merchant_id, shop_domain, state, access_number, access_token,
-               access_ends_at, refresh_token, sealed_with
+               access_ends_at, refresh_token, sealed_with, write_key,
+               write_key_sealed_with, copy_number
         FROM shop_connection WHERE id = %(connection)s FOR UPDATE
         """,
         {"connection": connection_id},
@@ -264,6 +272,14 @@ async def lock_connection(
             ends_at=row.access_ends_at,
             refresh_token=refresh_token,
         )
+    write_key: str | None = None
+    if row.write_key is not None and row.write_key_sealed_with is not None:
+        write_key = unseal(
+            secret_keys,
+            _write_key_place(connection_id),
+            row.write_key,
+            row.write_key_sealed_with,
+        )
     return LockedConnection(
         id=connection_id,
         app_id=row.app_id,
@@ -272,6 +288,8 @@ async def lock_connection(
         state=row.state,
         access_number=row.access_number,
         access=access,
+        write_key=write_key,
+        copy_number=row.copy_number,
     )
 
 
@@ -480,6 +498,43 @@ async def store_access(
         )
 
 
+async def keep_write_key(
+    conn: Connection,
+    secret_keys: SecretKeys,
+    connection: LockedConnection,
+    write_key: str,
+    rng: random.Random,
+) -> None:
+    """In place of the one before. Of a shop that has our app."""
+    assert connection.state != ConnectionState.UNINSTALLED, connection.id
+    await conn.execute(
+        """
+        UPDATE shop_connection
+        SET write_key = %(key)s, write_key_sealed_with = %(sealed_with)s
+        WHERE id = %(connection)s
+        """,
+        {
+            "key": seal(secret_keys, _write_key_place(connection.id), write_key, rng),
+            "sealed_with": secret_keys.current.number,
+            "connection": connection.id,
+        },
+    )
+
+
+async def next_copy_number(conn: Connection, connection: LockedConnection) -> int:
+    """Of a copy just made or cancelled in the shop: a read that begins from now sees
+    what that did to its stock."""
+    return await one_value(
+        conn,
+        """
+        UPDATE shop_connection SET copy_number = copy_number + 1
+        WHERE id = %(connection)s RETURNING copy_number
+        """,
+        {"connection": connection.id},
+        int,
+    )
+
+
 async def record_media_origin(
     conn: Connection, connection_id: ShopConnectionId, media_origin: str | None
 ) -> None:
@@ -526,10 +581,17 @@ async def end_access(
         """
         UPDATE shop_connection
         SET state = %(state)s, access_token = NULL, access_ends_at = NULL,
-            refresh_token = NULL, sealed_with = NULL
+            refresh_token = NULL, sealed_with = NULL,
+            write_key = CASE WHEN %(gone)s THEN NULL ELSE write_key END,
+            write_key_sealed_with =
+                CASE WHEN %(gone)s THEN NULL ELSE write_key_sealed_with END
         WHERE id = %(connection)s
         """,
-        {"state": ended, "connection": connection.id},
+        {
+            "state": ended,
+            "gone": ended == ConnectionState.UNINSTALLED,
+            "connection": connection.id,
+        },
     )
     await _record_change(conn, connection.id, ended, actor, now)
     if ended == ConnectionState.UNINSTALLED:

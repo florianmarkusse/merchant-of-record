@@ -41,6 +41,7 @@ from mor.ids import (
     InvoiceId,
     MerchantId,
     MerchantPayoutId,
+    OrderCopyId,
     OrderId,
     PaymentAttemptId,
     PayoutConversionId,
@@ -110,6 +111,7 @@ class AggregateType(StrEnum):
     MERCHANT = "merchant"
     RAIL_ACCOUNT = "rail_account"
     MERCHANT_PAYOUT = "merchant_payout"
+    ORDER_COPY = "order_copy"
 
 
 class MessageType(StrEnum):
@@ -151,6 +153,9 @@ class MessageType(StrEnum):
     ORDER_PAID = "order_paid"
     ORDER_CONFIRMATION_DUE = "order_confirmation_due"
     ORDER_CONFIRMATION_CONFIRMED = "order_confirmation_confirmed"
+    ORDER_NOT_SENT = "order_not_sent"
+    ORDER_COPY_ASKED = "order_copy_asked"
+    ORDER_COPY_CANCEL_WANTED = "order_copy_cancel_wanted"
     INVOICE_ISSUED = "invoice_issued"
     PSP_SETTLEMENT_DUE = "psp_settlement_due"
     SETTLEMENT_LINE_RECEIVED = "settlement_line_received"
@@ -255,6 +260,7 @@ type AggregateId = (
     | SettlementLineId
     | SettlementPayoutId
     | OrderId
+    | OrderCopyId
     | BankAccountId
     | ShipmentId
     | CarrierAccountId
@@ -637,6 +643,37 @@ class OrderConfirmationConfirmedV1(
     message_type: ClassVar[MessageType] = MessageType.ORDER_CONFIRMATION_CONFIRMED
     schema_version: ClassVar[int] = 1
 
+    order_id: OrderId
+
+
+class OrderNotSentV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """An order that waited for its merchant ended otherwise: it is out of stock, timed
+    out or cancelled. What its shops hold of it is cancelled next."""
+
+    message_type: ClassVar[MessageType] = MessageType.ORDER_NOT_SENT
+    schema_version: ClassVar[int] = 1
+
+    order_id: OrderId
+
+
+class OrderCopyAskedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """An order is to be in its merchant's shop too (docs/design-in-shop.md §4), for the
+    first time or, after a refusal, again."""
+
+    message_type: ClassVar[MessageType] = MessageType.ORDER_COPY_ASKED
+    schema_version: ClassVar[int] = 1
+
+    order_copy_id: OrderCopyId
+    order_id: OrderId
+
+
+class OrderCopyCancelWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The order will not be sent, and its merchant's shop has it."""
+
+    message_type: ClassVar[MessageType] = MessageType.ORDER_COPY_CANCEL_WANTED
+    schema_version: ClassVar[int] = 1
+
+    order_copy_id: OrderCopyId
     order_id: OrderId
 
 
@@ -1692,6 +1729,9 @@ type Fact = (
     | OrderPaidV1
     | OrderConfirmationDueV1
     | OrderConfirmationConfirmedV1
+    | OrderNotSentV1
+    | OrderCopyAskedV1
+    | OrderCopyCancelWantedV1
     | InvoiceIssuedV1
     | PspSettlementDueV1
     | SettlementLineReceivedV1
@@ -1884,10 +1924,16 @@ def aggregate_of(fact: Fact) -> Aggregate:
             OrderPaidV1(order_id=order_id)
             | OrderConfirmationDueV1(order_id=order_id)
             | OrderConfirmationConfirmedV1(order_id=order_id)
+            | OrderNotSentV1(order_id=order_id)
             | InvoiceIssuedV1(order_id=order_id)
             | CreditNoteIssuedV1(order_id=order_id)
         ):
             return Aggregate(AggregateType.ORDER, order_id)
+        case (
+            OrderCopyAskedV1(order_copy_id=copy_id)
+            | OrderCopyCancelWantedV1(order_copy_id=copy_id)
+        ):
+            return Aggregate(AggregateType.ORDER_COPY, copy_id)
         case (
             BankStatementDueV1(bank_account_id=bank_account_id)
             | BankInboxStoredV1(bank_account_id=bank_account_id)
@@ -2071,6 +2117,12 @@ def decode(
             decoded = decode_payload(payload, OrderConfirmationDueV1)
         case MessageType.ORDER_CONFIRMATION_CONFIRMED:
             decoded = decode_payload(payload, OrderConfirmationConfirmedV1)
+        case MessageType.ORDER_NOT_SENT:
+            decoded = decode_payload(payload, OrderNotSentV1)
+        case MessageType.ORDER_COPY_ASKED:
+            decoded = decode_payload(payload, OrderCopyAskedV1)
+        case MessageType.ORDER_COPY_CANCEL_WANTED:
+            decoded = decode_payload(payload, OrderCopyCancelWantedV1)
         case MessageType.INVOICE_ISSUED:
             decoded = decode_payload(payload, InvoiceIssuedV1)
         case MessageType.PSP_SETTLEMENT_DUE:

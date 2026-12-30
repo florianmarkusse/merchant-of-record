@@ -143,7 +143,7 @@ Slices of their own, placed when needed:
   disputes, merchant webhooks, payouts, Shopify.
 - `design-merchant-surfaces.md`: payment links, the rest of the API, buyer
   pages, the dashboard.
-- `design-in-shop.md` (to be built, 13a to 13h of the plan): selling inside the merchant's own shop, at its own
+- `design-in-shop.md` (to be built, 13a to 13i of the plan): selling inside the merchant's own shop, at its own
   address, with orders copied back.
 - `design-sign-in.md` (built, but for staff): how a merchant signs in to us, and its pages
   there.

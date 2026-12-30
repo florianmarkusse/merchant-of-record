@@ -27,6 +27,7 @@ from mor.ids import (
     VariantId,
 )
 from mor.markets.store import load_market
+from mor.shops.records import OrderCopies
 from mor.storefront.carts import lock_cart, open_cart, set_quantity
 from mor.storefront.records import Storefront
 from mor.storefront.selling import NoCheckout, start_checkout
@@ -57,8 +58,12 @@ from tests.shops.support import (
 CODE = HsCode("620449")
 
 
-def run_shops(database_url: str, body: Callable[[Shops], Awaitable[None]]) -> None:
-    asyncio.run(with_shops(database_url, "signed", body))
+def run_shops(
+    database_url: str,
+    body: Callable[[Shops], Awaitable[None]],
+    copies: OrderCopies | None = None,
+) -> None:
+    asyncio.run(with_shops(database_url, "signed", body, copies))
 
 
 async def open_shop(shops: Shops, *products: Goods) -> MerchantId:

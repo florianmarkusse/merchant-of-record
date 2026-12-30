@@ -3,10 +3,12 @@
 question at a time, and not by the code under test."""
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import all_values, has_row, maybe_value, one_value
+from postgresql_kit.rows import all_values, fetch_all, has_row, maybe_value, one_value
 
+from mor.catalog.quantities import left_of, supplies_of
 from mor.db.connect import Connection
 from mor.ids import ShopConnectionId, StockPoolId, StorefrontQuantityId, VariantId
 from mor.payments.attempts import TIME_TO_PAY
@@ -101,6 +103,28 @@ async def _taken_of_number(
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Taken:
+    quantity: int
+    decided: bool  # by its merchant, its buyer or the clock
+    copy_state: str | None  # of its order's copy in the pool's shop, if any took of it
+    made_number: int | None
+
+
+def _counts(taken: _Taken, counted_to: int) -> bool:
+    """Whether what was taken is still in the shop's number as we hold it."""
+    match taken.copy_state:
+        case "made" | "cancelling" | "cancelled":
+            assert taken.made_number is not None, taken
+            return taken.made_number > counted_to
+        case "asked" | "deduplicating":
+            return True
+        case "needs_person":
+            return taken.made_number is None or taken.made_number > counted_to
+        case _:
+            return not taken.decided
+
+
 async def taken_of_pool(conn: Connection, pool: StockPoolId) -> int:
     """What still counts of what was taken from it, or from any pool by a variant that
     draws on it now."""
@@ -110,24 +134,34 @@ async def taken_of_pool(conn: Connection, pool: StockPoolId) -> int:
         {"pool": pool},
         uuid.UUID,
     )
-    return await one_value(
+    counted_to = await one_value(
+        conn,
+        "SELECT counted_to FROM stock_pool WHERE id = %(pool)s",
+        {"pool": pool},
+        int,
+    )
+    takings = await fetch_all(
         conn,
         """
-        SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
+        SELECT t.quantity, coalesce(d.decided_at IS NOT NULL, false) AS decided,
+               c.state::text AS copy_state, c.made_number
+        FROM stock_taking t
+        JOIN stock_pool s ON s.id = %(pool)s
         JOIN payment_attempt a ON a.id = t.attempt_id
+        LEFT JOIN order_ o ON o.attempt_id = t.attempt_id
+        LEFT JOIN order_confirmation d ON d.order_id = o.id
+        LEFT JOIN order_copy c ON c.order_id = o.id AND c.takes_stock
+          AND c.connection_id = s.connection_id
         WHERE t.quantity_id IS NULL
           AND (t.stock_pool_id = %(pool)s OR t.variant_id = ANY(%(drawing)s))
           AND a.state IN ('requested', 'action_required', 'authorised', 'cancelling',
                           'captured', 'needs_person')
-          AND NOT EXISTS (
-            SELECT 1 FROM order_ o
-            JOIN order_confirmation c ON c.order_id = o.id
-            WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL
-          )
+        ORDER BY t.attempt_id, t.variant_id, s.id, a.id, o.id, d.order_id, c.id
         """,
         {"pool": pool, "drawing": list(drawing)},
-        int,
+        _Taken,
     )
+    return sum(each.quantity for each in takings if _counts(each, counted_to))
 
 
 async def check_takings(conn: Connection) -> None:
@@ -155,6 +189,12 @@ async def check_takings(conn: Connection) -> None:
                      SELECT 1 FROM order_ o
                      JOIN order_confirmation c ON c.order_id = o.id
                      WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL))
+              -- And one whose shop took them off itself, for its copy.
+              AND (t.attempt_id = k.attempt_id OR k.quantity_id IS NOT NULL
+                   OR NOT EXISTS (
+                     SELECT 1 FROM order_ o JOIN order_copy c ON c.order_id = o.id
+                     WHERE o.attempt_id = t.attempt_id AND c.takes_stock
+                       AND c.made_number IS NOT NULL))
           )
         """,
         {},
@@ -187,6 +227,25 @@ async def check_takings(conn: Connection) -> None:
         int,
     )
     assert unlike_its_lines == 0, "a payment did not take what it sells"
+
+
+async def check_what_is_left(conn: Connection) -> None:
+    """In any snapshot: of each variant that a payment took, and is there still, the
+    code finds as many left as we work out here."""
+    sold = await all_values(
+        conn,
+        """
+        SELECT v.id FROM variant v
+        WHERE EXISTS (SELECT 1 FROM stock_taking t WHERE t.variant_id = v.id)
+        ORDER BY v.id
+        """,
+        {},
+        uuid.UUID,
+    )
+    supplies = await supplies_of(conn, [VariantId(each) for each in sold])
+    for variant_id, supply in supplies.items():
+        ours = await left_now(conn, variant_id)
+        assert left_of(supply) == ours, f"{ours} are left: {supply}"
 
 
 async def check_none_left_open(conn: Connection, now: datetime) -> None:

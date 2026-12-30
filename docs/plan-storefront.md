@@ -23,29 +23,35 @@ one from the command line was not), `mor.web.shops` (the shell, and opening our 
 `mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop` (including the `static` polling-only flavour), `mor.storefront` (addresses, slugs, store, settings, approving,
-carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
+carts, selling, showing, brands), copies of our orders in a shop (`mor.order_copies`, on the
+fake alone, from the command line), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
 alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
-`0030`, `0031`, `0032`, `0033`, `0034`. Shopify's module was tried on
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092`, `0095` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0030`, `0031`, `0032`, `0033`, `0034`, `0035`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`, covering the `static` flavour
 too). Orders that wait for their
 merchant are fuzzed in the catalog machine and in a concurrent run of their own
-(`tests/concurrent/test_confirming_runs.py`). The seed puts no products in
+(`tests/concurrent/test_confirming_runs.py`), and the copies of them in both. The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13c**, order copies on the fake shop. A merchant signs in to us and has its
+**Next: step 13d**, labels once taken, and the pages of order copies. What 13c left for it:
+`mor.order_copies.store.set_copies` and `flow.ask_again` are what the pages call, and
+`mor.shops.__main__.switch_copies` shows what to refuse first; a copy that takes stock
+holds `takes_stock`, and one made after the shop had too few does not, which is when the
+merchant is asked to correct its count. The sandbox's shops that were seeded before 13c
+take no copies: only apps the seed makes from now on do. A merchant signs in to us and has its
 pages there (13a, 13b; `design-sign-in.md` §5): `mor.people`, `mor.emails`,
 `mor.web.sign_in`, `mor.web.shop_session` (who asks, at either address),
 `mor.web.shop_people`, migrations `0093` and `0094`. A new page of a merchant's joins
 `merchant_pages` in `mor.web.main` once and is served at both addresses; its refused form
 is the page again, through `NotRead` and `Refused`.
-13a to 13h build I: selling inside the merchant's own shop, at its own address,
+13a to 13i build I: selling inside the merchant's own shop, at its own address,
 with orders copied back. Haravan (14) comes after them. `static_credential`, `polling` and per-storefront
 `media_origin` CSP are already built for self-hosted platforms, with registering,
 connecting and rotating a shop's token (`add_static_app`, `connect_static_shop`). A
@@ -62,7 +68,7 @@ Open, blocking no step: a merchant whose shop uninstalled our app sees none of i
 neither the orders nor the labels it still has, in the shop's admin or signed in to us.
 Until that is designed it writes to us.
 
-Waiting on the owner, blocking 13h alone: asking BigCommerce whether we may send buyers
+Waiting on the owner, blocking 13i alone: asking BigCommerce whether we may send buyers
 abroad to our own checkout, also from a private app (I §6).
 
 Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
@@ -441,33 +447,41 @@ Done.
 
 Tier: heavy — a flow with a vendor call, how stock is counted, and when a label is booked.
 
-I §1, §4: what a platform allows, the copy with its guard, cancelling it, and the setting
-for when a label is booked. What is sold from a number set aside only records. The fake
-offers each kind; the fuzzers draw them. The taking's end changes in
-`mor.catalog.quantities.supplies_of`, and who waits in `mor.orders.confirmations`.
+I §1, §4: what a platform allows, the copy with its guard, cancelling it, and how what is
+taken is counted. What is sold from a number set aside only records. The fake offers each
+kind; the fuzzers draw them. Turned on from the command line.
 
-### 13d. The merchant's own address
+### 13d. Labels once taken, and the pages of order copies
+
+Tier: heavy — a second way to confirm an order, in a flow that moves money.
+
+I §4: the setting `once_taken`, where the copies confirm the order through
+`mor.orders.confirming`; the merchant's page for both settings; the copy on its Orders page
+(which now tells it to take the goods off by hand, also where the copy did) and on staff's,
+with trying again; asking it to correct its count where the shop had too few.
+
+### 13e. The merchant's own address
 
 Tier: heavy — hosts, certificates and cookies. I §3.
 
-### 13e. The extension's protocol, on the fake shop
+### 13f. The extension's protocol, on the fake shop
 
 Tier: heavy — a signed contract that every extension keeps.
 
 I §2, §5: from the shop's cart to our checkout. The shop's pages keep its own prices; ours on
 them are postponed (I §2, Later).
 
-### 13f. WooCommerce's extension
+### 13g. WooCommerce's extension
 
 Tier: heavy — the first PHP here. I §2, §4, §6; tried on a real install.
 
-### 13g. Magento's extension
+### 13h. Magento's extension
 
 Tier: heavy — a second extension, whose stock is reserved in Magento's own way.
 
-As 13f. I §2, §4, §6.
+As 13g. I §2, §4, §6.
 
-### 13h. BigCommerce
+### 13i. BigCommerce
 
 Tier: heavy — its rules on checkouts, and orders without a guard known.
 
@@ -475,7 +489,7 @@ Once BigCommerce has answered (I §6).
 
 ### 14. Haravan
 
-Postponed by the owner on 30-Dec-2026, until after 13a to 13h.
+Postponed by the owner on 30-Dec-2026, until after 13a to 13i.
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
 inventory and webhooks.

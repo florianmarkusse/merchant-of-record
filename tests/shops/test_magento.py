@@ -107,6 +107,7 @@ APP = ShopApp(
     client_id=None,
     client_secret=None,
     signing_key=None,
+    copies=None,
 )
 type Answer = Callable[[httpx2.Request], httpx2.Response]
 
@@ -531,6 +532,7 @@ def test_a_simple_product_alone_and_in_two_configurables_is_one_good_in_three_li
                         connection.id,
                         await name_product(conn, connection.id, platform, NOW, rng),
                         found,
+                        connection.copy_number,
                         STAFF,
                         NOW,
                         rng,

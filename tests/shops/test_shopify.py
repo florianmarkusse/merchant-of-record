@@ -93,6 +93,7 @@ APP = ShopApp(
     client_id=ShopClientId("client-1"),
     client_secret=SECRET,
     signing_key=KEY,
+    copies=None,
 )
 PRODUCT = ShopProductId("gid://shopify/Product/7")
 type Answer = Callable[[httpx2.Request], httpx2.Response]
@@ -235,6 +236,7 @@ CUSTOM_APP = ShopApp(
     client_id=ShopClientId("client-1"),
     client_secret=SECRET,
     signing_key=None,
+    copies=None,
 )
 
 

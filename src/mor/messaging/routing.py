@@ -76,6 +76,8 @@ class ConsumerName(StrEnum):
     DISPUTE_EVENT_APPLY = "dispute_event_apply"
     DISPUTE_REFUNDS_RESUME = "dispute_refunds_resume"
     PSP_DISPUTE_ANSWER = "psp_dispute_answer"
+    ORDER_COPY_END = "order_copy_end"
+    SHOP_ORDER_COPY = "shop_order_copy"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -124,6 +126,7 @@ type LocalConsumer = Literal[
     ConsumerName.RAIL_INBOX_DECODE,
     ConsumerName.RAIL_EVENT_APPLY,
     ConsumerName.CART_EXPIRE,
+    ConsumerName.ORDER_COPY_END,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -152,6 +155,7 @@ type EffectConsumer = Literal[
     ConsumerName.RAIL_CONVERT,
     ConsumerName.RAIL_TRANSFER_CREATE,
     ConsumerName.RAIL_TRANSFER_POLL,
+    ConsumerName.SHOP_ORDER_COPY,
 ]
 
 
@@ -235,6 +239,11 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.SHIPMENT_CREATE,)
         case MessageType.ORDER_CONFIRMATION_DUE:
             return (ConsumerName.ORDER_CONFIRMATION_EXPIRE,)
+        # What the merchant's shop has of it (docs/design-in-shop.md §4).
+        case MessageType.ORDER_NOT_SENT:
+            return (ConsumerName.ORDER_COPY_END,)
+        case MessageType.ORDER_COPY_ASKED | MessageType.ORDER_COPY_CANCEL_WANTED:
+            return (ConsumerName.SHOP_ORDER_COPY,)
         case (
             MessageType.PAYMENT_DECLINED
             | MessageType.PAYMENT_EXPIRED
@@ -330,6 +339,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (
                 ConsumerName.SHIPMENT_CANCEL_REFUND,
                 ConsumerName.CARRIER_INVOICE_LINE_MATCH,
+                ConsumerName.ORDER_COPY_END,
             )
         case MessageType.SHIPMENT_CANCEL_REFUSED:
             return (ConsumerName.CARRIER_INVOICE_LINE_MATCH,)
@@ -486,6 +496,7 @@ EFFECT_CONSUMERS = (
     ConsumerName.RAIL_CONVERT,
     ConsumerName.RAIL_TRANSFER_CREATE,
     ConsumerName.RAIL_TRANSFER_POLL,
+    ConsumerName.SHOP_ORDER_COPY,
 )
 
 

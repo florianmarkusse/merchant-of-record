@@ -29,6 +29,7 @@ import mor.disputes.resuming
 import mor.duties.lookups
 import mor.invoices.credit_notes
 import mor.invoices.store
+import mor.order_copies.flow
 import mor.orders.confirming
 import mor.orders.flow
 import mor.payments.flow
@@ -96,6 +97,9 @@ from mor.messaging.facts import (
     MerchantPayoutWithdrawnV1,
     OrderConfirmationConfirmedV1,
     OrderConfirmationDueV1,
+    OrderCopyAskedV1,
+    OrderCopyCancelWantedV1,
+    OrderNotSentV1,
     OrderPaidV1,
     PaymentAbandonDueV1,
     PaymentAttemptCreatedV1,
@@ -376,6 +380,16 @@ async def run_effect(
                 call=mor.shops.syncing.ask_product,
                 complete=mor.shops.syncing.complete_read,
             )
+        case ConsumerName.SHOP_ORDER_COPY:
+            if not isinstance(fact, OrderCopyAskedV1 | OrderCopyCancelWantedV1):
+                raise WrongFact(expected="shop_order_copy", actual=fact)
+            return await run_steps(
+                run,
+                mor.order_copies.flow.Copying(fact.order_copy_id, run.secret_keys),
+                prepare=mor.order_copies.flow.prepare_copy,
+                call=mor.order_copies.flow.call_shop,
+                complete=mor.order_copies.flow.complete_copy,
+            )
         case ConsumerName.CATALOG_PAGE_READ:
             return await run_steps(
                 run,
@@ -641,6 +655,11 @@ async def run_local(
                 return Stale()
             bank_account = await mor.bank.matching.lock_bank_account(conn, shown_at)
             return await mor.bank.matching.match_account(conn, bank_account, now, rng)
+        case ConsumerName.ORDER_COPY_END:
+            if not isinstance(fact, OrderNotSentV1 | ShipmentCancelledV1):
+                raise WrongFact(expected="order_copy_end", actual=fact)
+            ended_order = await lock_order(conn, fact.order_id)
+            return await mor.order_copies.flow.end_copies(conn, ended_order, now, rng)
         case ConsumerName.SHIPMENT_CREATE:
             if not isinstance(fact, OrderPaidV1 | OrderConfirmationConfirmedV1):
                 raise WrongFact(expected="shipment_create", actual=fact)

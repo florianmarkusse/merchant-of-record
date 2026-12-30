@@ -1047,6 +1047,73 @@
     },
     "$ref": "#/$defs/OrderConfirmationDueV1"
   },
+  "order_copy_asked/v1": {
+    "$defs": {
+      "OrderCopyAskedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_copy_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_copy_id",
+          "order_id"
+        ],
+        "title": "OrderCopyAskedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/OrderCopyAskedV1"
+  },
+  "order_copy_cancel_wanted/v1": {
+    "$defs": {
+      "OrderCopyCancelWantedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_copy_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_copy_id",
+          "order_id"
+        ],
+        "title": "OrderCopyCancelWantedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/OrderCopyCancelWantedV1"
+  },
+  "order_not_sent/v1": {
+    "$defs": {
+      "OrderNotSentV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "OrderNotSentV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/OrderNotSentV1"
+  },
   "order_paid/v1": {
     "$defs": {
       "OrderPaidV1": {

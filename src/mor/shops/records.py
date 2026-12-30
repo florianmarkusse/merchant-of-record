@@ -14,6 +14,7 @@ from mor.ids import (
     ShopPersonId,
     ShopSigningKeyId,
 )
+from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 
 
@@ -41,6 +42,22 @@ class SyncMode(StrEnum):
 
     WEBHOOKS = "webhooks"  # webhooks plus nightly comparison
     POLLING = "polling"  # no webhooks; frequent scheduled comparison
+
+
+class CopyStock(StrEnum):
+    """What an order we make in a shop does to its stock (docs/design-in-shop.md §1).
+    Matches the `copy_stock` enum type."""
+
+    TAKES_STOCK = "takes_stock"  # in one transaction there; refused if too few are left
+    RECORDS_ONLY = "records_only"
+
+
+@dataclass(frozen=True)
+class OrderCopies:
+    """A platform that takes orders from us, and what it promises of one sent twice."""
+
+    stock: CopyStock
+    guard: DuplicateGuard
 
 
 class ConnectionState(StrEnum):
@@ -87,6 +104,7 @@ class ShopApp:
     client_id: ShopClientId | None  # None in `static_credential`
     client_secret: str | None = field(repr=False)  # None in `static_credential`
     signing_key: SigningKey | None  # exactly in `signed_key`
+    copies: OrderCopies | None  # as stored: `registry.order_copies` says what holds
 
 
 @dataclass(frozen=True)
@@ -115,6 +133,8 @@ class ShopConnection:
     state: ConnectionState
     access_number: int
     access: ShopAccess | None  # exactly while connected
+    write_key: str | None = field(repr=False)  # for order copies; None: it gets none
+    copy_number: int  # the copies made and cancelled there so far
 
 
 @dataclass(frozen=True, kw_only=True)

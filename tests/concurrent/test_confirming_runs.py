@@ -8,18 +8,23 @@ A run starts with one live shop that has a few of one variant, by stock, or of t
 share one count, and two or
 three buyers' paid orders of it. A checkout for what is left is quoted. Something of
 every order is due as the tasks start: the end of its 2 days, the fact that makes its
-label, its bank's dispute, that dispute's end after it was refused, or nothing. Up to
-eight workers, a monitor, the driver and two people start on that at once.
+label, its bank's dispute, that dispute's end after it was refused, its copy, which
+may go wrong or find too few in the shop, or nothing. Up to eight workers, a monitor,
+the driver and two people start on that at once.
 
 The people come for the same order first: the merchant has it or not, or it or the buyer
 cancels, some turns later once more; they sell a held variant again, and buy what is
 left. The driver is the shop, whose stock changes, or whose product alone does, or which
 counts its variants apart or together from then on, the
-buyers' banks, the clock, a step that crashes, and a fact met twice.
+buyers' banks, the clock, a step that crashes, a call for a copy of an order that goes
+wrong or whose worker dies, and a fact met twice. The shop gets copies of the orders in
+most runs, of one of the kinds of `COPY_KINDS` (docs/design-in-shop.md §4).
 
-The monitor checks the rules of confirming_checks.py and taking_checks.py, and that no
+The monitor checks the rules of confirming_checks.py, taking_checks.py and
+copy_checks.py, and that no
 refund exceeds its payment, one snapshot at a time. Drained, every dispute ended and
-every 2 days over, each order has its shipment or its buyer the money, once."""
+every 2 days over, each order has its shipment or its buyer the money, once, and its
+shop has each that is sent and no other."""
 
 import random
 from collections.abc import Sequence
@@ -27,6 +32,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from fuzz_check import parallel_run, postgresql_scheduler
+from postgresql_kit.connection import transaction
 
 from mor.db.connect import Connection, connect
 from mor.ids import (
@@ -89,6 +95,13 @@ from tests.flow.confirming_checks import (
     nothing_seen,
 )
 from tests.flow.connecting_checks import connections, unhandled_but_renewals
+from tests.flow.copy_actions import COPY_KINDS, a_person_ends_what_is_left
+from tests.flow.copy_checks import (
+    COPY_MILESTONES,
+    check_copies,
+    check_copies_ended,
+    copies_reached,
+)
 from tests.flow.forgetting_checks import enter
 from tests.flow.refund_checks import check_refunds_stay_within_the_capture
 from tests.flow.storefront_actions import (
@@ -100,14 +113,20 @@ from tests.flow.storefront_actions import (
     quoted_sessions,
     variants_of,
 )
-from tests.flow.taking_checks import check_none_left_open, check_takings
-from tests.helpers import TEST_URL
+from tests.flow.taking_checks import (
+    check_none_left_open,
+    check_takings,
+    check_what_is_left,
+)
+from tests.helpers import TEST_URL, shop_faults_off
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.catalog import Goods, goods, put, set_stock, sharing, with_stock
+from tests.shops.copies import keep_copies
 from tests.shops.support import (
     EMBEDDED_FLAVOURS,
     SHOP,
     Shops,
+    fault,
     install,
     link,
     new_merchant,
@@ -131,6 +150,7 @@ STEPS = (
     ConsumerName.SHIPMENT_CANCEL_REFUND,
     ConsumerName.DISPUTE_EVENT_APPLY,
     ConsumerName.DISPUTE_REFUNDS_RESUME,
+    ConsumerName.ORDER_COPY_END,
 )
 # What of the first orders is due at the start; None: nothing.
 DUE = (
@@ -139,6 +159,9 @@ DUE = (
     ConsumerName.SHIPMENT_CREATE,
     ConsumerName.DISPUTE_EVENT_APPLY,
     ConsumerName.DISPUTE_REFUNDS_RESUME,
+    ConsumerName.SHOP_ORDER_COPY,
+    ConsumerName.SHOP_ORDER_COPY,
+    ConsumerName.SHOP_ORDER_COPY,
     None,
 )
 # The driver's.
@@ -150,6 +173,9 @@ ACTIONS = (
     "a bank moves",
     "an order's time is up",
     "a step crashes",
+    "a call for a copy goes wrong",
+    "a call for a copy goes wrong",
+    "a worker dies at its call",
     "a fact met again",
     "a label's fact met twice",
 )
@@ -162,8 +188,16 @@ VISITS = (
     "buys what is left",
     "buys what is left",
 )
+# Too rare here, where one shop's few orders are mostly cancelled: catalog-flow walks to
+# them.
+LEFT_TO_THE_SERIAL = (
+    "a copy waited for a person",
+    "a copy that takes no stock after all",
+)
 MILESTONES = (
     *CONFIRMING_MILESTONES,
+    *(each for each in COPY_MILESTONES if each not in LEFT_TO_THE_SERIAL),
+    "a worker died at its call",
     "a checkout can be paid",
     "no payment: sold out",
     "a task paused at a lock",
@@ -217,6 +251,13 @@ async def _act(state: _World, action: str) -> None:
                 move_clock(state.run, max(left, timedelta(0)))
         case "a step crashes":
             await a_local_step_crashes(state.run, rng, STEPS)
+        case "a call for a copy goes wrong":
+            kinds = ("fail_500", "timeout_after_work", "timeout_after_work")
+            await fault(state.shops, "orders", rng.choice(kinds))
+        case "a worker dies at its call":
+            state.shops.wired.network.crash_next = rng.choice(
+                ("before_send", "after_answer")
+            )
         case "a fact met again":
             await a_fact_is_met_again(state.run, rng, STEPS)
         case "a label's fact met twice":
@@ -237,6 +278,17 @@ async def _drive(state: _World, actions: Sequence[str]) -> None:
     move_clock(state.run, TIME_TO_CONFIRM)
     await until_quiet(state.run)
     await drain(state.run, 14)
+    async with await open_ours(state.run) as conn:
+        async with transaction(conn):
+            await shop_faults_off(conn)
+        state.shops.wired.network.crash_next = None
+        for _ in range(3):  # what they ask again may wait for them once more
+            ids = stream(state.run)
+            if await a_person_ends_what_is_left(conn, state.run.clock[0], ids) == 0:
+                break
+            state.met.add("a copy waited for a person")
+            await until_quiet(state.run)
+            await drain(state.run, 14)
 
 
 # --- the people ----------------------------------------------------------------------
@@ -357,6 +409,8 @@ async def _start(state: _World) -> None:
     await put(shops, with_stock(state.shirt, orders + 1))
     opened = await open_app(shops)
     assert opened.status_code == 200, opened.text
+    if shops.app.copies is not None:
+        await keep_copies(shops)
     due = rng.choice(DUE)
     withheld = () if due is None else (due,)
     async with await open_ours(run) as conn:
@@ -400,8 +454,26 @@ async def _start(state: _World) -> None:
         if due == ConsumerName.ORDER_CONFIRMATION_EXPIRE:
             move_clock(run, TIME_TO_CONFIRM)
             await run_all_but(run, conn, http, withheld)
+        if due == ConsumerName.SHOP_ORDER_COPY:
+            await _on_their_way(state)
         variant_id = await _a_variant(conn, rng)
         state.left = await _checked_out(state, conn, merchant_id, variant_id)
+
+
+async def _on_their_way(state: _World) -> None:
+    """What the first copies meet, as somebody decides their orders."""
+    for _ in range(2):
+        match state.rng.choice(("nothing", "too few", "too few", "fails", "is lost")):
+            case "nothing":
+                pass
+            case "too few":  # sold a moment ago, and we have not heard
+                await set_stock(state.shops, SHIRT_S, 0, "held")
+            case "fails":
+                await fault(state.shops, "orders", "fail_500")
+            case "is lost":
+                await fault(state.shops, "orders", "timeout_after_work")
+            case _:
+                raise AssertionError("unknown")
 
 
 async def _check_drained(state: _World) -> None:
@@ -411,6 +483,8 @@ async def _check_drained(state: _World) -> None:
         await check_none_left_open(conn, state.run.clock[0])
         await check_refunds_stay_within_the_capture(conn)
         await check_confirmations_ended(conn)
+        await check_copies(conn)
+        await check_copies_ended(conn)
         await check_moments(conn, RUN_START, state.run.clock[0])
 
 
@@ -418,6 +492,7 @@ async def _reached(state: _World) -> set[str]:
     reached = set(state.met)
     async with await connect(TEST_URL) as conn:
         reached |= await confirmations_reached(conn)
+        reached |= await copies_reached(conn)
     reached |= run_reached(state.run)
     return reached & set(MILESTONES)
 
@@ -433,7 +508,12 @@ async def _one_run(seed: int) -> parallel_run.Ended:
         state = _World(
             run=run,
             shops=await register_app(
-                TEST_URL, rng.choice(EMBEDDED_FLAVOURS), wired, run.clock, stream(run)
+                TEST_URL,
+                rng.choice(EMBEDDED_FLAVOURS),
+                wired,
+                run.clock,
+                stream(run),
+                rng.choice(COPY_KINDS),
             ),
             rng=rng,
             shirt=SHIRT,
@@ -446,8 +526,10 @@ async def _one_run(seed: int) -> parallel_run.Ended:
 
         async def every_moment(conn: Connection) -> None:
             await check_takings(conn)
+            await check_what_is_left(conn)
             await check_refunds_stay_within_the_capture(conn)
             await check_confirmations(conn, seen)
+            await check_copies(conn)
 
         async def drive() -> None:
             await _drive(state, actions)

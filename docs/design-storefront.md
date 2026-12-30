@@ -27,8 +27,9 @@ merchant's shop (Shopify, Haravan …)            ours
 ```
 
 The merchant's own shop, theme and checkout are never changed, replaced or redirected,
-and we write no orders back into it. Our shop app is strictly read-only for products and
-stock. A visitor who stays in the merchant's shop buys there as before. One who follows
+and our shop app is strictly read-only for products and stock. On a platform that allows
+it, never on Shopify, a merchant may have its shop keep a copy of each of our orders
+(`design-in-shop.md` §4). A visitor who stays in the merchant's shop buys there as before. One who follows
 the merchant's link to our international shop (or finds the brand on our optional
 multi-merchant marketplace) buys from us, in our shop, by our terms.
 
@@ -100,7 +101,8 @@ variant             id, product_id, platform_variant_id, position, option values
 stock_pool          id, connection_id (empty for goods made by hand), platform_item_id
                     (what the shop counts), quantity (empty: the shop does not count it);
                     each variant draws on one, and several may on the same, of one
-                    product or of several (§7)
+                    product or of several (§7); counted_to: up to which copy of our
+                    orders that count sees
                     UNIQUE (connection_id, platform_item_id)
 maker               id, merchant_id, name, address; a correction is a new row
 catalog_defaults    merchant_id, origin_country, maker_id
@@ -137,6 +139,11 @@ order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment), wh
                     and when; no row for an order that waits for nobody
 stock_hold          order_id, variant_id, stock_pool_id, held_at, who released it and when:
                     what the merchant said it does not have (§7)
+shop_order_setting  connection_id, number, copies: whether the shop gets copies of our
+                    orders, the newest in force; append-only
+order_copy          order_id, connection_id UNIQUE together, state, whether it takes
+                    stock, the shop's own order; its lines and its requests to the shop
+                    beside it (`design-in-shop.md` §4)
 ```
 
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
@@ -144,7 +151,8 @@ stock_hold          order_id, variant_id, stock_pool_id, held_at, who released i
   from there, only add what the platform lacks.
 - **Built so far**: `shop_app` to `shop_stock_unmatched` and `catalog_run` (`mor.shops`),
   `product` to `product_classification`, the boxes, `shop_variant`, `storefront_quantity`,
-  `stock_taking` and `stock_hold` (`mor.catalog`), `order_confirmation` (`mor.orders`).
+  `stock_taking` and `stock_hold` (`mor.catalog`), `order_confirmation` (`mor.orders`),
+  the last two (`mor.order_copies`).
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order. It
   names its variant for what a payment takes (§7), without a foreign key, as the variant
   may go. A variant its shop took away and brings back has the id it had.
@@ -471,7 +479,8 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
   - **A payment its buyer leaves open ends after 30 minutes** (`design-payments.md` §4),
     so nobody keeps the last one by walking away.
   - **A taking of the shop's stock ends with the waiting**: confirmed, the merchant takes
-    it off in its shop; refunded, it was never sold. Between the word and the shop's own
+    it off in its shop; refunded, it was never sold. Where the shop takes it off itself,
+    for its copy of the order, it ends once we read that count (`design-in-shop.md` §4). Between the word and the shop's own
     count we may offer one too many, whose order waits for the merchant too.
 - **Which number holds.** A variant's own goes before the shop's, and a number before the
   shop's stock, which then does not matter for that variant. Taking a number back (an
@@ -487,11 +496,11 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 - **A number the merchant set is its promise.** If it cannot send after all (sold
   elsewhere, damaged), it cancels before pickup as for any order, and bears that as there:
   its price and our fees (`design-refunds.md` §4, §7). No reason of its own is needed.
-- **We do not write orders back into the shop platform.** Shopify's API Terms 2.3.18 and
+- **We write no orders back into Shopify.** Its API Terms 2.3.18 and
   App Store rule 1.1.2 prohibit registering transactions through the Shopify API in
-  connection with an offsite checkout. Keeping our shop app strictly read-only avoids
+  connection with an offsite checkout. Keeping our app there strictly read-only avoids
   that rule entirely, and merchants already come to our portal for carrier labels and
-  payouts.
+  payouts. Where a platform allows it, the shop may keep a copy (`design-in-shop.md` §4).
 - **Without a number, stock is checked at payment, then confirmed by the merchant.** The
   pay step makes no remote call. Our copy of the shop's stock can be seconds old and we do
   not reserve stock in the shop, so the merchant confirms before we book the label.
@@ -514,7 +523,7 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 - **What it does not have is not sold on** (`stock_hold`). Its shop's stock said that it was
   there, so the next buyer would pay for the same missing one. The pool of each variant the
   order took from the stock is held back, and with it every variant that draws on it,
-  until the shop's count of it changes, a variant draws on it again after none did, or
+  until the shop's count of it changes other than by a copy of our orders, a variant draws on it again after none did, or
   the merchant says on the Orders page that it has it after all. A number
   the merchant sets sells whatever is held. The answer is for the whole order, so the
   pools of all its variants without a number are held. The Orders page asks the merchant to correct its

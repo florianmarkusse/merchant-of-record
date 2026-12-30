@@ -17,8 +17,17 @@ there as a path segment (`A` = /_fake/shop/{flavour}/{app}) and a shop by its ad
                                 them, by their id, from the one after `after`; "next" is
                                 null after the last
     GET  S/products/{product}   one, or 404
-        these four with the token in `Shop-Access-Token`; 429 with `Retry-After` when
-        asked too often
+    POST S/orders               {"reference", "number", "ships_to", "lines", "keyed"}:
+                                200 {"order", "took_stock"}: an order of ours there, of
+                                which each line takes its goods or only records; 409
+                                when it has too few, 422 for a variant it does not have,
+                                and then none is made. `keyed`: a second one with the
+                                same reference is the first
+    GET  S/orders?reference=    {"orders": [...]}: those not cancelled, the oldest first
+    POST S/orders/{order}/cancel {"put_back"}: 204, also when it was cancelled before
+        these three with the key of `write-key` in `Shop-Write-Key`; 429 as below
+        the four before them with the token in `Shop-Access-Token`; 429 with
+        `Retry-After` when asked too often
 
 What the merchant and its shop do, called by the seed, the tests and a person:
 
@@ -54,6 +63,8 @@ What the merchant and its shop do, called by the seed, the tests and a person:
                                 sends us nothing
     POST S/taxes                {"included"}: whether its prices include tax, which no
                                 webhook tells; not so at first
+    POST S/write-key            200 {"write_key"}: a new key that may write orders, in
+                                place of the one before; it goes with an uninstall
     POST S/brand                {"logo_url", "color"}: how it looks, which no webhook
                                 tells; neither at first
     POST A/webhooks/release     send the webhooks held or failed, the newest first, so
@@ -113,7 +124,7 @@ from mor.dev_vendors.hang import Hang
 
 type Flavour = Literal["signed", "rotating", "strict", "static"]
 FLAVOURS: tuple[Flavour, ...] = ("signed", "rotating", "strict", "static")
-type Operation = Literal["token", "shop", "brand", "products"]
+type Operation = Literal["token", "shop", "brand", "products", "orders"]
 type Fault = Literal["fail_500", "timeout_after_work", "rate_limited"]
 type PushHow = Literal["once", "twice", "bad_signature", "held"]
 
@@ -216,6 +227,52 @@ class Brand(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class FaultBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     operation: Operation
     fault: Fault
+
+
+class OrderLine(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+    variant: str
+    name: str
+    quantity: int
+    price_minor: int
+    currency: str
+    takes_stock: bool
+
+
+class ShipsTo(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+    name: str
+    line1: str
+    line2: str | None
+    city: str
+    region: str | None
+    postcode: str | None
+    country: str
+
+
+class OrderBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+    """No buyer's email or phone: the platform would refuse them."""
+
+    reference: str
+    number: str
+    ships_to: ShipsTo
+    lines: list[OrderLine]
+    keyed: bool
+
+
+class CancelOrderBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    put_back: bool
+
+
+class OrderAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    order: str
+    took_stock: bool
+
+
+class OrdersAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    orders: list[OrderAnswer]
+
+
+class WriteKeyAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    write_key: str
 
 
 class SessionAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -774,7 +831,7 @@ async def handle_uninstall(
                 return _error(409, "not_installed")
             await conn.execute(
                 """
-                UPDATE shop_fake_shop SET installed = false
+                UPDATE shop_fake_shop SET installed = false, write_key = NULL
                 WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
                 """,
                 {"flavour": at.flavour, "app": at.app, "shop": at.shop},
@@ -1629,6 +1686,332 @@ async def handle_products(
     return _error(404, "unknown_product")
 
 
+# --- orders of ours ------------------------------------------------------------------
+
+
+async def handle_write_key(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        shop = await _lock_shop(conn, at)
+        if shop is None or not shop.installed:
+            return _error(409, "not_installed")
+        write_key = await _new_token(conn, "write")
+        await conn.execute(
+            """
+            UPDATE shop_fake_shop SET write_key = %(key)s
+            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+            """,
+            {
+                "key": write_key,
+                "flavour": at.flavour,
+                "app": at.app,
+                "shop": at.shop,
+            },
+        )
+    return json_answer(WriteKeyAnswer(write_key))
+
+
+async def _may_write(conn: FakeConnection, at: _At, request: Request) -> bool:
+    """Under the shop's lock, which keeps its orders and its stock to one call."""
+    shop = await _lock_shop(conn, at)
+    if shop is None or not shop.installed:
+        return False
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM shop_fake_shop
+        WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+          AND write_key = %(key)s
+        """,
+        {
+            "flavour": at.flavour,
+            "app": at.app,
+            "shop": at.shop,
+            "key": request.headers.get("shop-write-key", ""),
+        },
+    )
+
+
+def _asked_too_often() -> Response:
+    refused = _error(429, "asked_too_often")
+    refused.headers["Retry-After"] = str(int(RETRY_AFTER.total_seconds()))
+    return refused
+
+
+async def _orders_of(
+    conn: FakeConnection, at: _At, reference: str, *, keyed: bool
+) -> list[OrderAnswer]:
+    """Those not cancelled, or `keyed`: the one its key made, cancelled or not."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT id AS "order", took_stock FROM shop_fake_order
+        WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+          AND reference = %(reference)s
+          AND CASE WHEN %(keyed)s THEN keyed ELSE NOT cancelled END
+        ORDER BY id
+        """,
+        {
+            "flavour": at.flavour,
+            "app": at.app,
+            "shop": at.shop,
+            "reference": reference,
+            "keyed": keyed,
+        },
+        OrderAnswer,
+    )
+
+
+async def _items_of(
+    conn: FakeConnection, at: _At, lines: list[OrderLine]
+) -> dict[str, int] | None:
+    """What the order takes of each item. None: a variant the shop does not have."""
+    wanted: dict[str, int] = {}
+    for line in lines:
+        item = await maybe_value(
+            conn,
+            """
+            SELECT item FROM shop_fake_variant
+            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+              AND variant = %(variant)s
+            """,
+            {
+                "flavour": at.flavour,
+                "app": at.app,
+                "shop": at.shop,
+                "variant": line.variant,
+            },
+            str,
+        )
+        if item is None:
+            return None
+        if line.takes_stock:
+            wanted[item] = wanted.get(item, 0) + line.quantity
+    return wanted
+
+
+async def _move_stock(
+    conn: FakeConnection, at: _At, item: str, by: int, *, at_least: int | None
+) -> bool:
+    """What the shop does not count stays so. False: fewer than `at_least` are left."""
+    return await has_row(
+        conn,
+        """
+        UPDATE shop_fake_pool SET stock = stock + %(by)s
+        WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+          AND item = %(item)s
+          AND (stock IS NULL OR %(at_least)s::int IS NULL OR stock >= %(at_least)s)
+        RETURNING item
+        """,
+        {
+            "by": by,
+            "at_least": at_least,
+            "flavour": at.flavour,
+            "app": at.app,
+            "shop": at.shop,
+            "item": item,
+        },
+    )
+
+
+async def _news_of_stock(
+    conn: FakeConnection, at: _At, items: list[str]
+) -> list[_Webhook]:
+    """What an order of ours changed, as after any sale. In its transaction."""
+    webhooks: list[_Webhook] = []
+    if at.flavour == "static":
+        return webhooks
+    for item in items:
+        left = await maybe_value(
+            conn,
+            """
+            SELECT stock FROM shop_fake_pool
+            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+              AND item = %(item)s AND stock IS NOT NULL
+            """,
+            {"flavour": at.flavour, "app": at.app, "shop": at.shop, "item": item},
+            int,
+        )
+        if left is not None:
+            news = StockNews(item, left)
+            webhooks.append(await _hold(conn, at, "inventory/update", news))
+    return webhooks
+
+
+async def _push_each(
+    conn: FakeConnection,
+    at: _At,
+    webhooks: list[_Webhook],
+    outgoing: httpx2.AsyncClient,
+) -> None:
+    app = await _read_app(conn, at.flavour, at.app)
+    assert app is not None, at  # its shop has orders
+    for webhook in webhooks:
+        await _push(conn, app, webhook, "once", outgoing)
+
+
+async def handle_create_order(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    hang: Hang,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        raw = await request.body()
+        asked = msgspec.json.decode(raw, type=OrderBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn) as tx:
+            fault = await _take_fault(conn, "orders")
+            if fault == "fail_500":
+                return _error(500, "internal")
+            if fault == "rate_limited":
+                return _asked_too_often()
+            if not await _may_write(conn, at, request):
+                return _error(401, "write_key")
+            webhooks: list[_Webhook] = []
+            before: list[OrderAnswer] = []
+            if asked.keyed:
+                before = await _orders_of(conn, at, asked.reference, keyed=True)
+            if before:
+                made = before[0]
+            else:
+                wanted = await _items_of(conn, at, asked.lines)
+                if wanted is None:
+                    return _error(422, "unknown_variant")
+                for item, quantity in sorted(wanted.items()):
+                    if not await _move_stock(
+                        conn, at, item, -quantity, at_least=quantity
+                    ):
+                        tx.force_rollback = True
+                        return _error(409, "too_few_left")
+                made = OrderAnswer(await _new_token(conn, "order"), bool(wanted))
+                await conn.execute(
+                    """
+                    INSERT INTO shop_fake_order
+                      (id, flavour, app, shop, reference, keyed, took_stock, cancelled,
+                       put_back, body)
+                    VALUES (%(id)s, %(flavour)s, %(app)s, %(shop)s, %(reference)s,
+                            %(keyed)s, %(took)s, false, false, %(body)s)
+                    """,
+                    {
+                        "id": made.order,
+                        "flavour": at.flavour,
+                        "app": at.app,
+                        "shop": at.shop,
+                        "reference": asked.reference,
+                        "keyed": asked.keyed,
+                        "took": made.took_stock,
+                        "body": raw.decode(),
+                    },
+                )
+                for item, quantity in sorted(wanted.items()):
+                    await conn.execute(
+                        """
+                        INSERT INTO shop_fake_order_taking (order_id, item, quantity)
+                        VALUES (%(order)s, %(item)s, %(quantity)s)
+                        """,
+                        {"order": made.order, "item": item, "quantity": quantity},
+                    )
+                webhooks = await _news_of_stock(conn, at, sorted(wanted))
+        await _push_each(conn, at, webhooks, outgoing)
+    if fault == "timeout_after_work":
+        await hang()
+    return json_answer(made)
+
+
+async def handle_find_orders(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        if not await _may_write(conn, at, request):
+            return _error(401, "write_key")
+        reference = request.query_params.get("reference", "")
+        found = await _orders_of(conn, at, reference, keyed=False)
+    return json_answer(OrdersAnswer(found))
+
+
+@dataclass(frozen=True)
+class _TakenRow:
+    item: str
+    quantity: int
+
+
+async def handle_cancel_order(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    hang: Hang,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body(), type=CancelOrderBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    named = request.path_params["order"]
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            fault = await _take_fault(conn, "orders")
+            if fault == "fail_500":
+                return _error(500, "internal")
+            if fault == "rate_limited":
+                return _asked_too_often()
+            if not await _may_write(conn, at, request):
+                return _error(401, "write_key")
+            cancelled = await has_row(
+                conn,
+                """
+                UPDATE shop_fake_order SET cancelled = true, put_back = %(put_back)s
+                WHERE id = %(id)s AND flavour = %(flavour)s AND app = %(app)s
+                  AND shop = %(shop)s AND NOT cancelled
+                RETURNING id
+                """,
+                {
+                    "put_back": asked.put_back,
+                    "id": named,
+                    "flavour": at.flavour,
+                    "app": at.app,
+                    "shop": at.shop,
+                },
+            )
+            webhooks: list[_Webhook] = []
+            if cancelled and asked.put_back:
+                items: list[str] = []
+                for taken in await fetch_all(
+                    conn,
+                    """
+                    SELECT item, quantity FROM shop_fake_order_taking
+                    WHERE order_id = %(id)s ORDER BY item
+                    """,
+                    {"id": named},
+                    _TakenRow,
+                ):
+                    await _move_stock(
+                        conn, at, taken.item, taken.quantity, at_least=None
+                    )
+                    items.append(taken.item)
+                webhooks = await _news_of_stock(conn, at, items)
+        await _push_each(conn, at, webhooks, outgoing)
+    if fault == "timeout_after_work":
+        await hang()
+    return Response(status_code=204)
+
+
 async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
@@ -1636,8 +2019,8 @@ async def handle_script_fault(
         asked = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    if asked.fault == "rate_limited" and asked.operation != "products":
-        return _error(400, "only_reading_products_is_limited")
+    if asked.fault == "rate_limited" and asked.operation not in ("products", "orders"):
+        return _error(400, "only_products_and_orders_are_limited")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -1712,6 +2095,22 @@ def make_app(
             request, database_url, open_connection, clock, hang
         )
 
+    async def write_key(request: Request) -> Response:
+        return await handle_write_key(request, database_url, open_connection)
+
+    async def create_order(request: Request) -> Response:
+        return await handle_create_order(
+            request, database_url, open_connection, outgoing, hang
+        )
+
+    async def find_orders(request: Request) -> Response:
+        return await handle_find_orders(request, database_url, open_connection)
+
+    async def cancel_order(request: Request) -> Response:
+        return await handle_cancel_order(
+            request, database_url, open_connection, outgoing, hang
+        )
+
     async def admin(request: Request) -> Response:
         return await handle_admin(request, database_url, open_connection)
 
@@ -1753,6 +2152,10 @@ def make_app(
             Route(f"{at}/taxes", taxes, methods=["POST"]),
             Route(f"{at}/brand", set_brand, methods=["POST"]),
             Route(f"{at}/brand", brand, methods=["GET"]),
+            Route(f"{at}/write-key", write_key, methods=["POST"]),
+            Route(f"{at}/orders", create_order, methods=["POST"]),
+            Route(f"{at}/orders", find_orders, methods=["GET"]),
+            Route(f"{at}/orders/{{order}}/cancel", cancel_order, methods=["POST"]),
             Route(f"{at}/token", token, methods=["POST"]),
             Route(f"{at}/shop", shop, methods=["GET"]),
         ]

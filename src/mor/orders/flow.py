@@ -3,7 +3,8 @@
     payment_captured ─▶ order_create (local, the session's lock): the order,
         the capture's journal entry, the session `completed`, and
         checkout_session_completed + order_paid. One that sells from its shop's own
-        stock waits for its merchant (`mor.orders.confirming`).
+        stock waits for its merchant (`mor.orders.confirming`). Its shops may get it
+        too (`mor.order_copies`).
 
 "One order per session" and "one per capture" are unique keys: a
 redelivered fact finds the order made and changes nothing.
@@ -30,6 +31,7 @@ from mor.messaging.facts import (
     PaymentCapturedV1,
 )
 from mor.messaging.store import append_fact
+from mor.order_copies.store import ask_copies
 from mor.orders.confirmations import (
     TIME_TO_CONFIRM,
     insert_confirmation,
@@ -114,6 +116,7 @@ async def create_order(
             rng,
             deliver_at=expires_at,
         )
+    await ask_copies(conn, order_id, attempt.id, ACTOR, now, rng)
     address = await read_address(conn, quote.address_id)
     option = quote.options[attempt.option_no]
     entry = capture_entry(

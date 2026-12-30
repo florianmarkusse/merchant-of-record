@@ -80,6 +80,7 @@ from mor.messaging.guard import DuplicateGuard, VendorRequestState
 from mor.messaging.routing import ConsumerName
 from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
+from mor.order_copies.records import CopyOperation, OrderCopyState
 from mor.orders.records import ConfirmationState, OrderState
 from mor.payments.records import PspOperation
 from mor.payments.transitions import AttemptState
@@ -137,6 +138,7 @@ from mor.shipments.records import (
 from mor.shops.records import (
     CatalogRunState,
     ConnectionState,
+    CopyStock,
     RedactionEnd,
     ShopPlatform,
     SyncMode,
@@ -222,6 +224,9 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("message_type", MessageType, retired=ECHO_FACTS),
     DatabaseEnum("not_offered_reason", NotOfferedReason),
     DatabaseEnum("order_confirmation_state", ConfirmationState),
+    DatabaseEnum("copy_stock", CopyStock),
+    DatabaseEnum("order_copy_operation", CopyOperation),
+    DatabaseEnum("order_copy_state", OrderCopyState),
     DatabaseEnum("order_state", OrderState),
     DatabaseEnum("payment_action_kind", ActionKind),
     DatabaseEnum("payment_attempt_state", AttemptState),

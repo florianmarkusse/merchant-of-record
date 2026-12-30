@@ -97,6 +97,8 @@ PaymentAttemptId = NewType("PaymentAttemptId", uuid.UUID)
 PspInboxId = NewType("PspInboxId", uuid.UUID)
 PspRequestId = NewType("PspRequestId", uuid.UUID)
 OrderId = NewType("OrderId", uuid.UUID)
+OrderCopyId = NewType("OrderCopyId", uuid.UUID)  # an order in its merchant's shop
+OrderCopyRequestId = NewType("OrderCopyRequestId", uuid.UUID)
 RefundId = NewType("RefundId", uuid.UUID)
 RefundRequestId = NewType("RefundRequestId", uuid.UUID)
 InvoiceId = NewType("InvoiceId", uuid.UUID)
@@ -193,6 +195,7 @@ ShopTopic = NewType("ShopTopic", str)  # what a webhook is about
 ShopProductId = NewType("ShopProductId", str)  # a product, as the platform names it
 ShopVariantId = NewType("ShopVariantId", str)
 ShopItemId = NewType("ShopItemId", str)  # what its variants' stock is counted of
+ShopOrderId = NewType("ShopOrderId", str)  # an order there, copied from ours
 BrandColor = NewType("BrandColor", str)  # a shop's own, `#1d5fd1`, in lower case
 
 # The PSP's ids for what it reports

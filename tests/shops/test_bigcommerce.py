@@ -43,6 +43,7 @@ APP = ShopApp(
     client_id=None,
     client_secret=None,
     signing_key=None,
+    copies=None,
 )
 
 

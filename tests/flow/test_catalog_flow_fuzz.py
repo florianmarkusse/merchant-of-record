@@ -81,7 +81,7 @@ from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.payments.attempts import TIME_TO_PAY
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.port import ShopBrand
-from mor.shops.records import SyncMode, TokenMode
+from mor.shops.records import OrderCopies, SyncMode, TokenMode
 from mor.storefront.approving import Naming
 from tests.budget import Profile, examples
 from tests.flow import reach
@@ -143,6 +143,19 @@ from tests.flow.connecting_checks import (
     merchant_ids,
     unhandled_but_renewals,
 )
+from tests.flow.copy_actions import (
+    COPY_KINDS,
+    ON_THE_WAY,
+    STILL_DUE,
+    OnTheWay,
+    a_person_ends_what_is_left,
+)
+from tests.flow.copy_checks import (
+    COPY_MILESTONES,
+    check_copies,
+    check_copies_ended,
+    copies_reached,
+)
 from tests.flow.dispute_checks import (
     BEGINNING,
     check_no_refund_started_beside_a_dispute,
@@ -200,6 +213,7 @@ from tests.flow.storefront_checks import (
 from tests.flow.taking_checks import (
     check_none_left_open,
     check_takings,
+    check_what_is_left,
     takings_reached,
 )
 from tests.helpers import (
@@ -210,6 +224,7 @@ from tests.helpers import (
     deliver,
     due_of,
     empty_tables,
+    run_all_but,
     shop_faults_off,
     shop_faults_waiting,
     trace_state,
@@ -226,6 +241,7 @@ from tests.shops.catalog import (
     set_stock,
     size,
 )
+from tests.shops.copies import keep_copies
 from tests.shops.support import (
     Shops,
     ask_redaction,
@@ -276,6 +292,7 @@ LOCAL_STEPS = (
     ConsumerName.ORDER_CONFIRMATION_EXPIRE,
     ConsumerName.SHIPMENT_CREATE,
     ConsumerName.DISPUTE_REFUNDS_RESUME,
+    ConsumerName.ORDER_COPY_END,
 )
 # What may follow the word of an order, in the same run.
 type Then = Literal[
@@ -372,6 +389,11 @@ MILESTONES = (
     "met again: shop_redact",
     *STOREFRONT_MILESTONES,
     *CONFIRMING_MILESTONES,
+    *COPY_MILESTONES,
+    "crash around shop_order_copy",
+    "crash in order_copy_end",
+    "a word before its copy",
+    "a word before the stock its copy took is read",
     "crash in order_confirmation_expire",
     "crash in shipment_create",
     "held back though its product changed",
@@ -518,6 +540,7 @@ class CatalogFlow(RuleBasedStateMachine):
         rng=run_rngs(),
         picks=run_rngs(),
         flavour=strategies.sampled_from(FLAVOURS),
+        copies=strategies.sampled_from(COPY_KINDS),
         one_merchant=strategies.booleans(),
         ran=strategies.booleans(),
     )
@@ -526,6 +549,7 @@ class CatalogFlow(RuleBasedStateMachine):
         rng: random.Random,
         picks: random.Random,
         flavour: Flavour,
+        copies: OrderCopies | None,
         one_merchant: bool,
         ran: bool,
     ) -> None:
@@ -534,7 +558,7 @@ class CatalogFlow(RuleBasedStateMachine):
 
         async def step() -> None:
             self.world = await register_app(
-                TEST_URL, flavour, self.wired, self.clock, rng
+                TEST_URL, flavour, self.wired, self.clock, rng, copies
             )
             if one_merchant:
                 merchant_id = await new_merchant(self.world)
@@ -1129,6 +1153,7 @@ class CatalogFlow(RuleBasedStateMachine):
         disputed=strategies.booleans(),
         word=strategies.sampled_from((*WORDS, "its time is up")),
         crash=strategies.booleans(),
+        on_the_way=strategies.sampled_from(ON_THE_WAY),
     )
     def an_order_waits_for_its_merchant(
         self,
@@ -1138,11 +1163,13 @@ class CatalogFlow(RuleBasedStateMachine):
         disputed: bool,
         word: Word | Literal["its time is up"],
         crash: bool,
+        on_the_way: OnTheWay,
     ) -> None:
         """Walked whole: a buyer has paid for what the shop has. Its bank may
         dispute that first; somebody decides the order, or nobody in time, and then
         another comes, or the fact that would make its label comes again. The other
-        buyer may want another variant of the same pool."""
+        buyer may want another variant of the same pool. `on_the_way`: what meets the
+        copy of the order that its shop is asked to keep."""
 
         async def step() -> None:
             wanted = await self._sells_one(shop, how)
@@ -1151,23 +1178,39 @@ class CatalogFlow(RuleBasedStateMachine):
             variant_id = wanted[0]
             rival = await self._checked_out(shop, wanted[-1])
             session_id = await self._checked_out(shop, variant_id)
-            order_id = None if session_id is None else await self._ordered(session_id)
+            order_id = (
+                None
+                if session_id is None
+                else await self._ordered(session_id, shop, on_the_way)
+            )
             if order_id is None:
                 return
             if disputed:
                 await dispute_order(self.worker, self.wired.control, order_id)
+            if disputed and on_the_way not in STILL_DUE:
                 await self._catch_up()
-            if word == "its time is up":
+            if self.world.app.copies is not None and picks.random() < 0.3:
+                kind = picks.choice(("fail_500", "timeout_after_work", "rate_limited"))
+                await fault(self.world, "orders", kind)
+            said = word
+            if on_the_way in ("too few there", *STILL_DUE) and picks.random() < 0.5:
+                said = "it has it"  # which goes before the shop's count
+            if said == "its time is up":
                 await self._time_is_up(order_id, crash=crash)
             else:
-                await self._give_word(order_id, word, picks)
+                await self._give_word(order_id, said, picks)
+            await check_what_is_left(self.worker)  # before the rest catches up
             for candidate in await self._due_now((ConsumerName.SHIPMENT_CREATE,)):
                 if crash:
                     self.met.add("crash in shipment_create")
                     await crash_in_a_local_step(candidate, self.clock[0], self.rng)
+            for candidate in await self._due_now((ConsumerName.ORDER_COPY_END,)):
+                if crash:
+                    self.met.add("crash in order_copy_end")
+                    await crash_in_a_local_step(candidate, self.clock[0], self.rng)
             if picks.random() < 0.7:
                 await self._catch_up()
-            match picks.choice(_what_may_follow(word)):
+            match picks.choice(_what_may_follow(said)):
                 case "nothing":
                     pass
                 case "another word":
@@ -1294,10 +1337,11 @@ class CatalogFlow(RuleBasedStateMachine):
     @rule(
         kind=strategies.sampled_from(
             ("fail_500", "timeout_after_work", "rate_limited", "rate_limited")
-        )
+        ),
+        operation=strategies.sampled_from(("products", "products", "orders")),
     )
-    def the_next_read_goes_wrong(self, kind: str) -> None:
-        self.run(fault(self.world, "products", kind))
+    def the_next_call_goes_wrong(self, kind: str, operation: str) -> None:
+        self.run(fault(self.world, operation, kind))
 
     @rule()
     def the_next_connection_is_refused(self) -> None:
@@ -1420,6 +1464,8 @@ class CatalogFlow(RuleBasedStateMachine):
         await check_storefronts(self.worker)
         await check_kept_slugs(self.worker, self.kept_slugs)
         await check_takings(self.worker)
+        await check_what_is_left(self.worker)
+        await check_copies(self.worker)
         await check_confirmations(self.worker, self.seen)
         moment = await moment_now(self.worker)
         await check_no_refund_started_beside_a_dispute(self.worker, self.moment, moment)
@@ -1465,10 +1511,15 @@ class CatalogFlow(RuleBasedStateMachine):
         if self.world.app.token_mode == TokenMode.STATIC_CREDENTIAL:
             status = await connect_static(self.world, shop, self.static_tokens[shop])
             assert status in (200, 503), status
+        else:
+            token = await session_token(self.world, shop)
+            answer = await open_with(self.world, token)
+            assert answer.status_code in (200, 503), answer.text
+        if self.world.app.copies is None:
             return
-        token = await session_token(self.world, shop)
-        answer = await open_with(self.world, token)
-        assert answer.status_code in (200, 503), answer.text
+        for connection in await connections(self.worker):
+            if connection.shop_domain == shop and connection.state == CONNECTED:
+                await keep_copies(self.world, shop)
 
     async def _form_of(
         self, shop: ShopDomain, what: What, picks: random.Random
@@ -1527,14 +1578,64 @@ class CatalogFlow(RuleBasedStateMachine):
                     return session_id
         return None
 
-    async def _ordered(self, session_id: CheckoutSessionId) -> OrderId | None:
-        """The buyer pays, and the facts of its order are handled."""
+    async def _ordered(
+        self, session_id: CheckoutSessionId, shop: ShopDomain, on_the_way: OnTheWay
+    ) -> OrderId | None:
+        """The buyer pays, and the facts of its order are handled, but for its copy
+        where the merchant's word comes first."""
         now = self.clock[0]
         self.met.add(await pay_for(self.worker, session_id, now, self.rng))
         await self._catch_up()
         await pay_at_the_psp(self.worker, self.wired.control, session_id)
-        await self._catch_up()
+        if self.world.app.copies is not None:
+            await self._meets(shop, on_the_way)
+        if on_the_way not in STILL_DUE:
+            await self._catch_up()
         return await order_of(self.worker, session_id)
+
+    async def _meets(self, shop: ShopDomain, on_the_way: OnTheWay) -> None:
+        """Up to the first request for a copy, which meets it."""
+        match on_the_way:
+            case "fail_500" | "timeout_after_work" | "rate_limited":
+                await fault(self.world, "orders", on_the_way)
+            case "too few there":  # sold a moment ago, and we have not heard
+                platform = ShopVariantId(f"{PRODUCTS[0]}-0")
+                await set_stock(self.world, platform, 0, "held", shop)
+            case "nothing":
+                pass
+            case "a word before its stock is read":
+                await run_all_but(
+                    self.worker,
+                    self.wired.http,
+                    (ConsumerName.SHOP_PRODUCT_READ,),
+                    self.clock[0],
+                    self.rng,
+                )
+                if await self._due_now((ConsumerName.SHOP_PRODUCT_READ,)):
+                    self.met.add("a word before the stock its copy took is read")
+            case "the worker dies before" | "the worker dies after" | "a word first":
+                await run_all_but(
+                    self.worker,
+                    self.wired.http,
+                    (ConsumerName.SHOP_ORDER_COPY,),
+                    self.clock[0],
+                    self.rng,
+                )
+                due = await self._due_now((ConsumerName.SHOP_ORDER_COPY,))
+                if due and on_the_way == "a word first":
+                    self.met.add("a word before its copy")
+                    return
+                for candidate in due:
+                    died = await crash_around_a_call(
+                        candidate,
+                        on_the_way == "the worker dies after",
+                        self.wired.http,
+                        self.wired.network,
+                        self.clock[0],
+                        self.rng,
+                    )
+                    if died:
+                        self.met.add("crash around shop_order_copy")
 
     async def _give_word(
         self, order_id: OrderId, word: Word, picks: random.Random
@@ -1940,10 +2041,19 @@ class CatalogFlow(RuleBasedStateMachine):
         await end_every_dispute(self.worker, self.wired.control, self.picks)
         self.clock[0] += TIME_TO_CONFIRM
         await self._settle()
+        for _ in range(3):  # what it asks again may wait for it once more
+            asked = await a_person_ends_what_is_left(
+                self.worker, self.clock[0], self.rng
+            )
+            if asked == 0:
+                break
+            self.met.add("a copy waited for a person")
+            await self._settle()
         self.clock[0] = next_night(self.clock[0])
         await self._settle()
         await self._check_now()
         await check_confirmations_ended(self.worker)
+        await check_copies_ended(self.worker)
         for connection in await connections(self.worker):
             shop = connection.shop_domain
             if self.shops[shop].installed:
@@ -1970,6 +2080,7 @@ class CatalogFlow(RuleBasedStateMachine):
         reached |= await storefronts_reached(self.worker)
         reached |= await takings_reached(self.worker)
         reached |= await confirmations_reached(self.worker)
+        reached |= await copies_reached(self.worker)
         return reached & set(MILESTONES)
 
 

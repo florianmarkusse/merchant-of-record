@@ -1,6 +1,7 @@
 # Selling inside the merchant's own shop
 
-Status: revised with the owner's answers of 30-Dec-2026, nothing here is built. It adds to
+Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
+shop (§4, `mor.order_copies`), but for `once_taken` and the pages. It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
 §1 and §8 (nothing is changed in the shop), §6 (one checkout host), §7 (every order from
 the shop's stock waits) and §12 (read-only).
@@ -107,19 +108,38 @@ One table: host, merchant, what it serves (`storefront` or `checkout`), and its 
 whether or not the copy was made, and nothing we owe or pay follows from the copy.
 
 ```
-order_paid ──▶ order_copy `asked` ──▶ create it in the shop ─┬─▶ `made`, the shop's number
-                                                             ├─▶ refused ─▶ `failed`, told to
-                                                             │              staff and merchant
-                                                             └─▶ no answer ─▶ the guard decides
-order cancelled or refunded ──▶ cancel the copy, its stock put back
+the order is made ─ same transaction ─▶ order_copy `asked` ─▶ create it in the shop
+   ├─ made ──────────▶ `made`, with the shop's number; what it sold is read again
+   ├─ too few left ──▶ `not_taken`; the order waits for the merchant's word
+   ├─ refused ───────▶ `failed`, for a person
+   └─ no answer ─────▶ the guard decides: sent again | sent again and any second one
+                       cancelled (`deduplicating`) | `needs_person`
+the order will not be sent ─▶ `not_wanted` where the shop has none, else `cancelling`
+                              ─▶ `cancelled`
 ```
 
+- **One copy per order and shop**, as a cart may hold goods of several shops of one
+  merchant. Only what a shop sold is in its copy. An order of the API has none.
+- **It is asked for in the transaction that makes the order**, so no answer of the merchant
+  comes before it.
+- **It is cancelled only when the order is never sent**: out of stock, timed out, or
+  cancelled before pickup. A later refund or return leaves it, and its stock, as they are:
+  the goods may be lost or kept. The merchant counts what comes back.
+- **Cancelling it puts back what it took**, except after "out of stock", where the merchant
+  just said that the goods are not there. The shop does both in one transaction, once.
+- **The merchant's word goes before the shop's count.** An order it confirms is sent also
+  where the shop had too few: its copy is then made without taking stock, so the shop has
+  every order that is sent, and the merchant is asked to correct its count.
+- **Turned on per shop** (`shop_order_setting`), and only with a key that may write
+  (`shop_connection.write_key`), sealed and apart from what reads. It goes when the shop
+  uninstalls, and no copy is asked for without it.
 - **What it says.** The merchant sells to us, and we sell to the buyer. So the copy is
   billed to us, its amounts are what the merchant receives, without the buyer's fees and
-  taxes, and it bears our order number with a link to the order on our platform.
+  taxes, and it bears our order number. The extension makes the link from it.
 - **It has the buyer's name and delivery address**, as its shipping address, so the
   merchant sees where its goods go and who asks about them.
-- **Its email address is ours, and it has no phone number.** The shop, and what else is
+- **Its email address is ours, and it has no phone number.** We send neither of the
+  buyer's, and the extension puts ours in. The shop, and what else is
   installed there, writes to an order's email address by itself: the buyer would get a
   second confirmation, from another seller and with another amount. Order emails come from
   us alone. The buyer's own contact details are on our platform, with the order.
@@ -130,10 +150,17 @@ order cancelled or refunded ──▶ cancel the copy, its stock put back
   own REST and it has no such guard, the operation is `compensable` (a second copy is
   cancelled) or `none` (a person looks). So on WooCommerce and Magento the extension makes
   the copy, also for a merchant that uses only our hosted storefront.
-- **Stock is never counted twice for sale.** Today a taking ends with the order's waiting.
-  Where a copy takes stock, the taking ends with the first read of that pool that began
-  after the copy was made. Until then both may count, which sells too few and never too
-  many. Where a copy only records, nothing changes from today.
+- **Stock is never counted twice for sale**, nor not at all. Without a copy that takes
+  stock, a taking ends with the order's waiting (S §7). With one it counts while the copy
+  is open, also once the merchant confirmed, and then until the pool's count is from a read
+  that began after the copy was made. That sells too few for a moment and never too many.
+  - No clock says which read that is. Each copy made or cancelled takes its shop's next
+    number (`shop_connection.copy_number`), under the connection's lock. A read notes the
+    number before it asks, and the count it brings keeps it (`stock_pool.counted_to`).
+  - What the copy sold is read again at once, and a comparison reads a product whose
+    count is older than a copy that took of it.
+  - A count that one of our own copies changed corrects nothing, so what the merchant said
+    it does not have stays held back (S §7).
 - **When the label is booked** is the merchant's setting:
   - `once_confirmed`, the default: the order waits for the merchant's word, as today.
   - `once_taken`: the label is booked as soon as the shop has taken the goods from its own
@@ -213,4 +240,4 @@ must include tax and duties (the EU, and Singapore for a seller registered for G
 ## 7. Order of the work
 
 The engine comes first, on the fake shop, then one adapter at a time. The steps are
-13a to 13h of `plan-storefront.md`.
+13a to 13i of `plan-storefront.md`.

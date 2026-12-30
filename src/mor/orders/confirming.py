@@ -22,8 +22,9 @@ from mor.catalog.entering import LockedEntry
 from mor.catalog.quantities import hold_back
 from mor.db.connect import Connection
 from mor.ids import ActorId, OrderId
-from mor.messaging.facts import OrderConfirmationConfirmedV1
+from mor.messaging.facts import OrderConfirmationConfirmedV1, OrderNotSentV1
 from mor.messaging.store import append_fact
+from mor.order_copies.flow import record_what_was_not_taken
 from mor.orders.confirmations import (
     Confirmation,
     decide,
@@ -90,6 +91,7 @@ async def confirm(
     await append_fact(
         conn, OrderConfirmationConfirmedV1(order_id=order.id), actor, now, rng
     )
+    await record_what_was_not_taken(conn, order, actor, now, rng)
     return Decided()
 
 
@@ -108,6 +110,8 @@ async def say_out_of_stock(
         return order
     await decide(conn, order, ConfirmationState.OUT_OF_STOCK, actor, now)
     await hold_back(conn, order.id, order.attempt_id, now)
+    not_sent = OrderNotSentV1(order_id=order.id)
+    await append_fact(conn, not_sent, actor, now, rng)
     await refund_unsent(conn, order, actor, now, rng)
     return Decided()
 
@@ -122,6 +126,8 @@ async def time_out(
     if confirmation.state != ConfirmationState.AWAITING_MERCHANT:
         return Stale()
     await decide(conn, order, ConfirmationState.TIMED_OUT, TIMER, now)
+    not_sent = OrderNotSentV1(order_id=order.id)
+    await append_fact(conn, not_sent, TIMER, now, rng)
     await refund_unsent(conn, order, TIMER, now, rng)
     return Applied()
 
@@ -172,6 +178,8 @@ async def cancel_order(
     if confirmation is not None:
         if confirmation.state == ConfirmationState.AWAITING_MERCHANT:
             await decide(conn, order, ConfirmationState.CANCELLED, actor, now)
+            not_sent = OrderNotSentV1(order_id=order.id)
+            await append_fact(conn, not_sent, actor, now, rng)
             await refund_unsent(conn, order, actor, now, rng)
             confirmation = await read_confirmation(conn, order_id)
             assert confirmation is not None, order_id

@@ -7,7 +7,7 @@ from datetime import datetime
 import httpx2
 
 from mor.config import Environment
-from mor.ids import ShopDomain, ShopProductId, ShopTopic
+from mor.ids import ShopDomain, ShopOrderId, ShopProductId, ShopTopic
 from mor.provider_accounts import require_allowed
 from mor.shops import bigcommerce, dev_client, magento, shopify, woocommerce
 from mor.shops.port import (
@@ -16,6 +16,10 @@ from mor.shops.port import (
     AccessResult,
     AdminFrame,
     BrandResult,
+    CancelCopyResult,
+    CopyRequest,
+    CreateCopyResult,
+    FindCopiesResult,
     OtherNotice,
     PageResult,
     ProductResult,
@@ -29,7 +33,7 @@ from mor.shops.port import (
     StaticProbeRequest,
     WebhookHeaders,
 )
-from mor.shops.records import OpenedShop, ShopApp, ShopPlatform
+from mor.shops.records import OpenedShop, OrderCopies, ShopApp, ShopPlatform
 
 
 async def ask_access(
@@ -167,6 +171,92 @@ async def read_page(
             return await woocommerce.read_page(
                 http, app, shop_domain, access_token, page
             )
+
+
+def order_copies(
+    platform: ShopPlatform, stored: OrderCopies | None
+) -> OrderCopies | None:
+    """What its shops do with an order of ours. None: we make none there. `stored` is
+    our app's, which the fake offers in each kind."""
+    match platform:
+        case ShopPlatform.FAKE:
+            return stored
+        case ShopPlatform.SHOPIFY:
+            return None  # its API terms forbid it (docs/design-storefront.md §7)
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
+            return None  # not built yet
+
+
+async def create_copy(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    request: CopyRequest,
+) -> CreateCopyResult:
+    require_allowed(environment, app.kind, f"shop app {app.name}")
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return await dev_client.create_copy(
+                http, app, shop_domain, write_key, request
+            )
+        case (
+            ShopPlatform.SHOPIFY
+            | ShopPlatform.BIGCOMMERCE
+            | ShopPlatform.MAGENTO
+            | ShopPlatform.WOOCOMMERCE
+        ):
+            raise AssertionError(f"{app.platform} takes no orders from us")
+
+
+async def cancel_copy(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    shop_order_id: ShopOrderId,
+    *,
+    put_back: bool,
+) -> CancelCopyResult:
+    """Sent twice it is cancelled once. `put_back`: what it took is there again."""
+    require_allowed(environment, app.kind, f"shop app {app.name}")
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return await dev_client.cancel_copy(
+                http, app, shop_domain, write_key, shop_order_id, put_back=put_back
+            )
+        case (
+            ShopPlatform.SHOPIFY
+            | ShopPlatform.BIGCOMMERCE
+            | ShopPlatform.MAGENTO
+            | ShopPlatform.WOOCOMMERCE
+        ):
+            raise AssertionError(f"{app.platform} takes no orders from us")
+
+
+async def find_copies(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    reference: str,
+) -> FindCopiesResult:
+    require_allowed(environment, app.kind, f"shop app {app.name}")
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return await dev_client.find_copies(
+                http, app, shop_domain, write_key, reference
+            )
+        case (
+            ShopPlatform.SHOPIFY
+            | ShopPlatform.BIGCOMMERCE
+            | ShopPlatform.MAGENTO
+            | ShopPlatform.WOOCOMMERCE
+        ):
+            raise AssertionError(f"{app.platform} takes no orders from us")
 
 
 def image_origins() -> tuple[str, ...]:
