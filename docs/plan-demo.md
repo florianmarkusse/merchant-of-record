@@ -56,17 +56,17 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: finish step 2** (laptop-side `backup-setup` + end-to-end checkout check on
-`https://sandbox.bordertabby.com`), then **step 4** (connect and verify WooCommerce).
+**Next: step 4** (connect and verify the WooCommerce demo on `woo.demo.bordertabby.com`
+and `woo-demo.sandbox.bordertabby.com`).
 
-Step 2 is live on VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM): `HOST` and `HOST_IPV6`
-are set in `deploy/deploy.py` (and `enroll-staff` fixed to pass `enroll` to `mor.staff`),
-`bootstrap`, `SECRET_KEYS`, `cert` (6-domain Let's Encrypt cert), `migrate`, `load-markets`,
-`seed`, `probe`, and `enroll-staff` (`florian.markusse@bordertabby.com` and
-`alex.bui@bordertabby.com`) all succeeded, and `https://sandbox.bordertabby.com/healthz`
-answers 200. Remaining for step 2: run `uv run python deploy/deploy.py backup-setup` from
-the main checkout, commit `deploy/backup-*.pub`, run `deploy.py config`, verify a backup
-runs/pulls, and verify an end-to-end checkout on `https://sandbox.bordertabby.com`.
+Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
+`https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
+`enroll-staff` fixed to pass `enroll` to `mor.staff`), with PostgreSQL 18 migrated (main +
+fakes), market data loaded, fake vendors seeded, 6-domain Let's Encrypt TLS, staff
+enrolled (`florian.markusse@bordertabby.com`, `alex.bui@bordertabby.com`) with live OVH
+SMTP + TOTP sign-in verified, encrypted backups created and pulled to the laptop
+(`deploy.py status` all green), and an end-to-end checkout verified on
+`https://sandbox.bordertabby.com`.
 
 Steps 3a and 3b are done: `deploy/demo_shops/` (README there) runs WooCommerce, Magento 2
 (Mage-OS 4.2.0, which needs no Adobe account) and the landing page behind nginx in Docker
@@ -112,6 +112,8 @@ Tier: heavy — first server deploy, `deploy-kit` setup, nginx/TLS, systemd unit
   `SECRET_KEYS`, migrate (including fakes), load market data, seed fake PSP/carrier/duty/
   bank/rail accounts, enroll the first staff person, and verify an end-to-end checkout on
   `https://sandbox.bordertabby.com`.
+
+Done.
 
 ### 3a. Demo shops stack, built and proven on the laptop
 
