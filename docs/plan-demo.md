@@ -56,8 +56,8 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: step 4** (connect and verify the WooCommerce demo on `woo.demo.bordertabby.com`
-and `woo-demo.sandbox.bordertabby.com`).
+**Next: step 5** (connect and verify the Magento 2 demo on `magento.demo.bordertabby.com`
+and `magento-demo.sandbox.bordertabby.com`).
 
 Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
 `https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
@@ -74,6 +74,17 @@ Compose on VPS 2 (`159.195.146.90`, Debian 13, 8 GB RAM) with SSH hardening, ufw
 Encrypt TLS for `demo.bordertabby.com`, `woo.demo.bordertabby.com`, and
 `magento.demo.bordertabby.com` (all answering 200 over HTTPS), and a daily
 `demo-shops-cert.timer` with Telegram `OnFailure=` alerts.
+
+Step 4 is done: `woocommerce` app registered and `woo.demo.bordertabby.com` connected
+(`Pasar Threads`, `mer_01a2ce0b588f7abfa2c73740d8547d0c`, `ship-from` VN, default origin
+VN + maker + boxes, approved with slug `woo-demo`, 4 products / 19 variants synced and
+classified, `https://woo-demo.sandbox.bordertabby.com` live). Configured
+`bordertabby_selling_key` and `bordertabby_write_key` in WooCommerce and enabled
+`once_taken` order copies. Verified end-to-end across VPS 1 and VPS 2: catalog sync,
+hosted storefront checkout (SG), in-shop "Buy from abroad" checkout (TH DDP), order copy
+creation (`orders@bordertabby.com`, merchant totals, stock deduction, automatic label
+booking), cancellation + stock restoration, and merchant sign-in at
+`https://sandbox.bordertabby.com/merchant/` (`florian.markusse@bordertabby.com`).
 
 Step 6 waits on opening a BigCommerce sandbox/trial store.
 
@@ -150,6 +161,8 @@ Tier: standard — live verification of CLI onboarding, catalog sync, hosted sto
   checkout, in-shop "Buy from abroad" checkout, order copy + stock deduction + cancellation,
   and merchant sign-in at `https://sandbox.bordertabby.com/merchant/`.
 - Fix any real-world bugs found (with tests that fail first).
+
+Done.
 
 ### 5. Connect and verify the Magento 2 demo
 
