@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_all
 
 from mor.audit import Actor
 from mor.db.connect import Connection
@@ -31,7 +31,6 @@ _OUR_CODE = re.compile(r"^[0-9]{6,10}$")
 @dataclass(frozen=True, kw_only=True)
 class SkuClassification:
     id: SkuClassificationId
-    merchant_id: MerchantId
     merchant_sku: MerchantSku
     hs_code: HsCode
     created_at: datetime
@@ -115,53 +114,35 @@ async def _add(
     return classification_id
 
 
-_CLASSIFICATION_COLUMNS = """
-id, merchant_id, merchant_sku, hs_code, created_at, actor_id
-"""
-
-
-@dataclass(frozen=True, kw_only=True)
-class _NewestRow:
-    id: SkuClassificationId
-    merchant_id: MerchantId
-    merchant_sku: MerchantSku
-    hs_code: HsCode | None  # None: withdrawn
-    created_at: datetime
-    actor_id: ActorId
-
-
-def _in_force(rows: list[_NewestRow]) -> dict[MerchantSku, SkuClassification]:
-    found: dict[MerchantSku, SkuClassification] = {}
-    for row in rows:
-        if row.hs_code is None:
-            continue
-        found[row.merchant_sku] = SkuClassification(
-            id=row.id,
-            merchant_id=row.merchant_id,
-            merchant_sku=row.merchant_sku,
-            hs_code=row.hs_code,
-            created_at=row.created_at,
-            actor_id=row.actor_id,
-        )
-    return found
+def _by_sku(found: list[SkuClassification]) -> dict[MerchantSku, SkuClassification]:
+    codes: dict[MerchantSku, SkuClassification] = {}
+    for classification in found:
+        codes[classification.merchant_sku] = classification
+    return codes
 
 
 async def classifications_in_force(
     conn: Connection, merchant_id: MerchantId
 ) -> dict[MerchantSku, SkuClassification]:
-    """The code in force for each SKU of the merchant we classified."""
-    async with conn.cursor(row_factory=class_row(_NewestRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT DISTINCT ON (merchant_sku)
-                   {_CLASSIFICATION_COLUMNS}
-            FROM sku_classification
-            WHERE merchant_id = %(merchant_id)s
-            ORDER BY merchant_sku, number DESC
+    """The code in force for each SKU of the merchant we classified. A withdrawn SKU
+    has none: its newest row is chosen before the rows without a code are left out."""
+    return _by_sku(
+        await fetch_all(
+            conn,
+            """
+            SELECT n.id, n.merchant_sku, n.hs_code, n.created_at, n.actor_id
+            FROM (SELECT DISTINCT ON (merchant_sku)
+                         id, merchant_sku, hs_code, created_at, actor_id
+                  FROM sku_classification
+                  WHERE merchant_id = %(merchant_id)s
+                  ORDER BY merchant_sku, number DESC) n
+            WHERE n.hs_code IS NOT NULL
+            ORDER BY n.merchant_sku
             """,
             {"merchant_id": merchant_id},
+            SkuClassification,
         )
-        return _in_force(await cur.fetchall())
+    )
 
 
 async def classifications_of(
@@ -169,15 +150,20 @@ async def classifications_of(
 ) -> dict[MerchantSku, SkuClassification]:
     """The code in force for each of these SKUs we classified; a SKU we
     did not is missing from the answer."""
-    async with conn.cursor(row_factory=class_row(_NewestRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT DISTINCT ON (merchant_sku)
-                   {_CLASSIFICATION_COLUMNS}
-            FROM sku_classification
-            WHERE merchant_id = %(merchant_id)s AND merchant_sku = ANY(%(skus)s)
-            ORDER BY merchant_sku, number DESC
+    return _by_sku(
+        await fetch_all(
+            conn,
+            """
+            SELECT n.id, n.merchant_sku, n.hs_code, n.created_at, n.actor_id
+            FROM (SELECT DISTINCT ON (merchant_sku)
+                         id, merchant_sku, hs_code, created_at, actor_id
+                  FROM sku_classification
+                  WHERE merchant_id = %(merchant_id)s AND merchant_sku = ANY(%(skus)s)
+                  ORDER BY merchant_sku, number DESC) n
+            WHERE n.hs_code IS NOT NULL
+            ORDER BY n.merchant_sku
             """,
             {"merchant_id": merchant_id, "skus": skus},
+            SkuClassification,
         )
-        return _in_force(await cur.fetchall())
+    )

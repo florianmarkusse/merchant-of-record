@@ -17,14 +17,11 @@ from conventions_core.json_utils import get_nested_safe, loads
 from postgresql_kit.connection import Connect, transaction
 
 from mor.audit import Actor, ActorKind
-from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment
 from mor.db.connect import connect
 from mor.emails import into_mailbox
 from mor.ids import (
     ActorId,
-    CarrierCode,
     CountryCode,
     GoodsCategory,
     HsCode,
@@ -37,15 +34,14 @@ from mor.merchants.records import KeyEnv, Merchant
 from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_api_key, create_merchant, revoke_api_key
 from mor.messaging.worker import drain_once
-from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import merchant_public_id
 from mor.web.main import make_app
 from tests.helpers import (
     ENV,
     KEYS,
     NO_HTTP,
-    VENDOR_TIMEOUT,
     count_rows,
+    fake_carrier,
     settings_at,
     wire,
 )
@@ -631,18 +627,7 @@ def test_an_estimate_is_refused_with_the_reason(
 
 async def _add_carrier(url: str, rng: random.Random) -> None:
     async with await connect(url) as conn, transaction(conn):
-        await create_carrier_account(
-            conn,
-            CarrierCode("carrier"),
-            CarrierProvider.FAKE,
-            ProviderAccountKind.FAKE,
-            "http://mor/_fake/carrier/keyed/acct",
-            VENDOR_TIMEOUT,
-            timedelta(hours=24),
-            PriceExpiry.CARRIER_FIRST,
-            NOW,
-            rng,
-        )
+        await fake_carrier(conn, NOW, rng)
 
 
 def test_a_live_price_is_fetched_once_while_the_merchant_waits(

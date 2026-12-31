@@ -76,6 +76,7 @@ from mor.markets.records import (
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.quote.groups import PartKind
+from mor.quote.levels import groups_of
 
 
 FUEL = "fuel"  # the surcharges.csv name of a card's fuel row
@@ -129,7 +130,6 @@ class NotOffered:
 @dataclass(frozen=True)
 class FromCard:
     card: RateCard
-    zone: CardZone
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -137,7 +137,6 @@ class FromCarrier:
     """A price the carrier gave, as we hold it."""
 
     lookup_id: ShippingPriceLookupId
-    finished_at: datetime
     usable_until: datetime
     carrier_total: Money
     own: OwnPrice | None  # our card's price when the carrier answered
@@ -148,7 +147,6 @@ class Offer:
     route: ShippingRoute
     service: Service
     priced_by: FromCard | FromCarrier
-    chargeable_kg: Fraction
     billed_kg: Fraction
     # Freight, the surcharges that always apply, and fuel: what customs
     # counts as the freight.
@@ -224,10 +222,7 @@ def offers(
 def routes_to(market: MarketSet, destination: CountryCode) -> list[ShippingRoute]:
     """The routes whose place is the destination or a group it is in, one
     per service (the country's own row before a group's), by key."""
-    groups: set[GroupCode] = set()
-    for group in market.groups:
-        if destination in group.members:
-            groups.add(group.code)
+    groups = groups_of(market, destination)
     chosen: dict[ServiceCode, ShippingRoute] = {}
     for route in market.routes:
         if route.scope.country == destination:
@@ -248,7 +243,7 @@ def routes_from(
     could not carry them (docs/design-shipments.md §4)."""
     leaving: list[ShippingRoute] = []
     for route in routes_to(market, destination):
-        if _service(market, route.service).origin == origin:
+        if service_of(market, route.service).origin == origin:
             leaving.append(route)
     return leaving
 
@@ -354,7 +349,7 @@ def _offer(
     code = route_key(route)
     assert route.rate_card is not None, "an own_table route names its card"
     card = _card(market, route.rate_card)
-    service = _service(market, card.service)
+    service = service_of(market, card.service)
     if service.status not in USABLE_STATUSES:
         return NotOffered(
             code, NotOfferedReason.SERVICE_NOT_CONFIRMED, service.status.value
@@ -388,11 +383,7 @@ def _offer(
         )
     freight = convert_minor(market, Money(rate.amount_minor, card.currency), currency)
     if isinstance(freight, FxMissing):
-        return NotOffered(
-            code,
-            NotOfferedReason.FX_MISSING,
-            f"{card.currency.value} to {currency.value}",
-        )
+        return _no_rate(code, freight)
     how = f"zone {zone.zone}, {_kg(rate.weight_kg)} kg"
     if chargeable > Fraction(parcel.weight_g, GRAMS_PER_KG):
         how += f" (volumetric {_kg(chargeable)} kg)"
@@ -422,10 +413,8 @@ def _offer(
         if row.basis == SurchargeBasis.PERCENT_OF_DUTIES:
             duty_paid_rows.append(row)  # needs the duties: priced with them
             continue
-        unusable = _unusable(row)
-        if unusable is not None:
-            return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, unusable)
         priced = _surcharge_exact(
+            code,
             market,
             row,
             rate.weight_kg,
@@ -435,15 +424,8 @@ def _offer(
             currency,
             Fraction(0),
         )
-        if isinstance(priced, FxMissing):
-            return NotOffered(
-                code,
-                NotOfferedReason.FX_MISSING,
-                f"{row.currency.value} to {currency.value}",
-            )
-        if priced is None:
-            detail = f"{row.name} has no amount (surcharges.csv line {row.line_no})"
-            return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, detail)
+        if isinstance(priced, NotOffered):
+            return priced
         parts.append(
             ShipPart(
                 kind=PartKind.SURCHARGE,
@@ -478,8 +460,7 @@ def _offer(
     return Offer(
         route=route,
         service=service,
-        priced_by=FromCard(card, zone),
-        chargeable_kg=chargeable,
+        priced_by=FromCard(card),
         billed_kg=rate.weight_kg,
         parts=tuple(parts),
         duty_paid_rows=tuple(duty_paid_rows),
@@ -503,7 +484,7 @@ def _live_offer(
     categories it carries, its maximum weight), so a carrier is never asked
     for a parcel we would not send; then the price we hold."""
     code = route_key(route)
-    service = _service(market, route.service)
+    service = service_of(market, route.service)
     if service.status not in USABLE_STATUSES:
         return NotOffered(
             code, NotOfferedReason.SERVICE_NOT_CONFIRMED, service.status.value
@@ -558,11 +539,7 @@ def _from_carrier(
             market, Money(part.amount_minor, carrier_currency), currency
         )
         if isinstance(exact, FxMissing):
-            return NotOffered(
-                code,
-                NotOfferedReason.FX_MISSING,
-                f"{carrier_currency.value} to {currency.value}",
-            )
+            return _no_rate(code, exact)
         match part.kind:
             case PricePartKind.FREIGHT:
                 kind = PartKind.FREIGHT
@@ -596,12 +573,10 @@ def _from_carrier(
         service=service,
         priced_by=FromCarrier(
             lookup_id=latest.id,
-            finished_at=latest.finished_at,
             usable_until=latest.usable_until,
             carrier_total=latest.price.total,
             own=latest.price.own,
         ),
-        chargeable_kg=chargeable,
         billed_kg=chargeable,
         parts=tuple(parts),
         duty_paid_rows=tuple(duty_paid_rows),
@@ -629,10 +604,8 @@ def duty_paid_parts(
         if part.kind == PartKind.FREIGHT:
             freight += part.exact
     for row in offer.duty_paid_rows:
-        unusable = _unusable(row)
-        if unusable is not None:
-            return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, unusable)
         priced = _surcharge_exact(
+            code,
             market,
             row,
             offer.billed_kg,
@@ -642,15 +615,8 @@ def duty_paid_parts(
             currency,
             at_border_exact,
         )
-        if isinstance(priced, FxMissing):
-            return NotOffered(
-                code,
-                NotOfferedReason.FX_MISSING,
-                f"{row.currency.value} to {currency.value}",
-            )
-        if priced is None:
-            detail = f"{row.name} has no amount (surcharges.csv line {row.line_no})"
-            return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, detail)
+        if isinstance(priced, NotOffered):
+            return priced
         parts.append(
             ShipPart(
                 kind=PartKind.DUTY_PAID_FEE,
@@ -729,6 +695,11 @@ def _fuel_rate(card: RateCard, row: Surcharge | None) -> Fraction | NotOffered:
     return row.rate
 
 
+def _no_rate(code: str, missing: FxMissing) -> NotOffered:
+    detail = f"{missing.base.value} to {missing.quote.value}"
+    return NotOffered(code, NotOfferedReason.FX_MISSING, detail)
+
+
 def _unusable(row: Surcharge) -> str | None:
     if row.status not in USABLE_STATUSES:
         return f"{row.name} is {row.status.value} (surcharges.csv line {row.line_no})"
@@ -746,6 +717,7 @@ class _Taken:
 
 
 def _surcharge_exact(
+    code: str,
     market: MarketSet,
     row: Surcharge,
     billed_kg: Fraction,
@@ -754,16 +726,21 @@ def _surcharge_exact(
     goods: Fraction,
     currency: Currency,
     at_border: Fraction,
-) -> _Taken | None | FxMissing:
+) -> _Taken | NotOffered:
     """A surcharge in the quote currency's minor units, with how it was
-    taken; None when the row lacks the number its basis needs."""
+    taken, or why the route `code` cannot be offered with it."""
+    unusable = _unusable(row)
+    if unusable is not None:
+        return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, unusable)
+    detail = f"{row.name} has no amount (surcharges.csv line {row.line_no})"
+    no_amount = NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, detail)
     amount: Fraction | None = None
     if row.amount_minor is not None:
         converted = convert_minor(
             market, Money(row.amount_minor, row.currency), currency
         )
         if isinstance(converted, FxMissing):
-            return converted
+            return _no_rate(code, converted)
         amount = converted
     minimum: Fraction | None = None
     if row.min_amount_minor is not None:
@@ -771,36 +748,36 @@ def _surcharge_exact(
             market, Money(row.min_amount_minor, row.currency), currency
         )
         if isinstance(converted, FxMissing):
-            return converted
+            return _no_rate(code, converted)
         minimum = converted
     match row.basis:
         case SurchargeBasis.PER_SHIPMENT | SurchargeBasis.PER_PIECE:
             if amount is None:
-                return None
+                return no_amount
             return _Taken(amount, row.basis.value.replace("_", " "))
         case SurchargeBasis.PER_KG:
             if amount is None:
-                return None
+                return no_amount
             return _at_least(amount * billed_kg, minimum, f"{_kg(billed_kg)} kg")
         case SurchargeBasis.PER_LINE:
             if amount is None:
-                return None
+                return no_amount
             return _Taken(amount * line_count, f"{line_count} line(s)")
         case SurchargeBasis.PERCENT_OF_FREIGHT:
             if row.rate is None:
-                return None
+                return no_amount
             return _at_least(
                 freight * row.rate, minimum, f"{percent_text(row.rate)} of freight"
             )
         case SurchargeBasis.PERCENT_OF_VALUE:
             if row.rate is None:
-                return None
+                return no_amount
             return _at_least(
                 goods * row.rate, minimum, f"{percent_text(row.rate)} of value"
             )
         case SurchargeBasis.PERCENT_OF_DUTIES:
             if row.rate is None:
-                return None
+                return no_amount
             taken = f"{percent_text(row.rate)} of duties and taxes"
             return _at_least(at_border * row.rate, minimum, taken)
 
@@ -843,11 +820,11 @@ def _card(market: MarketSet, code: RateCardCode) -> RateCard:
     raise AssertionError(f"route to unknown card {code}: the loader checks this")
 
 
-def _service(market: MarketSet, code: ServiceCode) -> Service:
+def service_of(market: MarketSet, code: ServiceCode) -> Service:
     for service in market.services:
         if service.code == code:
             return service
-    raise AssertionError(f"card of unknown service {code}: the loader checks this")
+    raise AssertionError(f"unknown service {code}: the loader checks this")
 
 
 def _zone(
@@ -894,12 +871,9 @@ def _in_places(
     destination: CountryCode,
     places: tuple[CountryCode | GroupCode, ...],
 ) -> bool:
-    if destination in places:
-        return True
-    for group in market.groups:
-        if group.code in places and destination in group.members:
-            return True
-    return False
+    return destination in places or not groups_of(market, destination).isdisjoint(
+        places
+    )
 
 
 def _kg(value: Fraction) -> str:

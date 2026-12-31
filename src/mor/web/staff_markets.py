@@ -87,7 +87,7 @@ from mor.quote.build import (
     build_quote,
 )
 from mor.quote.inputs import held_prices
-from mor.quote.shipping import price_question, routes_to
+from mor.quote.shipping import price_question, routes_to, service_of
 from mor.tax.explain import Explained, OrderCheck, explain
 from mor.tax.line_rates import (
     RateNeeded,
@@ -504,9 +504,8 @@ async def ask_carrier(
         for route in routes_to(market, country):
             if route.source != PriceSource.CARRIER_API or route.service != form.service:
                 continue
-            for service in market.services:
-                if service.code == route.service:
-                    question = price_question(service, country, parcel)
+            service = service_of(market, route.service)
+            question = price_question(service, country, parcel)
         if question is None:
             return Response(
                 f"{form.service} is not priced live into {country}", status_code=409

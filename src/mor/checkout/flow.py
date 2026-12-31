@@ -105,7 +105,7 @@ from mor.quote.inputs import (
     held_prices,
     still_open,
 )
-from mor.quote.refusals import Refusal, offered_in, refusal_of
+from mor.quote.refusals import Refusal, no_account, offered_in, refusal_of
 
 
 QUOTE_VALID_FOR = timedelta(minutes=30)  # answered 19-Nov-2026
@@ -124,14 +124,8 @@ LIVE_STATES = (
 
 
 @dataclass(frozen=True)
-class Quoted:
-    quote_id: QuoteId
-
-
-@dataclass(frozen=True)
-class Refused:
-    quote_id: QuoteId
-    code: str
+class Decided:
+    """The session has its quote, or the refusal of one."""
 
 
 @dataclass(frozen=True)
@@ -139,7 +133,7 @@ class Waiting:
     pass
 
 
-type Attempt = Quoted | Refused | Waiting
+type Attempt = Decided | Waiting
 
 
 @dataclass(frozen=True)
@@ -201,10 +195,9 @@ async def _refuse(
     address_id: CheckoutAddressId,
     load_id: MarketLoadId,
     refusal: Refusal,
-    actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> Refused:
+) -> Decided:
     quote_id = QuoteId(new_uuid7(now, rng))
     await store_refused(
         conn,
@@ -224,11 +217,11 @@ async def _refuse(
         QuoteRefusedV1(
             checkout_session_id=session.id, quote_id=quote_id, code=refusal.code
         ),
-        actor,
+        FLOW,
         now,
         rng,
     )
-    return Refused(quote_id, refusal.code)
+    return Decided()
 
 
 async def _wait(
@@ -283,7 +276,6 @@ async def _attempt(
     address_id: CheckoutAddressId,
     country: CountryCode,
     environment: Environment,
-    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Attempt:
@@ -308,68 +300,42 @@ async def _attempt(
         match result:
             case Quote():
                 offered = offered_in(result, environment)
-                if isinstance(offered, Refusal):
-                    return await _refuse(
-                        conn,
-                        session,
-                        address_id,
-                        loaded.load_id,
+                if not isinstance(offered, Refusal):
+                    answered: list[DutyLookupId] = []
+                    for lookup in lookups.values():
+                        if lookup.state == LookupState.ANSWERED:
+                            answered.append(lookup.id)
+                    quote_id = QuoteId(new_uuid7(now, rng))
+                    made = stored_from(
                         offered,
-                        actor,
-                        now,
-                        rng,
-                    )
-                answered: list[DutyLookupId] = []
-                for lookup in lookups.values():
-                    if lookup.state == LookupState.ANSWERED:
-                        answered.append(lookup.id)
-                quote_id = QuoteId(new_uuid7(now, rng))
-                made = stored_from(
-                    offered,
-                    quote_id,
-                    session.id,
-                    address_id,
-                    loaded.load_id,
-                    now,
-                    now + QUOTE_VALID_FOR,
-                    _inputs(offered, answered),
-                )
-                await store_made(conn, made)
-                await set_session_state(
-                    conn, session, SessionState.QUOTED, address_id, quote_id
-                )
-                await append_fact(
-                    conn,
-                    QuoteMadeV1(checkout_session_id=session.id, quote_id=quote_id),
-                    actor,
-                    now,
-                    rng,
-                )
-                return Quoted(quote_id)
-            case InputsMissing():
-                asked = await ask_missing(conn, result, actor, now, rng)
-                if not isinstance(asked, Asked):
-                    refusal = Refusal(
-                        code="pricing_unavailable",
-                        message=(
-                            f"pricing through {account_name(asked)} is not set up here"
-                        ),
-                        param=None,
-                        ours=True,
-                    )
-                    return await _refuse(
-                        conn,
-                        session,
+                        quote_id,
+                        session.id,
                         address_id,
                         loaded.load_id,
-                        refusal,
-                        actor,
+                        now,
+                        now + QUOTE_VALID_FOR,
+                        _inputs(offered, answered),
+                    )
+                    await store_made(conn, made)
+                    await set_session_state(
+                        conn, session, SessionState.QUOTED, address_id, quote_id
+                    )
+                    await append_fact(
+                        conn,
+                        QuoteMadeV1(checkout_session_id=session.id, quote_id=quote_id),
+                        FLOW,
                         now,
                         rng,
                     )
-                if await still_open(conn, asked):
-                    return await _wait(conn, session, address_id, asked)
-                # One finished meanwhile: build again with it.
+                    return Decided()
+                refusal = offered
+            case InputsMissing():
+                asked = await ask_missing(conn, result, FLOW, now, rng)
+                if isinstance(asked, Asked):
+                    if await still_open(conn, asked):
+                        return await _wait(conn, session, address_id, asked)
+                    continue  # One finished meanwhile: build again with it.
+                refusal = no_account(account_name(asked))
             case (
                 CountryClosed()
                 | NoCurrency()
@@ -379,22 +345,16 @@ async def _attempt(
                 | LineRateRefused()
                 | NoServiceForLane()
             ):
-                return await _refuse(
-                    conn,
-                    session,
-                    address_id,
-                    loaded.load_id,
-                    refusal_of(result, country),
-                    actor,
-                    now,
-                    rng,
-                )
+                refusal = refusal_of(result, country)
+        return await _refuse(
+            conn, session, address_id, loaded.load_id, refusal, now, rng
+        )
     # Lookups kept finishing under this step: let the worker build again.
     await set_session_state(conn, session, SessionState.QUOTING, address_id, None)
     await append_fact(
         conn,
         QuoteInputsArrivedV1(checkout_session_id=session.id, address_id=address_id),
-        actor,
+        FLOW,
         now,
         rng,
     )
@@ -432,7 +392,7 @@ async def submit_address(
         return TooManyAddresses()
     address_id = await add_address(conn, session, address, now, rng)
     attempt = await _attempt(
-        conn, session, address_id, address.country, environment, FLOW, now, rng
+        conn, session, address_id, address.country, environment, now, rng
     )
     if isinstance(attempt, Waiting):
         await append_fact(
@@ -467,7 +427,7 @@ async def refresh_quote(
         return NotRefreshable()
     address = await read_address(conn, session.address_id)
     return await _attempt(
-        conn, session, session.address_id, address.country, environment, FLOW, now, rng
+        conn, session, session.address_id, address.country, environment, now, rng
     )
 
 
@@ -560,8 +520,18 @@ async def build_waiting(
     ):
         return Stale()
     address = await read_address(conn, address_id)
-    await _attempt(
-        conn, session, address_id, address.country, environment, FLOW, now, rng
+    await _attempt(conn, session, address_id, address.country, environment, now, rng)
+    return Applied()
+
+
+async def _expire(
+    conn: Connection, session: LockedSession, now: datetime, rng: random.Random
+) -> ConsumerOutcome:
+    await set_session_state(
+        conn, session, SessionState.EXPIRED, session.address_id, session.quote_id
+    )
+    await append_fact(
+        conn, CheckoutSessionExpiredV1(checkout_session_id=session.id), FLOW, now, rng
     )
     return Applied()
 
@@ -582,13 +552,7 @@ async def expire_session(
         # Delivered early (a clock behind): try again at the time.
         await append_fact(conn, due, FLOW, now, rng, deliver_at=session.expires_at)
         return Stale()
-    await set_session_state(
-        conn, session, SessionState.EXPIRED, session.address_id, session.quote_id
-    )
-    await append_fact(
-        conn, CheckoutSessionExpiredV1(checkout_session_id=session.id), FLOW, now, rng
-    )
-    return Applied()
+    return await _expire(conn, session, now, rng)
 
 
 async def end_payment(
@@ -618,17 +582,7 @@ async def end_payment(
     if newest != ended:
         return Stale()
     if now >= session.expires_at:
-        await set_session_state(
-            conn, session, SessionState.EXPIRED, session.address_id, session.quote_id
-        )
-        await append_fact(
-            conn,
-            CheckoutSessionExpiredV1(checkout_session_id=session.id),
-            FLOW,
-            now,
-            rng,
-        )
-        return Applied()
+        return await _expire(conn, session, now, rng)
     await set_session_state(
         conn, session, SessionState.QUOTED, session.address_id, session.quote_id
     )

@@ -7,7 +7,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
-from psycopg.rows import class_row
+from postgresql_kit.rows import maybe_value
 
 from mor.audit import Actor
 from mor.carriers.prices import NoCarrierAccount, read_price, request_shipping_price
@@ -19,7 +19,7 @@ from mor.duties.records import LookupState, VendorLookup
 from mor.ids import CountryCode, DutyLookupId, ShippingPriceLookupId
 from mor.markets.records import DutyMode, MarketSet, PriceSource
 from mor.quote.build import InputsMissing, QuoteRequest
-from mor.quote.shipping import price_question, routes_from
+from mor.quote.shipping import price_question, routes_from, service_of
 from mor.tax.line_rates import duty_source_for
 
 
@@ -36,10 +36,9 @@ async def held_prices(
     for route in routes_from(market, origin, destination):
         if route.source != PriceSource.CARRIER_API:
             continue
-        for service in market.services:
-            if service.code == route.service:
-                question = price_question(service, destination, parcel)
-                prices[question] = await read_price(conn, question)
+        service = service_of(market, route.service)
+        question = price_question(service, destination, parcel)
+        prices[question] = await read_price(conn, question)
     return prices
 
 
@@ -113,16 +112,6 @@ async def ask_missing(
     return Asked(tuple(duty_lookups), tuple(price_lookups))
 
 
-@dataclass(frozen=True)
-class _DutyStateRow:
-    state: LookupState
-
-
-@dataclass(frozen=True)
-class _PriceStateRow:
-    state: PriceState
-
-
 async def still_open(conn: Connection, asked: Asked) -> bool:
     """Whether every lookup is still being asked, holding a share lock on
     each until the caller commits. A lookup finishes under its own row lock
@@ -131,22 +120,22 @@ async def still_open(conn: Connection, asked: Asked) -> bool:
     that commit is told when it does. False: one finished meanwhile, so
     build again instead of waiting."""
     for lookup_id in asked.duty_lookups:
-        async with conn.cursor(row_factory=class_row(_DutyStateRow)) as cur:
-            await cur.execute(
-                "SELECT state FROM duty_lookup WHERE id = %(lookup_id)s FOR SHARE",
-                {"lookup_id": lookup_id},
-            )
-            duty = await cur.fetchone()
-        if duty is None or duty.state != LookupState.REQUESTED:
+        duty = await maybe_value(
+            conn,
+            "SELECT state FROM duty_lookup WHERE id = %(lookup_id)s FOR SHARE",
+            {"lookup_id": lookup_id},
+            LookupState,
+        )
+        if duty != LookupState.REQUESTED:
             return False
     for lookup_id in asked.price_lookups:
-        async with conn.cursor(row_factory=class_row(_PriceStateRow)) as cur:
-            await cur.execute(
-                "SELECT state FROM shipping_price_lookup WHERE id = %(lookup_id)s"
-                " FOR SHARE",
-                {"lookup_id": lookup_id},
-            )
-            price = await cur.fetchone()
-        if price is None or price.state != PriceState.REQUESTED:
+        price = await maybe_value(
+            conn,
+            "SELECT state FROM shipping_price_lookup WHERE id = %(lookup_id)s"
+            " FOR SHARE",
+            {"lookup_id": lookup_id},
+            PriceState,
+        )
+        if price != PriceState.REQUESTED:
             return False
     return True

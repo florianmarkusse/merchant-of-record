@@ -70,7 +70,7 @@ def test_a_bulky_box_is_billed_by_volume_at_the_next_weight_break() -> None:
     offer = _express(
         quote_market(), Parcel(weight_g=400, length_mm=300, width_mm=250, height_mm=100)
     )
-    assert offer.chargeable_kg == Fraction(3, 2) and offer.billed_kg == 2
+    assert offer.billed_kg == 2
     assert _part(offer, PartKind.FREIGHT) == 4500
 
 

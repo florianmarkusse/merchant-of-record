@@ -75,7 +75,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "checkout/flow.py::submit_address": "flow/test_quote_flow_fuzz.py",
         "checkout/flow.py::notify_waiting": "flow/test_quote_flow_fuzz.py",
         "checkout/flow.py::expire_session": "flow/test_order_flow_fuzz.py",
-        "checkout/flow.py::end_payment": "flow/test_payment_flow_fuzz.py",
+        "checkout/flow.py::_expire": "flow/test_payment_flow_fuzz.py",
         "checkout/sessions.py::create_session": "flow/test_quote_flow_fuzz.py",
         "duties/lookups.py::request_duty_rate": "flow/test_duty_lookup_fuzz.py",
         "duties/lookups.py::complete_ask": "flow/test_duty_lookup_fuzz.py",

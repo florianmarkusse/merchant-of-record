@@ -5,7 +5,7 @@ then charges every part the carrier gave, and keeps the duty-paid fee,
 the categories and the weight limit our own."""
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from mor.carriers.records import (
     FinishedLookup,
@@ -38,12 +38,14 @@ from mor.quote.build import (
     build_quote,
 )
 from mor.quote.shipping import NotOffered, NotOfferedReason
-from tests.quote.fixtures import live_market
+from tests.quote.fixtures import (
+    BOX,
+    NOW,
+    live_market,
+    request_to,
+)
 
 
-ON = date(2026, 11, 18)
-NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
-BOX = Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100)
 TO_SG = PriceQuestion(
     carrier=CarrierCode("carrier"),
     service=ServiceCode("exp"),
@@ -72,14 +74,7 @@ def _request(minor: int, parcel: Parcel = BOX) -> QuoteRequest:
         quantity=1,
         unit_price=Money(minor, Currency.SGD),
     )
-    return QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("SG"),
-        lines=(line,),
-        parcel=parcel,
-        on=ON,
-        now=NOW,
-    )
+    return request_to("SG", line, parcel=parcel)
 
 
 def _held(
@@ -122,7 +117,6 @@ def test_a_live_route_waits_for_the_carrier_then_quotes_with_its_parts() -> None
     held = _held()
     assert held.latest is not None
     option = _option(build_quote(market, request, {}, {TO_SG: held}), "live:exp")
-    assert option.rate_card is None
     assert option.live is not None and option.live.lookup_id == held.latest.id
     amounts: dict[PartKind, int] = {}
     for part in option.parts:

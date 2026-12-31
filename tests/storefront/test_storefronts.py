@@ -8,7 +8,6 @@ from mor.config import Environment
 from mor.db.connect import connect
 from mor.ids import MerchantId, ShopDomain
 from mor.merchants.records import KybState
-from mor.merchants.store import set_kyb_state
 from mor.storefront.records import StorefrontState
 from mor.storefront.settings import (
     Moved,
@@ -16,7 +15,6 @@ from mor.storefront.settings import (
     go_live,
     pause,
 )
-from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
 from tests.flow.storefront_checks import check_storefronts
 from tests.shops.support import (
@@ -30,7 +28,12 @@ from tests.shops.support import (
     uninstall,
     work,
 )
-from tests.storefront.support import open_shop, run_shops, storefront
+from tests.storefront.support import (
+    open_shop,
+    run_shops,
+    set_kyb,
+    storefront,
+)
 
 
 OTHER_SHOP = ShopDomain("silk.example")
@@ -40,11 +43,6 @@ async def _state(shops: Shops, merchant_id: MerchantId) -> StorefrontState:
     async with await connect(shops.url) as conn:
         await check_storefronts(conn)
         return (await storefront(conn, merchant_id)).state
-
-
-async def _approve(shops: Shops, merchant_id: MerchantId, state: KybState) -> None:
-    async with await connect(shops.url) as conn, transaction(conn):
-        await set_kyb_state(conn, merchant_id, state, STAFF, shops.clock[0], shops.rng)
 
 
 async def _go_live(
@@ -103,7 +101,7 @@ def test_a_storefront_closes_with_the_last_shop_and_is_a_preview_when_one_return
         merchant_id = await open_shop(shops)
         await link(shops, merchant_id, OTHER_SHOP)
         await _open_other(shops)
-        await _approve(shops, merchant_id, KybState.APPROVED)
+        await set_kyb(shops, merchant_id, KybState.APPROVED)
         assert await _go_live(shops, merchant_id, Environment.DEV) == Moved()
         await uninstall(shops)
         await work(shops)
@@ -126,10 +124,10 @@ def test_only_an_approved_merchant_goes_live_and_in_prod_none_yet(
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
         for state in (KybState.PENDING, KybState.SUSPENDED):
-            await _approve(shops, merchant_id, state)
+            await set_kyb(shops, merchant_id, state)
             refused = await _go_live(shops, merchant_id, Environment.DEV)
             assert refused == NotMoved("not_approved"), state
-        await _approve(shops, merchant_id, KybState.APPROVED)
+        await set_kyb(shops, merchant_id, KybState.APPROVED)
         in_prod = await _go_live(shops, merchant_id, Environment.PROD)
         assert in_prod == NotMoved("no_emails")
         assert await _state(shops, merchant_id) == StorefrontState.PREVIEW

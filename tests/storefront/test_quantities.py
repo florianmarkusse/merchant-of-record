@@ -20,7 +20,7 @@ from mor.catalog.quantities import (
 )
 from mor.checkout.records import CheckoutSession
 from mor.db.connect import Connection, connect
-from mor.ids import CheckoutSessionId, MerchantId, MerchantSku, VariantId
+from mor.ids import CheckoutSessionId, MerchantSku, VariantId
 from mor.payments.attempts import TIME_TO_PAY
 from mor.payments.flow import NotPayable, Paying, pay
 from mor.storefront.selling import BUYER, LinesRefused, NotSellable, TooFew
@@ -33,7 +33,7 @@ from tests.flow.storefront_actions import (
     pay_for,
     set_number,
 )
-from tests.flow.taking_checks import check_takings, left_now
+from tests.flow.taking_checks import check_takings
 from tests.races import second_waits
 from tests.shops.catalog import delete, goods, put, set_stock, sharing, with_stock
 from tests.shops.support import (
@@ -47,8 +47,11 @@ from tests.shops.support import (
 from tests.storefront.support import (
     cart_with,
     check_out,
+    left,
     live_shop,
+    psp_says,
     quote,
+    quoted_checkout,
     run_shops,
     variant_of,
 )
@@ -60,27 +63,11 @@ SHIRT_S = SHIRT.sizes[0].platform_variant_id
 CAN, SOLD_OUT = "a checkout can be paid", "no payment: sold out"
 
 
-async def _checkout(
-    shops: Shops, merchant_id: MerchantId, quantity: int = 1, sku: MerchantSku = S
-) -> CheckoutSessionId:
-    started = await check_out(
-        shops, await cart_with(shops, merchant_id, {sku: quantity})
-    )
-    assert isinstance(started, CheckoutSession), started
-    await quote(shops, started.id)
-    return started.id
-
-
 async def _pay(shops: Shops, session_id: CheckoutSessionId) -> str:
     async with await connect(shops.url) as conn:
         ended = await pay_for(conn, session_id, shops.clock[0], shops.rng)
         await check_takings(conn)
     return ended
-
-
-async def _left(shops: Shops, sku: MerchantSku = S) -> int | None:
-    async with await connect(shops.url) as conn:
-        return await left_now(conn, await variant_of(conn, sku))
 
 
 async def _say(shops: Shops, sku: MerchantSku | None, quantity: int | None) -> None:
@@ -93,25 +80,6 @@ async def _say(shops: Shops, sku: MerchantSku | None, quantity: int | None) -> N
         )
 
 
-async def _psp_says(shops: Shops, outcome: str) -> None:
-    """Of the one payment that waits for its buyer."""
-    await work(shops)
-    async with await connect(shops.url) as conn:
-        payment_id = await one_value(
-            conn,
-            "SELECT id FROM fake_vendor.psp_fake_payment"
-            " WHERE status = 'requires_action'",
-            {},
-            str,
-        )
-    answer = await shops.wired.control.post(
-        f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
-        json={"outcome": outcome},
-    )
-    assert answer.status_code == 200, answer.text
-    await work(shops)
-
-
 @pytest.mark.parametrize("by", ["stock", "a number", "pool"])
 def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
     database_url: str, by: str
@@ -121,8 +89,8 @@ def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
         merchant_id = await live_shop(shops, shirt)
         if by == "a number":
             await _say(shops, S, 1)
-        first = await _checkout(shops, merchant_id)
-        second = await _checkout(shops, merchant_id, sku=M if by == "pool" else S)
+        first = await quoted_checkout(shops, merchant_id)
+        second = await quoted_checkout(shops, merchant_id, sku=M if by == "pool" else S)
         ended: list[object] = []
 
         async def pays(conn: Connection, session_id: CheckoutSessionId) -> None:
@@ -139,7 +107,7 @@ def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
         )
         assert isinstance(ended[0], Paying), ended
         assert ended[1] == NotPayable("sold_out")
-        assert await _left(shops) == 0
+        assert await left(shops, S) == 0
 
     run_shops(database_url, body)
 
@@ -150,13 +118,13 @@ def test_a_payment_that_fails_gives_back_what_it_took(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
-        first = await _checkout(shops, merchant_id)
-        second = await _checkout(shops, merchant_id)
+        first = await quoted_checkout(shops, merchant_id)
+        second = await quoted_checkout(shops, merchant_id)
         assert await _pay(shops, first) == CAN
         assert await _pay(shops, second) == SOLD_OUT
-        await _psp_says(shops, outcome)
+        await psp_says(shops, outcome)
         assert await _pay(shops, second) == CAN
-        await _psp_says(shops, "paid")
+        await psp_says(shops, "paid")
         assert await _pay(shops, first) == SOLD_OUT
 
     run_shops(database_url, body)
@@ -167,14 +135,14 @@ def test_a_payment_its_buyer_left_open_gives_back_what_it_took_after_half_an_hou
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
-        first = await _checkout(shops, merchant_id)
+        first = await quoted_checkout(shops, merchant_id)
         assert await _pay(shops, first) == CAN
         await work(shops)
         await work_after(shops, TIME_TO_PAY - timedelta(minutes=1))
-        assert await _left(shops) == 0
+        assert await left(shops, S) == 0
         await work_after(shops, timedelta(minutes=1))
-        assert await _left(shops) == 1
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        assert await left(shops, S) == 1
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
 
     run_shops(database_url, body)
 
@@ -184,8 +152,8 @@ def test_a_sold_out_checkout_says_so_and_leads_back_to_the_cart(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
-        first = await _checkout(shops, merchant_id)
-        second = await _checkout(shops, merchant_id)
+        first = await quoted_checkout(shops, merchant_id)
+        second = await quoted_checkout(shops, merchant_id)
         assert await _pay(shops, first) == CAN
         page = f"http://mor/c/cs_{second.hex}"
         async with await connect(shops.url) as conn:
@@ -208,12 +176,12 @@ def test_what_our_buyers_took_of_the_stock_is_no_more_offered(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
-        assert await _pay(shops, await _checkout(shops, merchant_id, 2)) == CAN
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id, 2)) == CAN
         async with await connect(shops.url) as conn:
             small = await variant_of(conn, S)
         two = await cart_with(shops, merchant_id, {S: 2})
         assert await check_out(shops, two) == LinesRefused((TooFew(small, 1),))
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         one = await cart_with(shops, merchant_id, {S: 1})
         refused = LinesRefused((NotSellable(small, (Need.STOCK,)),))
         assert await check_out(shops, one) == refused
@@ -226,17 +194,17 @@ def test_a_number_holds_whatever_the_shops_stock_says_until_it_is_taken_back(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 0))
-        assert await _left(shops) == 0
+        assert await left(shops, S) == 0
         await _say(shops, S, 2)
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         await set_stock(shops, SHIRT_S, 7)
         await work(shops)
-        assert await _left(shops) == 1
+        assert await left(shops, S) == 1
         # So many more from now, beside what is paid for.
         await _say(shops, S, 2)
-        assert await _left(shops) == 2
+        assert await left(shops, S) == 2
         await _say(shops, S, None)
-        assert await _left(shops) == 7
+        assert await left(shops, S) == 7
 
     run_shops(database_url, body)
 
@@ -245,13 +213,13 @@ def test_a_variants_own_number_goes_before_its_shops(database_url: str) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         await _say(shops, None, 3)
-        assert (await _left(shops, S), await _left(shops, M)) == (3, 3)
-        assert await _pay(shops, await _checkout(shops, merchant_id, 2)) == CAN
-        assert (await _left(shops, S), await _left(shops, M)) == (1, 3)
+        assert (await left(shops, S), await left(shops, M)) == (3, 3)
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id, 2)) == CAN
+        assert (await left(shops, S), await left(shops, M)) == (1, 3)
         await _say(shops, S, 0)
-        assert (await _left(shops, S), await _left(shops, M)) == (0, 3)
+        assert (await left(shops, S), await left(shops, M)) == (0, 3)
         await _say(shops, S, None)
-        assert await _left(shops, S) == 1
+        assert await left(shops, S) == 1
 
     run_shops(database_url, body)
 
@@ -284,7 +252,7 @@ def test_a_number_is_refused_once_a_buyer_took_some_since_it_was_shown(
             of_small = await shown_quantity(conn, connection.id, small)
             of_medium = await shown_quantity(conn, connection.id, medium)
             of_each = await shown_quantity(conn, connection.id, None)
-            assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+            assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
             assert await send(small, of_small) == SoldSince()
             assert await send(None, of_each) == SoldSince()
             assert await send(medium, of_medium) == QuantitySet()
@@ -304,7 +272,7 @@ def test_a_number_and_a_payment_wait_for_each_other(
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         await _say(shops, S, 3)
-        session_id = await _checkout(shops, merchant_id)
+        session_id = await quoted_checkout(shops, merchant_id)
         connection = await the_connection(shops)
         now, rng = shops.clock[0], shops.rng
         async with await connect(shops.url) as conn:
@@ -343,14 +311,14 @@ def test_a_variant_its_shop_brings_back_is_the_same_one_with_what_was_sold_of_it
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         await _say(shops, S, 2)
-        waiting = await _checkout(shops, merchant_id)
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        waiting = await quoted_checkout(shops, merchant_id)
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         await delete(shops, SHIRT.platform_product_id)
         await work(shops)
         assert await _pay(shops, waiting) == SOLD_OUT  # it is not there now
         await put(shops, replace(SHIRT, title="Linen shirt, again"))
         await work(shops)
-        assert await _left(shops) == 1
+        assert await left(shops, S) == 1
         assert await _pay(shops, waiting) == CAN
 
     run_shops(database_url, body)
@@ -363,7 +331,7 @@ def test_a_deleted_shops_numbers_go_and_what_was_sold_of_them_stays(
         merchant_id = await live_shop(shops, SHIRT)
         await _say(shops, S, 2)
         await _say(shops, None, 4)
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         await uninstall(shops)
         await ask_redaction(shops)
         await work(shops)
@@ -401,8 +369,8 @@ def test_mixed_cart_draws_from_one_pool_except_for_reserved_units(
         assert isinstance(started, CheckoutSession)
         await quote(shops, started.id)
         assert await _pay(shops, started.id) == CAN
-        assert await _left(shops, M) == 1
-        assert await _left(shops, S) == 0
+        assert await left(shops, M) == 1
+        assert await left(shops, S) == 0
 
     run_shops(database_url, body)
 
@@ -413,12 +381,14 @@ def test_a_variant_that_is_gone_goes_on_counting_against_the_pool_it_drew_on(
     async def body(shops: Shops) -> None:
         shirt = sharing(SHIRT, 2)
         merchant_id = await live_shop(shops, shirt)
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         await put(shops, replace(shirt, sizes=shirt.sizes[1:]))
         await work(shops)
-        assert await _left(shops, M) == 1
-        assert await _pay(shops, await _checkout(shops, merchant_id, sku=M)) == CAN
-        assert await _left(shops, M) == 0
+        assert await left(shops, M) == 1
+        assert (
+            await _pay(shops, await quoted_checkout(shops, merchant_id, sku=M)) == CAN
+        )
+        assert await left(shops, M) == 0
 
     run_shops(database_url, body)
 
@@ -429,12 +399,12 @@ def test_a_shop_that_counts_otherwise_frees_nothing_still_being_paid_for(
     async def body(shops: Shops) -> None:
         alone = with_stock(SHIRT, 1)
         merchant_id = await live_shop(shops, alone)
-        waiting = await _checkout(shops, merchant_id)
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        waiting = await quoted_checkout(shops, merchant_id)
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         for counted in (sharing(SHIRT, 1), alone):
             await put(shops, counted)
             await work(shops)
-            assert await _left(shops, S) == 0
+            assert await left(shops, S) == 0
             assert await _pay(shops, waiting) == SOLD_OUT
 
     run_shops(database_url, body)
@@ -446,12 +416,12 @@ def test_a_variant_that_leaves_a_pool_leaves_what_it_took_to_the_others(
     async def body(shops: Shops) -> None:
         shirt = sharing(SHIRT, 3)
         merchant_id = await live_shop(shops, shirt)
-        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
         alone = replace(shirt.sizes[0], pool=None, stock=5)
         await put(shops, replace(shirt, sizes=(alone, *shirt.sizes[1:])))
         await work(shops)
-        assert await _left(shops, S) == 4
-        assert await _left(shops, M) == 2
+        assert await left(shops, S) == 4
+        assert await left(shops, M) == 2
 
     run_shops(database_url, body)
 

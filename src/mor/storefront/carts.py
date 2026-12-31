@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Literal
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_value
+from postgresql_kit.rows import fetch_all, fetch_one, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.records import SessionState
@@ -107,6 +107,19 @@ async def _is_spent(conn: Connection, row: _CartRow, now: datetime) -> bool:
     return state == SessionState.COMPLETED
 
 
+async def _unspent(
+    conn: Connection, row: _CartRow | None, now: datetime
+) -> Cart | None:
+    if row is None or await _is_spent(conn, row, now):
+        return None
+    return Cart(
+        id=row.id,
+        storefront_id=row.storefront_id,
+        items=await _items(conn, row.id),
+        session_id=row.session_id,
+    )
+
+
 async def cart_of(
     conn: Connection, storefront_id: StorefrontId, token: str, now: datetime
 ) -> Cart | None:
@@ -120,15 +133,7 @@ async def cart_of(
         {"digest": _digest(token), "storefront": storefront_id},
         _CartRow,
     )
-    if row is None or await _is_spent(conn, row, now):
-        return None
-    return Cart(
-        id=row.id,
-        storefront_id=row.storefront_id,
-        items=await _items(conn, row.id),
-        session_id=row.session_id,
-        changed_at=row.changed_at,
-    )
+    return await _unspent(conn, row, now)
 
 
 async def lock_cart(
@@ -145,15 +150,8 @@ async def lock_cart(
         {"id": cart_id},
         _CartRow,
     )
-    if row is None or await _is_spent(conn, row, now):
-        return None
-    return LockedCart(
-        id=row.id,
-        storefront_id=row.storefront_id,
-        items=await _items(conn, row.id),
-        session_id=row.session_id,
-        changed_at=row.changed_at,
-    )
+    cart = await _unspent(conn, row, now)
+    return None if cart is None else LockedCart(cart)
 
 
 @dataclass(frozen=True)
@@ -251,8 +249,5 @@ async def expire_cart(
         """,
         {"cart": row.id},
     )
-    removed = await has_row(
-        conn, "DELETE FROM cart WHERE id = %(cart)s RETURNING id", {"cart": row.id}
-    )
-    assert removed, "locked above"
+    await conn.execute("DELETE FROM cart WHERE id = %(cart)s", {"cart": row.id})
     return Applied()

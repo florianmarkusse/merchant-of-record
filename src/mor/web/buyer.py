@@ -21,9 +21,8 @@ from mor.catalog.quantities import SoldOut, supplies_of, to_take
 from mor.checkout.addresses import COUNTRY, AddressErrors, parse_address
 from mor.checkout.countries import countries_named, open_for
 from mor.checkout.flow import (
+    Decided,
     NoSession,
-    Quoted,
-    Refused,
     SessionOver,
     TooManyAddresses,
     Waiting,
@@ -279,7 +278,7 @@ async def post_address(
                     conn, settings, session, market, now, "", values, None, TOO_MANY
                 )
                 return HTMLResponse(render_buyer_page(view).markup, status_code=429)
-            case Quoted() | Refused() | Waiting():
+            case Decided() | Waiting():
                 pass  # the page shows the quote, or what it waits for
     return RedirectResponse(_page_url(session_id), status_code=303)
 

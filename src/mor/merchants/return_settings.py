@@ -3,11 +3,12 @@ a default (docs/design-refunds.md §8). Each change is the settings whole, appen
 the newest in force. The buyer's rights never depend on it. Never commits."""
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from postgresql_kit.rows import fetch_all, fetch_one, one_row, one_value
+from postgresql_kit.rows import fetch_all, maybe_value, one_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -179,17 +180,12 @@ async def return_settings_in_force(
     return ReturnSettings(ReturnChoices(default, tuple(countries)), newest.created_at)
 
 
-@dataclass(frozen=True)
-class _ChoiceId:
-    id: MerchantReturnChoiceId
-
-
 async def choice_in_force(
     conn: Connection, merchant_id: MerchantId, country: CountryCode
 ) -> MerchantReturnChoiceId | None:
     """The merchant's choice for a buyer's country, its default where it named no such
     country: what a return copies. None: it set nothing."""
-    found = await fetch_one(
+    found = await maybe_value(
         conn,
         """
         SELECT c.id
@@ -201,9 +197,9 @@ async def choice_in_force(
         ORDER BY c.buyer_country NULLS LAST, c.id LIMIT 1
         """,
         {"merchant": merchant_id, "country": country},
-        _ChoiceId,
+        uuid.UUID,
     )
-    return None if found is None else found.id
+    return None if found is None else MerchantReturnChoiceId(found)
 
 
 async def read_choice(conn: Connection, choice_id: MerchantReturnChoiceId) -> Wanted:
@@ -281,24 +277,18 @@ async def set_return_settings(
     if held is not None and held.choices == choices:
         return
     settings_id = MerchantReturnSettingsId(new_uuid7(now, rng))
-    number = await one_value(
-        conn,
-        "SELECT coalesce(max(number), 0) + 1 FROM merchant_return_settings"
-        " WHERE merchant_id = %(merchant)s",
-        {"merchant": merchant_id},
-        int,
-    )
     await conn.execute(
         """
         INSERT INTO merchant_return_settings
           (id, merchant_id, number, created_at, actor_kind, actor_id)
-        VALUES (%(id)s, %(merchant)s, %(number)s, %(now)s, %(actor_kind)s,
-                %(actor_id)s)
+        VALUES (%(id)s, %(merchant)s,
+                (SELECT coalesce(max(number), 0) + 1 FROM merchant_return_settings
+                 WHERE merchant_id = %(merchant)s),
+                %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
         {
             "id": settings_id,
             "merchant": merchant_id,
-            "number": number,
             "now": now,
             "actor_kind": actor.kind,
             "actor_id": actor.id,

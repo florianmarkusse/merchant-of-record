@@ -161,12 +161,10 @@ async def set_kyb_state(
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> bool:
+) -> None:
     """Under the merchant's row lock, so a change and a pay step (which
     reads the state `FOR SHARE`) cannot cross. Records who changed it.
-    False if there is no such merchant. Never commits."""
-    if await find_merchant(conn, merchant_id) is None:
-        return False
+    Never commits."""
     await lock_merchant(conn, merchant_id)
     await conn.execute(
         "UPDATE merchant SET kyb_state = %(state)s WHERE id = %(merchant_id)s",
@@ -188,7 +186,6 @@ async def set_kyb_state(
             "actor_id": actor.id,
         },
     )
-    return True
 
 
 async def was_approved(conn: Connection, merchant_id: MerchantId) -> bool:

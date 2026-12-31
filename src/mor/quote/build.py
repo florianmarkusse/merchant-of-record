@@ -41,7 +41,6 @@ from mor.ids import (
     DutyVendorName,
     GoodsCategory,
     HsCode,
-    RateCardCode,
     ServiceCode,
     ShippingPriceLookupId,
 )
@@ -154,8 +153,7 @@ class TransitDays:
 @dataclass(frozen=True, kw_only=True)
 class ShippingOption:
     key: str  # the route's: its card, or `live:<service>`
-    rate_card: RateCardCode | None  # None: priced by the carrier
-    live: FromCarrier | None  # the carrier's price it used
+    live: FromCarrier | None  # the carrier's price it used; None: from our card
     service: ServiceCode
     service_name: str
     tier: ServiceTier
@@ -366,17 +364,10 @@ def build_quote(
     goods = price_goods(market, request)
     if not isinstance(goods, PricedGoods):
         return goods
-    destination = request.destination
-    rules = goods.rules
-    currency = goods.currency
-    goods_parts = list(goods.parts)
-    merchant_exact = goods.merchant_exact
-
     # The goods value per line as the buyer pays it: the merchant's price
     # plus its share of our fees.
-    line_goods = _line_goods(goods_parts, len(request.lines), goods.fee_total)
+    line_goods = _line_goods(goods.parts, len(request.lines), goods.fee_total)
 
-    categories = frozenset(rules)
     options: list[ShippingOption] = []
     not_offered: list[NotOffered] = []
     asks: list[VendorAsk] = []
@@ -386,12 +377,12 @@ def build_quote(
     for offer in offers(
         market,
         request.origin,
-        destination,
-        categories,
+        request.destination,
+        frozenset(goods.rules),
         request.parcel,
         len(request.lines),
-        merchant_exact,
-        currency,
+        goods.merchant_exact,
+        goods.currency,
         request.on,
         prices,
         request.now,
@@ -405,18 +396,7 @@ def build_quote(
             else:
                 _add_once(price_asks, offer.question)
             continue
-        option = _option(
-            market,
-            request,
-            lookups,
-            rules,
-            offer,
-            currency,
-            goods_parts,
-            line_goods,
-            goods.value,
-            merchant_exact,
-        )
+        option = _option(market, request, lookups, offer, goods, line_goods)
         if isinstance(option, NotOffered):
             not_offered.append(option)
             continue
@@ -440,8 +420,8 @@ def build_quote(
         return NoServiceForLane(tuple(not_offered))
     options.sort(key=lambda option: (option.total.amount_minor, option.key))
     return Quote(
-        destination=destination,
-        currency=currency,
+        destination=request.destination,
+        currency=goods.currency,
         goods=goods.parts,
         options=tuple(options),
         not_offered=tuple(not_offered),
@@ -454,15 +434,12 @@ def _option(
     market: MarketSet,
     request: QuoteRequest,
     lookups: dict[RateQuestion, VendorLookup],
-    rules: dict[GoodsCategory, Open],
     offer: Offer,
-    currency: Currency,
-    goods_parts: list[Part],
+    goods: PricedGoods,
     line_goods: list[Fraction],
-    goods_value: Money,
-    merchant_exact: Fraction,
 ) -> ShippingOption | NotOffered | QuoteRefusal | InputsMissing:
     key = route_key(offer.route)
+    currency = goods.currency
     live: FromCarrier | None = None
     match offer.priced_by:
         case FromCarrier():
@@ -476,9 +453,9 @@ def _option(
     freight = Money(sum(_rounded(shipping)), currency)
     paths: dict[GoodsCategory, TaxPaths] = {}
     at_border = False
-    for category, open_rules in rules.items():
+    for category, open_rules in goods.rules.items():
         found = tax_paths(
-            market, open_rules, OrderValue(goods_value, freight), request.on
+            market, open_rules, OrderValue(goods.value, freight), request.on
         )
         if isinstance(found, FxMissing):
             return found
@@ -504,20 +481,24 @@ def _option(
     duty_paid: list[Part] = []
     if at_border:
         fees = duty_paid_parts(
-            market, offer, border_exact, len(request.lines), merchant_exact, currency
+            market,
+            offer,
+            border_exact,
+            len(request.lines),
+            goods.merchant_exact,
+            currency,
         )
         if isinstance(fees, NotOffered):
             return fees
         for ship in fees:
             duty_paid.append(_ship_part(ship, ship_source, currency))
     parts = shipping + duty_paid + charges
-    total = sum(_rounded(goods_parts)) + sum(_rounded(parts))
+    total = goods.value.amount_minor + sum(_rounded(parts))
     transit = None
     if offer.transit is not None:
         transit = TransitDays(offer.transit.days_min, offer.transit.days_max)
     return ShippingOption(
         key=key,
-        rate_card=offer.route.rate_card,
         live=live,
         service=offer.service.code,
         service_name=offer.service.name,
@@ -576,19 +557,14 @@ def _charges(
             charge = row.charge
             if isinstance(row.amount, PerParcel) and row.line_no in parcel_rows:
                 continue
-            priced = _charge(
-                market, request, charge, row, rate_line, lookup, values, currency
-            )
+            priced = _charge(market, request, row, rate_line, lookup, values, currency)
             match priced:
                 case AskVendor(vendor=vendor):
                     assert question is not None
-                    ask = VendorAsk(vendor, question)
-                    if ask not in asks:
-                        asks.append(ask)
+                    _add_once(asks, VendorAsk(vendor, question))
                     continue
                 case VendorWaiting(lookup_id=lookup_id):
-                    if lookup_id not in waiting:
-                        waiting.append(lookup_id)
+                    _add_once(waiting, lookup_id)
                     continue
                 case (
                     RateNeeded()
@@ -652,7 +628,6 @@ class _Values:
 def _charge(
     market: MarketSet,
     request: QuoteRequest,
-    charge: Charge,
     row: LandedRate,
     line: Line,
     lookup: VendorLookup | None,
@@ -670,9 +645,9 @@ def _charge(
             return Priced(converted, how, f"landed_rates.csv line {row.line_no}")
         case Percent(base=base):
             pass
-    if charge in (Charge.DUTY, Charge.IMPORT_TAX):
+    if row.charge in (Charge.DUTY, Charge.IMPORT_TAX):
         result = line_rate(
-            market, request.destination, charge, line, row, request.on, lookup
+            market, request.destination, row.charge, line, row, request.on, lookup
         )
         if not isinstance(result, Found):
             return result
@@ -702,7 +677,9 @@ def _rate_source(found: Found) -> str:
             return f"{vendor} said {answer.formula!r}"
 
 
-def _line_goods(goods_parts: list[Part], lines: int, fee_total: int) -> list[Fraction]:
+def _line_goods(
+    goods_parts: tuple[Part, ...], lines: int, fee_total: int
+) -> list[Fraction]:
     """Each line's rounded price plus its share of the fees, by price
     (equal shares when every price is zero)."""
     prices: list[int] = []

@@ -10,7 +10,7 @@ import base64
 import random
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_one, has_row, one_value
+from postgresql_kit.rows import fetch_one, has_row
 
 from mor.audit import Actor
 from mor.checkout.records import CheckoutSession
@@ -137,23 +137,17 @@ async def _record_change(
     now: datetime,
 ) -> None:
     """Under the merchant's lock, which gives the number."""
-    number = await one_value(
-        conn,
-        "SELECT coalesce(max(number), 0) + 1 AS number FROM storefront_change"
-        " WHERE storefront_id = %(storefront)s",
-        {"storefront": storefront_id},
-        int,
-    )
     await conn.execute(
         """
         INSERT INTO storefront_change
           (storefront_id, number, state, changed_at, actor_kind, actor_id)
-        VALUES (%(storefront)s, %(number)s, %(state)s, %(now)s, %(actor_kind)s,
-                %(actor_id)s)
+        VALUES (%(storefront)s,
+                (SELECT coalesce(max(number), 0) + 1 FROM storefront_change
+                 WHERE storefront_id = %(storefront)s),
+                %(state)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
         {
             "storefront": storefront_id,
-            "number": number,
             "state": state,
             "now": now,
             "actor_kind": actor.kind,

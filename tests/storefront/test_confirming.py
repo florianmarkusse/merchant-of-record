@@ -33,13 +33,14 @@ from mor.refunds.requests import NotRefundable, RefundUnits, request_refund
 from mor.shipments.records import Cancellation, CancellationState
 from tests.flow.entering_actions import MERCHANT
 from tests.flow.storefront_actions import set_number
-from tests.flow.taking_checks import check_takings, left_now
+from tests.flow.taking_checks import check_takings
 from tests.races import second_waits
 from tests.shops.catalog import goods, put, set_stock, sharing, with_stock
 from tests.shops.pages import enter, fetch, send
 from tests.shops.support import Shops, the_connection, work, work_after
 from tests.storefront.support import (
     buy,
+    left,
     live_shop,
     run_shops,
     variant_of,
@@ -83,11 +84,6 @@ async def _stands(shops: Shops, order_id: OrderId) -> Stands:
         )
 
 
-async def _left(shops: Shops, sku: MerchantSku = S) -> int | None:
-    async with await connect(shops.url) as conn:
-        return await left_now(conn, await variant_of(conn, sku))
-
-
 async def _number(shops: Shops, sku: MerchantSku, quantity: int) -> None:
     shop = await the_connection(shops)
     async with await connect(shops.url) as conn:
@@ -111,7 +107,7 @@ def test_an_order_from_stock_gets_its_label_once_its_merchant_confirms(
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id)
         assert await _stands(shops, order_id) == WAITS
-        assert await _left(shops) == 2
+        assert await left(shops, S) == 2
         page = (await fetch(shops, "orders")).text
         assert "Confirm stock &amp; get label" in page
         label = f"orders/{order_public_id(order_id)}/label"
@@ -123,7 +119,7 @@ def test_an_order_from_stock_gets_its_label_once_its_merchant_confirms(
             state=ConfirmationState.CONFIRMED, shipments=1, refunds=0
         )
         # From now the merchant's own shop takes it off.
-        assert await _left(shops) == 3
+        assert await left(shops, S) == 3
         # Said twice, and the clock after it, change nothing.
         assert "confirmed before" in await _answer(shops, order_id, "out_of_stock")
         await work_after(shops, TIME_TO_CONFIRM)
@@ -215,7 +211,7 @@ def test_out_of_stock_refunds_whole_at_the_merchants_cost_and_holds_the_goods_ba
         async with await connect(shops.url) as conn:
             assert await _held_for_a_carrier(conn, order_id) == 0
         # Its shop says 3 still: nobody else pays for what is not there.
-        assert await _left(shops) == 0
+        assert await left(shops, S) == 0
         staff = await shops.wired.control.get(
             f"http://mor/staff/merchants/{merchant_public_id(merchant_id)}"
         )
@@ -223,7 +219,7 @@ def test_out_of_stock_refunds_whole_at_the_merchants_cost_and_holds_the_goods_ba
         assert "Not sold until it corrects" in staff.text
         await set_stock(shops, SHIRT_S, 2)
         await work(shops)
-        assert await _left(shops) == 2
+        assert await left(shops, S) == 2
         assert "Correct the stock" not in (await fetch(shops, "orders")).text
 
     run_shops(database_url, body)
@@ -234,12 +230,12 @@ def test_a_merchant_that_has_it_after_all_sells_it_again(database_url: str) -> N
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id)
         await _answer(shops, order_id, "out_of_stock")
-        assert await _left(shops) == 0
+        assert await left(shops, S) == 0
         async with await connect(shops.url) as conn:
             small = await variant_of(conn, S)
         said = await enter(shops, "orders/sell-again", {"variant": str(small)})
         assert "We sell it again." in said
-        assert await _left(shops) == 3
+        assert await left(shops, S) == 3
 
     run_shops(database_url, body)
 
@@ -257,7 +253,7 @@ def test_an_order_nobody_answered_for_two_days_is_refunded(database_url: str) ->
         assert await _refund_of(shops, order_id) == _Refund(
             reason=RefundReason.OUT_OF_STOCK, bearer=RefundBearer.MERCHANT, whole=True
         )
-        assert await _left(shops) == 3
+        assert await left(shops, S) == 3
         late = await _answer(shops, order_id, "confirm")
         assert "your 2 days were over" in late
         await work(shops)
@@ -296,7 +292,7 @@ def test_a_buyer_cancels_on_its_page_while_the_order_waits(database_url: str) ->
         assert await _refund_of(shops, order_id) == _Refund(
             reason=RefundReason.CANCELLED, bearer=RefundBearer.MERCHANT, whole=True
         )
-        assert await _left(shops) == 3
+        assert await left(shops, S) == 3
         assert "Your order is cancelled" in (await shops.wired.control.get(page)).text
         late = await _answer(shops, order_id, "confirm")
         assert "Do not send it: the order was cancelled" in late
@@ -463,15 +459,15 @@ def test_shared_stock_hold_lasts_until_the_pool_changes(database_url: str) -> No
         shirt = sharing(SHIRT, 3)
         merchant_id = await live_shop(shops, shirt)
         order_id = await buy(shops, merchant_id, {S: 1})
-        assert await _left(shops, M) == 2
+        assert await left(shops, M) == 2
         await _answer(shops, order_id, "out_of_stock")
         await work(shops)
-        assert await _left(shops, M) == 0
+        assert await left(shops, M) == 0
         await put(shops, replace(shirt, title="New title"))
         await work(shops)
-        assert await _left(shops, M) == 0
+        assert await left(shops, M) == 0
         await put(shops, sharing(shirt, 4))
         await work(shops)
-        assert await _left(shops, M) == 4
+        assert await left(shops, M) == 4
 
     run_shops(database_url, body)

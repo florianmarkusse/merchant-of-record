@@ -310,7 +310,7 @@ class _QuoteRow:
     currency: Currency | None
     valid_until: datetime | None
     return_window_days: int | None
-    refusal_code: str | None
+    refusal_code: RefusalCode | None
     refusal_message: str | None
 
 
@@ -345,23 +345,6 @@ class _OptionRow:
     transit_max: int | None
     total_minor: int
     standing: Standing
-
-
-REFUSAL_CODES: tuple[RefusalCode, ...] = (
-    "country_not_supported",
-    "country_closed",
-    "classification_needed",
-    "duty_rate_unavailable",
-    "no_service_for_lane",
-    "pricing_unavailable",
-)
-
-
-def _refusal_code(text: str) -> RefusalCode:
-    for code in REFUSAL_CODES:
-        if code == text:
-            return code
-    raise AssertionError(f"unknown refusal code {text!r}")
 
 
 def _part(row: _PartRow, currency: Currency) -> Part:
@@ -399,7 +382,7 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             address_id=row.address_id,
             load_id=row.market_load_id,
             made_at=row.made_at,
-            code=_refusal_code(row.refusal_code),
+            code=row.refusal_code,
             message=row.refusal_message,
         )
     assert row.currency is not None and row.valid_until is not None

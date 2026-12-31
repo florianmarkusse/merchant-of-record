@@ -3,10 +3,14 @@ an express card in SGD that is duty-paid and adds fuel, and an economy
 card in VND that is not duty-paid and includes fuel, both into SG and TH.
 Built by text, as the files are; every number is made up."""
 
+from datetime import UTC, date, datetime
+
+from mor.carriers.records import Parcel
 from mor.checkout.addresses import Address
 from mor.ids import CountryCode, DialCode
 from mor.markets.records import MarketSet
 from mor.markets.source import parse
+from mor.quote.build import QuoteLine, QuoteRequest
 from tests.markets.fixtures import (
     FX_ROWS,
     SG_GST,
@@ -30,6 +34,30 @@ WAREHOUSE = Address(
     postcode=None,
     country=CountryCode("VN"),
 )
+
+ON = date(2026, 11, 18)
+NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
+BOX = Parcel(
+    weight_g=1000, length_mm=200, width_mm=150, height_mm=100
+)  # 1 kg; 0.6 kg by volume
+
+
+def request_to(
+    destination: str,
+    *lines: QuoteLine,
+    origin: str = "VN",
+    parcel: Parcel = BOX,
+    on: date = ON,
+) -> QuoteRequest:
+    return QuoteRequest(
+        origin=CountryCode(origin),
+        destination=CountryCode(destination),
+        lines=lines,
+        parcel=parcel,
+        on=on,
+        now=NOW,
+    )
+
 
 TH_HS = "TH,6109,duty,,,,30,,secondary,WTO,https://example.test,,,\n"
 FX = FX_ROWS + "EUR,THB,37.459,2026-11-06,verified,ECB,,\n"

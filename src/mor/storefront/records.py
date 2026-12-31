@@ -2,8 +2,9 @@
 (docs/design-storefront.md §3, §6)."""
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 from enum import StrEnum
+from typing import NewType
 
 from mor.ids import (
     CartId,
@@ -52,9 +53,7 @@ class Cart:
     storefront_id: StorefrontId
     items: tuple[CartItem, ...]  # in the order they were added
     session_id: CheckoutSessionId | None  # the newest made from it
-    changed_at: datetime
 
 
-@dataclass(frozen=True, kw_only=True)
-class LockedCart(Cart):
-    """Read under the cart's row lock (`mor.storefront.carts.lock_cart`)."""
+# Read under the cart's row lock, made only by `mor.storefront.carts.lock_cart`.
+LockedCart = NewType("LockedCart", Cart)

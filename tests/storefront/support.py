@@ -2,13 +2,13 @@
 fake platform (docs/design-storefront.md §6). Every shop and person is made up."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_row, one_value
+from postgresql_kit.rows import one_value
 
 from mor.catalog.entering import lock_entry_by_hand
 from mor.checkout.addresses import parse_address
@@ -27,6 +27,8 @@ from mor.ids import (
     VariantId,
 )
 from mor.markets.store import load_market
+from mor.merchants.records import KybState
+from mor.merchants.store import set_kyb_state
 from mor.shops.records import OrderCopies
 from mor.storefront.carts import lock_cart, open_cart, set_quantity
 from mor.storefront.records import Storefront
@@ -42,6 +44,7 @@ from tests.flow.storefront_actions import (
     open_for_business,
     pay_for,
 )
+from tests.flow.taking_checks import left_now
 from tests.helpers import ENV
 from tests.quote.fixtures import quote_market
 from tests.shops.catalog import Goods, put
@@ -57,6 +60,7 @@ from tests.shops.support import (
 
 CODE = HsCode("620449")
 SG = CountryCode("SG")
+SMALL = MerchantSku("LIN-S")
 
 
 def run_shops(
@@ -112,19 +116,14 @@ async def storefront(conn: Connection, merchant_id: MerchantId) -> Storefront:
     return found
 
 
-@dataclass(frozen=True)
-class _IdRow:
-    id: VariantId
-
-
 async def variant_of(conn: Connection, sku: str) -> VariantId:
-    found = await one_row(
+    found = await one_value(
         conn,
         "SELECT id FROM variant WHERE merchant_sku = %(sku)s ORDER BY id",
         {"sku": sku},
-        _IdRow,
+        uuid.UUID,
     )
-    return found.id
+    return VariantId(found)
 
 
 async def cart_with(
@@ -169,27 +168,32 @@ async def sell(shops: Shops, merchant_id: MerchantId, sku: MerchantSku) -> None:
     assert isinstance(started, CheckoutSession), started
 
 
-@dataclass(frozen=True)
-class _OrderIdRow:
-    id: OrderId
-
-
-async def buy(
-    shops: Shops, merchant_id: MerchantId, wanted: dict[MerchantSku, int] | None = None
-) -> OrderId:
-    """A paid order, its facts handled."""
-    cart_id = await cart_with(shops, merchant_id, wanted or {MerchantSku("LIN-S"): 1})
+async def quoted_checkout(
+    shops: Shops,
+    merchant_id: MerchantId,
+    quantity: int = 1,
+    sku: MerchantSku = SMALL,
+) -> CheckoutSessionId:
+    """A checkout from a cart, its quote given."""
+    cart_id = await cart_with(shops, merchant_id, {sku: quantity})
     started = await check_out(shops, cart_id)
     assert isinstance(started, CheckoutSession), started
-    return await pay_in_full(shops, started.id)
+    await quote(shops, started.id)
+    return started.id
 
 
-async def pay_in_full(shops: Shops, session_id: CheckoutSessionId) -> OrderId:
-    """The buyer gives its address and pays, and the facts of its order are handled."""
-    await quote(shops, session_id)
+async def left(shops: Shops, sku: MerchantSku) -> int | None:
     async with await connect(shops.url) as conn:
-        ended = await pay_for(conn, session_id, shops.clock[0], shops.rng)
-        assert ended == "a checkout can be paid"
+        return await left_now(conn, await variant_of(conn, sku))
+
+
+async def set_kyb(shops: Shops, merchant_id: MerchantId, state: KybState) -> None:
+    async with await connect(shops.url) as conn, transaction(conn):
+        await set_kyb_state(conn, merchant_id, state, STAFF, shops.clock[0], shops.rng)
+
+
+async def psp_says(shops: Shops, outcome: str) -> None:
+    """Of the one payment that waits for its buyer."""
     await work(shops)
     async with await connect(shops.url) as conn:
         payment_id = await one_value(
@@ -201,18 +205,37 @@ async def pay_in_full(shops: Shops, session_id: CheckoutSessionId) -> OrderId:
         )
     answer = await shops.wired.control.post(
         f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
-        json={"outcome": "paid"},
+        json={"outcome": outcome},
     )
     assert answer.status_code == 200, answer.text
     await work(shops)
+
+
+async def buy(
+    shops: Shops, merchant_id: MerchantId, wanted: dict[MerchantSku, int] | None = None
+) -> OrderId:
+    """A paid order, its facts handled."""
+    cart_id = await cart_with(shops, merchant_id, wanted or {SMALL: 1})
+    started = await check_out(shops, cart_id)
+    assert isinstance(started, CheckoutSession), started
+    return await pay_in_full(shops, started.id)
+
+
+async def pay_in_full(shops: Shops, session_id: CheckoutSessionId) -> OrderId:
+    """The buyer gives its address and pays, and the facts of its order are handled."""
+    await quote(shops, session_id)
     async with await connect(shops.url) as conn:
-        made = await one_row(
+        ended = await pay_for(conn, session_id, shops.clock[0], shops.rng)
+        assert ended == "a checkout can be paid"
+    await psp_says(shops, "paid")
+    async with await connect(shops.url) as conn:
+        made = await one_value(
             conn,
             "SELECT id FROM order_ WHERE session_id = %(session)s",
             {"session": session_id},
-            _OrderIdRow,
+            uuid.UUID,
         )
-    return made.id
+    return OrderId(made)
 
 
 async def count_sessions(shops: Shops) -> int:

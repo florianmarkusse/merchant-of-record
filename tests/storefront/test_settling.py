@@ -16,7 +16,7 @@ from mor.db.connect import Connection, connect
 from mor.emails import into_mailbox
 from mor.ids import CountryCode, MerchantId, ShopDomain, StorefrontSlug
 from mor.merchants.records import KybState, Merchant
-from mor.merchants.store import create_merchant, read_merchant, set_kyb_state
+from mor.merchants.store import create_merchant, read_merchant
 from mor.public_ids import merchant_public_id, product_public_id
 from mor.storefront.approving import (
     AddressTaken,
@@ -41,6 +41,7 @@ from tests.storefront.support import (
     load_a_market,
     open_shop,
     run_shops,
+    set_kyb,
     storefront,
     visitor_at,
 )
@@ -60,11 +61,6 @@ async def _now(shops: Shops, merchant_id: MerchantId) -> _Now:
     async with await connect(shops.url) as conn:
         seller = await read_merchant(conn, merchant_id)
         return _Now(seller, await storefront(conn, merchant_id))
-
-
-async def _set_kyb(shops: Shops, merchant_id: MerchantId, state: KybState) -> None:
-    async with await connect(shops.url) as conn, transaction(conn):
-        await set_kyb_state(conn, merchant_id, state, STAFF, shops.clock[0], shops.rng)
 
 
 async def _staff_form(shops: Shops, merchant_id: MerchantId) -> dict[str, str]:
@@ -100,9 +96,9 @@ def test_a_merchant_names_its_storefront_until_we_approve_it_once(
         said = await enter(shops, "storefront/name", {"name": " Linen House "})
         assert "Saved." in said
         assert (await _now(shops, merchant_id)).seller.display_name == "Linen House"
-        await _set_kyb(shops, merchant_id, KybState.APPROVED)
+        await set_kyb(shops, merchant_id, KybState.APPROVED)
         for state in (KybState.APPROVED, KybState.SUSPENDED, KybState.PENDING):
-            await _set_kyb(shops, merchant_id, state)
+            await set_kyb(shops, merchant_id, state)
             page = await fetch(shops, "storefront")
             assert "storefront/name" not in page.text, "no form for it"
             said = await enter(shops, "storefront/name", {"name": "A Famous Brand"})
@@ -170,7 +166,7 @@ def test_a_merchant_takes_its_storefront_live_once_approved_and_pauses_it(
         assert (await _now(shops, merchant_id)).where.state == StorefrontState.PREVIEW
         said = await enter(shops, "storefront/state", {"move": "pause"})
         assert "Not paused" in said
-        await _set_kyb(shops, merchant_id, KybState.APPROVED)
+        await set_kyb(shops, merchant_id, KybState.APPROVED)
         assert "Go live" in (await fetch(shops, "storefront")).text
         said = await enter(shops, "storefront/state", {"move": "go_live"})
         assert "Your storefront is live" in said
@@ -187,7 +183,7 @@ def test_in_prod_the_page_says_that_no_storefront_goes_live_yet(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
-        await _set_kyb(shops, merchant_id, KybState.APPROVED)
+        await set_kyb(shops, merchant_id, KybState.APPROVED)
         prod = mor.web.main.make_app(
             settings_at(shops.url, Environment.PROD),
             None,

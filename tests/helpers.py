@@ -27,9 +27,12 @@ import mor.dev_vendors.app
 import mor.dev_vendors.connection
 import mor.web.main
 import tests.cluster
+from mor.carriers.accounts import create_carrier_account
+from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import DEV_SECRET_KEYS, Environment, Settings
 from mor.db.connect import Connection, connect
 from mor.emails import into_mailbox
+from mor.ids import CarrierCode
 from mor.messaging.delivery import (
     Candidate,
 )
@@ -42,6 +45,7 @@ from mor.messaging.routing import (
     consumer_kind,
 )
 from mor.messaging.worker import find_candidates, run_one
+from mor.provider_accounts import ProviderAccountKind
 from mor.sealed import parse_secret_keys
 
 
@@ -63,6 +67,22 @@ async def empty_tables(database_url: str) -> None:
         # autovacuum=off leaves: without this, 2,400 examples left 114 MB
         # and slowed each emptying from 55 to 77 ms.
         await conn.execute("VACUUM pg_class")
+
+
+async def fake_carrier(conn: Connection, now: datetime, rng: random.Random) -> None:
+    """The account at the fake carrier that the synthetic services are routed to."""
+    await create_carrier_account(
+        conn,
+        CarrierCode("carrier"),
+        CarrierProvider.FAKE,
+        ProviderAccountKind.FAKE,
+        "http://mor/_fake/carrier/keyed/acct",
+        VENDOR_TIMEOUT,
+        timedelta(hours=24),
+        PriceExpiry.CARRIER_FIRST,
+        now,
+        rng,
+    )
 
 
 async def advisory_locks_held(database_url: str) -> int:

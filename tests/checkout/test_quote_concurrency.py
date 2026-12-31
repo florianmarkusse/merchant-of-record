@@ -12,7 +12,7 @@ row alone would lock the lookup only after the state was read)."""
 
 import asyncio
 import random
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import conventions_core.tasks
 from messaging_kit.postgresql import (
@@ -24,9 +24,8 @@ from postgresql_kit.connection import transaction
 
 import mor.carriers.prices
 from mor.audit import Actor, ActorKind
-from mor.carriers.accounts import create_carrier_account
 from mor.carriers.prices import PriceCall
-from mor.carriers.records import CarrierProvider, Parcel, PriceExpiry
+from mor.carriers.records import Parcel
 from mor.checkout.addresses import Address
 from mor.checkout.flow import Waiting, submit_address
 from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
@@ -34,7 +33,6 @@ from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import connect
 from mor.ids import (
     ActorId,
-    CarrierCode,
     CheckoutSessionId,
     CountryCode,
     DialCode,
@@ -51,8 +49,12 @@ from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.provider_accounts import ProviderAccountKind
-from tests.helpers import ENV, KEYS, wire
+from tests.helpers import (
+    ENV,
+    KEYS,
+    fake_carrier,
+    wire,
+)
 from tests.quote.fixtures import WAREHOUSE, live_market
 from tests.races import until_blocked
 
@@ -94,18 +96,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                 rng,
             )
             await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
-            await create_carrier_account(
-                conn,
-                CarrierCode("carrier"),
-                CarrierProvider.FAKE,
-                ProviderAccountKind.FAKE,
-                "http://mor/_fake/carrier/keyed/acct",
-                timedelta(seconds=2),
-                timedelta(hours=24),
-                PriceExpiry.CARRIER_FIRST,
-                NOW,
-                rng,
-            )
+            await fake_carrier(conn, NOW, rng)
             sku = MerchantSku("LIN-01")
             hs_code = HsCode("610910")
             line = SoldLine(

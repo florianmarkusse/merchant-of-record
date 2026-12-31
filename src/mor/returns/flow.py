@@ -27,7 +27,7 @@ from mor.checkout.records import SoldLine
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.ids import ActorId, CountryCode, ServiceCode
+from mor.ids import ActorId, CountryCode
 from mor.markets.records import MarketSet, Service
 from mor.markets.store import read_market
 from mor.merchants.return_settings import read_choice
@@ -39,7 +39,7 @@ from mor.messaging.facts import (
 from mor.messaging.store import append_fact
 from mor.orders.store import LockedOrder
 from mor.quote.returning import counts_placeholders, return_services
-from mor.quote.shipping import carries_duties_paid
+from mor.quote.shipping import carries_duties_paid, service_of
 from mor.refunds.requests import RefundMade
 from mor.returns.records import LockedReturn, ReturnState
 from mor.returns.requests import (
@@ -83,13 +83,6 @@ class _Carried:
     account: CarrierAccount | None  # none: we have one with none of the carriers
 
 
-def _service(market: MarketSet, code: ServiceCode) -> Service:
-    for service in market.services:
-        if service.code == code:
-            return service
-    raise AssertionError(f"`return_service` names {code}, no service of its load")
-
-
 async def _carried_by(
     conn: Connection,
     market: MarketSet,
@@ -104,11 +97,11 @@ async def _carried_by(
     )
     assert offered, (leaves_from, goes_to)  # the return was asked by the same load
     for candidate in offered:
-        service = _service(market, candidate.service)
+        service = service_of(market, candidate.service)
         account = await carrier_account(conn, service.carrier)
         if account is not None:
             return _Carried(service, account)
-    return _Carried(_service(market, offered[0].service), None)
+    return _Carried(service_of(market, offered[0].service), None)
 
 
 async def create_label(

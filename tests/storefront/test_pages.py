@@ -1,28 +1,27 @@
 """A storefront as a buyer's browser meets it (docs/design-storefront.md §6): its host,
 who may look, what is shown, and the cart up to checkout."""
 
-from datetime import timedelta
-
 import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.catalog.entering import lock_entry_by_hand
 from mor.db.connect import connect
-from mor.ids import CarrierCode, CountryCode, MerchantId, StorefrontSlug
+from mor.ids import CountryCode, MerchantId, StorefrontSlug
 from mor.markets.store import load_market
 from mor.merchants.records import VendorAskSource
 from mor.merchants.store import create_merchant
 from mor.merchants.vendor_asks import take_vendor_asks
-from mor.provider_accounts import ProviderAccountKind
 from mor.quote.estimates import DAILY_STOREFRONT_ASKS
 from mor.storefront.settings import Moved, NotMoved, go_live, pause
 from mor.storefront.store import change_slug, make_example, storefront_of
 from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
-from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows
+from tests.helpers import (
+    ENV,
+    count_rows,
+    fake_carrier,
+)
 from tests.quote.fixtures import live_market
 from tests.shops.catalog import goods, put, with_stock
 from tests.shops.support import Shops, uninstall, work
@@ -340,18 +339,7 @@ async def _price_by_carrier(shops: Shops) -> None:
     now, rng = shops.clock[0], shops.rng
     async with await connect(shops.url) as conn, transaction(conn):
         await load_market(conn, live_market(), "carrier-priced", STAFF, now, rng)
-        await create_carrier_account(
-            conn,
-            CarrierCode("carrier"),
-            CarrierProvider.FAKE,
-            ProviderAccountKind.FAKE,
-            "http://mor/_fake/carrier/keyed/acct",
-            VENDOR_TIMEOUT,
-            timedelta(hours=24),
-            PriceExpiry.CARRIER_FIRST,
-            now,
-            rng,
-        )
+        await fake_carrier(conn, now, rng)
 
 
 def test_filling_a_cart_asks_the_carrier_and_looking_at_it_does_not(

@@ -4,10 +4,9 @@ each with its full total; the parts sum to it, every part is rounded by
 its named mode, and a card is left out with its reason."""
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import date
 from fractions import Fraction
 
-from mor.carriers.records import Parcel
 from mor.duties.port import RateQuestion
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
 from mor.ids import (
@@ -20,7 +19,6 @@ from mor.ids import (
 )
 from mor.markets.records import Charge, Collector, FeeComponent
 from mor.markets.rules import NotOpen
-from mor.markets.source import parse
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.quote.build import (
@@ -32,7 +30,6 @@ from mor.quote.build import (
     PartKind,
     Quote,
     QuoteLine,
-    QuoteRequest,
     QuoteResult,
     TransitDays,
     VendorAsk,
@@ -41,15 +38,14 @@ from mor.quote.build import (
 from mor.quote.return_windows import return_window_for
 from mor.quote.shipping import NotOffered, NotOfferedReason
 from mor.tax.line_rates import RateNeeded
-from tests.markets.fixtures import SG_GST, market_texts, shipping_texts
-from tests.quote.fixtures import SHIPPING, quote_market
+from tests.quote.fixtures import (
+    ON,
+    SHIPPING,
+    quote_market,
+    request_to,
+)
 
 
-ON = date(2026, 11, 18)
-NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
-BOX = Parcel(
-    weight_g=1000, length_mm=200, width_mm=150, height_mm=100
-)  # 1 kg; 0.6 kg by volume
 T_SHIRT = RateQuestion(CountryCode("TH"), CountryCode("VN"), HsCode("610910"))
 
 
@@ -91,14 +87,7 @@ def _amounts(quote: Quote, rate_card: RateCardCode) -> dict[str, int]:
 
 
 def test_an_order_above_the_border_limit_adds_tax_and_the_duty_paid_fee() -> None:
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("SG"),
-        lines=(_line(50000),),
-        parcel=BOX,
-        on=ON,
-        now=NOW,
-    )
+    request = request_to("SG", _line(50000))
     quote = _quote(build_quote(quote_market(), request, {}, {}))
     # Worked by hand: SGD 500.00; fees 3% and 5%; 1 kg at SGD 30.00,
     # demand SGD 1.00, fuel 50% of 31.00; GST 9% of (540.00 + 46.50) is
@@ -132,14 +121,7 @@ def test_only_services_leaving_from_the_ship_from_are_offered() -> None:
     market = quote_market({"services": services})
     offered: dict[str, list[str]] = {}
     for origin in ("VN", "TH", "MY"):
-        request = QuoteRequest(
-            origin=CountryCode(origin),
-            destination=CountryCode("SG"),
-            lines=(_line(10000),),
-            parcel=BOX,
-            on=ON,
-            now=NOW,
-        )
+        request = request_to("SG", _line(10000), origin=origin)
         result = build_quote(market, request, {}, {})
         keys: list[str] = []
         if isinstance(result, Quote):
@@ -152,14 +134,7 @@ def test_only_services_leaving_from_the_ship_from_are_offered() -> None:
 def test_below_the_limit_nothing_is_due_and_every_card_is_offered_cheapest_first() -> (
     None
 ):
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("SG"),
-        lines=(_line(10000),),
-        parcel=BOX,
-        on=ON,
-        now=NOW,
-    )
+    request = request_to("SG", _line(10000))
     quote = _quote(build_quote(quote_market(), request, {}, {}))
     cards: list[str] = []
     for option in quote.options:
@@ -175,14 +150,7 @@ def test_duty_and_tax_are_shared_over_the_lines_by_their_value() -> None:
     quote = _quote(
         build_quote(
             quote_market(),
-            QuoteRequest(
-                origin=CountryCode("VN"),
-                destination=CountryCode("SG"),
-                lines=lines,
-                parcel=BOX,
-                on=ON,
-                now=NOW,
-            ),
+            request_to("SG", *lines),
             {},
             {},
         )
@@ -202,14 +170,7 @@ def test_duty_and_tax_are_shared_over_the_lines_by_their_value() -> None:
 
 def test_a_card_offered_in_vendor_mode_waits_for_the_vendors_rate() -> None:
     market = quote_market(duty_sources="TH,vendor,acme,\n")
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("TH"),
-        lines=(_line(5000, Currency.USD),),
-        parcel=BOX,
-        on=ON,
-        now=NOW,
-    )
+    request = request_to("TH", _line(5000, Currency.USD))
     assert build_quote(market, request, {}, {}) == InputsMissing(
         asks=(VendorAsk(DutyVendorName("acme"), T_SHIRT),), waiting=()
     )
@@ -260,14 +221,7 @@ def test_a_card_offered_in_vendor_mode_waits_for_the_vendors_rate() -> None:
 
 
 def test_a_line_without_the_hs_code_its_duty_needs_is_refused() -> None:
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("TH"),
-        lines=(_line(5000, Currency.USD, hs=None),),
-        parcel=BOX,
-        on=ON,
-        now=NOW,
-    )
+    request = request_to("TH", _line(5000, Currency.USD, hs=None))
     result = build_quote(quote_market(), request, {}, {})
     assert result == LineRateRefused(
         0, Charge.DUTY, RateNeeded(Charge.DUTY, "no_hs_code")
@@ -277,14 +231,7 @@ def test_a_line_without_the_hs_code_its_duty_needs_is_refused() -> None:
 def test_a_closed_country_or_a_missing_fee_rule_is_refused() -> None:
     closed = build_quote(
         quote_market(),
-        QuoteRequest(
-            origin=CountryCode("VN"),
-            destination=CountryCode("DE"),
-            lines=(_line(5000),),
-            parcel=BOX,
-            on=ON,
-            now=NOW,
-        ),
+        request_to("DE", _line(5000)),
         {},
         {},
     )
@@ -295,14 +242,7 @@ def test_a_closed_country_or_a_missing_fee_rule_is_refused() -> None:
             "fx,,0,,,2026-01-01,agreed,made up,\n"
         }
     )
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("SG"),
-        lines=(_line(5000),),
-        parcel=BOX,
-        on=ON,
-        now=NOW,
-    )
+    request = request_to("SG", _line(5000))
     assert build_quote(no_margin, request, {}, {}) == NoFeeRule(FeeComponent.MOR_MARGIN)
 
 
@@ -310,14 +250,7 @@ def test_a_quote_names_the_placeholders_it_used() -> None:
     quote = _quote(
         build_quote(
             quote_market(),
-            QuoteRequest(
-                origin=CountryCode("VN"),
-                destination=CountryCode("SG"),
-                lines=(_line(5000),),
-                parcel=BOX,
-                on=ON,
-                now=NOW,
-            ),
+            request_to("SG", _line(5000)),
             {},
             {},
         )
@@ -330,14 +263,7 @@ def test_a_quote_names_the_placeholders_it_used() -> None:
 
 
 def _to_singapore(windows: str) -> QuoteResult:
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=CountryCode("SG"),
-        lines=(_line(5000),),
-        parcel=BOX,
-        on=ON,
-        now=NOW,
-    )
+    request = request_to("SG", _line(5000))
     return build_quote(quote_market({"return_windows": windows}), request, {}, {})
 
 
@@ -361,15 +287,13 @@ def test_no_quote_without_a_return_window() -> None:
 
 def test_a_country_in_two_groups_takes_the_longer_window() -> None:
     for near, far in ((7, 10), (10, 7)):
-        texts = market_texts(SG_GST) | shipping_texts(
+        market = quote_market(
             {
                 "return_windows": f"NEAR,{near},2026-01-01,agreed,made up,\n"
                 f"FAR,{far},2026-02-01,agreed,made up,\n"
                 ",14,2026-01-01,agreed,made up,\n"
-            }
+            },
+            groups="NEAR,Near,region,SG\nFAR,Far,region,SG TH\n",
         )
-        texts["groups"] += "NEAR,Near,region,SG\nFAR,Far,region,SG TH\n"
-        market = parse(texts)
-        assert not isinstance(market, list), market
         window = return_window_for(market, CountryCode("SG"), ON)
         assert window is not None and window.days == 10

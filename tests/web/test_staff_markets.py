@@ -13,20 +13,26 @@ import postgresql_kit.connection
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment
 from mor.db.connect import connect
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
 from mor.emails import into_mailbox
-from mor.ids import ActorId, CarrierCode, DutyVendorName
+from mor.ids import ActorId, DutyVendorName
 from mor.markets.source import parse
 from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.web.main import make_app
-from tests.helpers import ENV, KEYS, NO_HTTP, count_rows, settings_at, wire
+from tests.helpers import (
+    ENV,
+    KEYS,
+    NO_HTTP,
+    count_rows,
+    fake_carrier,
+    settings_at,
+    wire,
+)
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 from tests.payments.support import words
 from tests.quote.fixtures import live_market, quote_market
@@ -369,18 +375,7 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, live_market(), "live", LOADER, NOW, rng)
-            await create_carrier_account(
-                conn,
-                CarrierCode("carrier"),
-                CarrierProvider.FAKE,
-                ProviderAccountKind.FAKE,
-                "http://mor/_fake/carrier/keyed/acct",
-                timedelta(seconds=5),
-                timedelta(hours=24),
-                PriceExpiry.CARRIER_FIRST,
-                NOW,
-                rng,
-            )
+            await fake_carrier(conn, NOW, rng)
         wired = wire(database_url, lambda: NOW, lambda: rng)
 
         before = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text

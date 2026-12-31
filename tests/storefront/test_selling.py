@@ -13,7 +13,7 @@ from mor.catalog.shop_prices import record_tax_setting
 from mor.checkout.records import AfterPayment, CheckoutSession
 from mor.checkout.sessions import session_by_id
 from mor.db.connect import Connection, connect
-from mor.ids import CheckoutSessionId, HsCode, MerchantId, MerchantSku, VariantId
+from mor.ids import CheckoutSessionId, HsCode, MerchantSku, VariantId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.flow import NotPayable, pay
@@ -57,6 +57,7 @@ from tests.storefront.support import (
     check_out_on,
     live_shop,
     quote,
+    quoted_checkout,
     run_shops,
     storefront,
     variant_of,
@@ -66,14 +67,6 @@ from tests.storefront.support import (
 S, M = MerchantSku("LIN-S"), MerchantSku("LIN-M")
 SHIRT = goods("p-1", S, M)  # five of each
 SCARF = goods("p-2", "SCARF")
-
-
-async def _payable(shops: Shops, merchant_id: MerchantId) -> CheckoutSession:
-    """A checkout from a cart, quoted."""
-    started = await check_out(shops, await cart_with(shops, merchant_id, {S: 1}))
-    assert isinstance(started, CheckoutSession), started
-    await quote(shops, started.id)
-    return started
 
 
 async def _pay(shops: Shops, session_id: CheckoutSessionId) -> str:
@@ -175,13 +168,13 @@ def test_a_paused_storefront_starts_no_checkout_and_open_ones_can_still_be_paid(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
-        started = await _payable(shops, merchant_id)
+        session_id = await quoted_checkout(shops, merchant_id)
         async with await connect(shops.url) as conn, transaction(conn):
             entry = await lock_entry_by_hand(conn, merchant_id)
             await pause(conn, entry, STAFF, shops.clock[0])
         cart_id = await cart_with(shops, merchant_id, {S: 1})
         assert await check_out(shops, cart_id) == NotSelling()
-        assert await _pay(shops, started.id) == "a checkout can be paid"
+        assert await _pay(shops, session_id) == "a checkout can be paid"
 
     run_shops(database_url, body)
 
@@ -191,16 +184,16 @@ def test_a_checkout_of_a_shop_that_left_cannot_be_paid_also_once_it_is_back(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
-        started = await _payable(shops, merchant_id)
-        assert "take payments right now" not in await _page(shops, started.id)
+        session_id = await quoted_checkout(shops, merchant_id)
+        assert "take payments right now" not in await _page(shops, session_id)
         await uninstall(shops)
         await work(shops)
         closed = "no payment: the storefront closed"
-        assert await _pay(shops, started.id) == closed
-        assert "take payments right now" in await _page(shops, started.id)
+        assert await _pay(shops, session_id) == closed
+        assert "take payments right now" in await _page(shops, session_id)
         await install(shops)
         assert (await open_app(shops)).status_code == 200
-        assert await _pay(shops, started.id) == closed
+        assert await _pay(shops, session_id) == closed
 
     run_shops(database_url, body)
 
@@ -211,7 +204,7 @@ def test_a_buyers_step_waits_for_a_shop_that_is_leaving_and_is_refused(
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
-        started = await _payable(shops, merchant_id)
+        session_id = await quoted_checkout(shops, merchant_id)
         cart_id = await cart_with(shops, merchant_id, {S: 1})
         ended: list[object] = []
 
@@ -222,10 +215,10 @@ def test_a_buyers_step_waits_for_a_shop_that_is_leaving_and_is_refused(
             if step == "checkout":
                 ended.append(await check_out_on(conn, shops, cart_id))
                 return
-            option = await first_option(conn, started.id)
+            option = await first_option(conn, session_id)
             now, rng = shops.clock[0], shops.rng
             ended.append(
-                await pay(conn, started.id, option, "card", CART_URL, BUYER, now, rng)
+                await pay(conn, session_id, option, "card", CART_URL, BUYER, now, rng)
             )
 
         await second_waits(shops.url, leaves, buys)

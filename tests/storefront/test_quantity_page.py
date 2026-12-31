@@ -6,23 +6,20 @@ import re
 from dataclasses import dataclass
 
 import pytest
-from postgresql_kit.rows import one_value
 
-from mor.checkout.records import CheckoutSession
 from mor.db.connect import connect
-from mor.ids import CheckoutSessionId, MerchantId, MerchantSku, ShopDomain, VariantId
+from mor.ids import CheckoutSessionId, MerchantSku, ShopDomain, VariantId
 from tests.flow.storefront_actions import pay_for
-from tests.flow.taking_checks import left_now
 from tests.helpers import count_rows, empty_tables, wire
 from tests.races import new_race, run_race, second_stops_at
 from tests.shops.catalog import delete, goods, with_stock
 from tests.shops.pages import address, enter, fetch, send
 from tests.shops.support import Shops, install, session_token, work
 from tests.storefront.support import (
-    cart_with,
-    check_out,
+    left,
     live_shop,
-    quote,
+    psp_says,
+    quoted_checkout,
     run_shops,
     variant_of,
 )
@@ -76,42 +73,10 @@ async def _variant(shops: Shops, sku: MerchantSku) -> VariantId:
         return await variant_of(conn, sku)
 
 
-async def _left(shops: Shops, variant_id: VariantId) -> int | None:
-    async with await connect(shops.url) as conn:
-        return await left_now(conn, variant_id)
-
-
-async def _checkout(
-    shops: Shops, merchant_id: MerchantId, quantity: int
-) -> CheckoutSessionId:
-    started = await check_out(shops, await cart_with(shops, merchant_id, {S: quantity}))
-    assert isinstance(started, CheckoutSession), started
-    await quote(shops, started.id)
-    return started.id
-
-
 async def _pays(shops: Shops, session_id: CheckoutSessionId) -> None:
     async with await connect(shops.url) as conn:
         ended = await pay_for(conn, session_id, shops.clock[0], shops.rng)
     assert ended == "a checkout can be paid"
-
-
-async def _psp_takes_the_money(shops: Shops) -> None:
-    await work(shops)
-    async with await connect(shops.url) as conn:
-        payment_id = await one_value(
-            conn,
-            "SELECT id FROM fake_vendor.psp_fake_payment"
-            " WHERE status = 'requires_action'",
-            {},
-            str,
-        )
-    answer = await shops.wired.control.post(
-        f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
-        json={"outcome": "paid"},
-    )
-    assert answer.status_code == 200, answer.text
-    await work(shops)
 
 
 def test_a_merchant_sees_what_is_left_bought_and_being_paid_of_its_number(
@@ -130,10 +95,10 @@ def test_a_merchant_sees_what_is_left_bought_and_being_paid_of_its_number(
         assert _row(saved, small).source == "its own number: 7"
         assert _row(saved, await _variant(shops, M)).left == "5"
 
-        await _pays(shops, await _checkout(shops, merchant_id, 2))
+        await _pays(shops, await quoted_checkout(shops, merchant_id, 2))
         paying = _row((await fetch(shops, PATH)).text, small)
         assert (paying.left, paying.bought, paying.being_paid) == ("5", "0", "2")
-        await _psp_takes_the_money(shops)
+        await psp_says(shops, "paid")
         bought = _row((await fetch(shops, PATH)).text, small)
         assert (bought.left, bought.bought, bought.being_paid) == ("5", "2", "0")
 
@@ -156,7 +121,7 @@ def test_a_form_shown_before_a_buyer_paid_is_refused_and_asks_to_count_again(
         merchant_id = await live_shop(shops, SHIRT)
         small = await _variant(shops, S)
         shown = (await fetch(shops, PATH)).text
-        await _pays(shops, await _checkout(shops, merchant_id, 1))
+        await _pays(shops, await quoted_checkout(shops, merchant_id, 1))
         of_small = {"variant": str(small), "seen": _row(shown, small).seen}
         for path, form in (
             (PATH, of_small | {"quantity": "4"}),
@@ -188,12 +153,12 @@ def test_one_number_holds_for_every_variant_without_its_own(
         assert _row(shown, small).left == "0"
         assert _row(shown, medium).source == "the number for every variant: 3"
         assert not _row(shown, medium).can_take_back
-        assert (await _left(shops, small), await _left(shops, medium)) == (0, 3)
+        assert (await left(shops, S), await left(shops, M)) == (0, 3)
         needs = (await fetch(shops, "products")).text
         assert "a number you set for us" in needs
         shown = await enter(shops, REMOVE, {"seen": _seen_for_each(shown)})
         assert "You set none" in shown
-        assert (await _left(shops, small), await _left(shops, medium)) == (0, 5)
+        assert (await left(shops, S), await left(shops, M)) == (0, 5)
 
     run_shops(database_url, body)
 
@@ -286,7 +251,7 @@ def test_a_page_read_as_a_buyer_pays_never_hides_the_payment_from_its_form(
 
         async def body(shops: Shops, stop: int = stop) -> None:
             merchant_id = await live_shop(shops, SHIRT)
-            session_id = await _checkout(shops, merchant_id, 1)
+            session_id = await quoted_checkout(shops, merchant_id, 1)
             small = await _variant(shops, S)
             row = _row(await at_once(shops, session_id, stop), small)
             form = {"variant": str(small), "quantity": "4", "seen": row.seen}

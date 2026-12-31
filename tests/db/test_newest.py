@@ -11,9 +11,8 @@ from datetime import UTC, datetime, timedelta
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.carriers.accounts import create_carrier_account
 from mor.carriers.prices import NoCarrierAccount, read_price, request_shipping_price
-from mor.carriers.records import CarrierProvider, Parcel, PriceExpiry, PriceQuestion
+from mor.carriers.records import Parcel, PriceQuestion
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CarrierCode, CountryCode, HsCode, MerchantSku, ServiceCode
 from mor.markets.store import Loaded, latest_load, load_market
@@ -38,6 +37,7 @@ from mor.psp.port import (
     SettlementMode,
     StatusMode,
 )
+from tests.helpers import fake_carrier
 from tests.payments.support import (
     FAT_SALE_KEYED,
     Setup,
@@ -76,18 +76,7 @@ async def _merchant(conn: Connection, rng: random.Random) -> Merchant:
 
 
 async def _carrier(conn: Connection, rng: random.Random) -> None:
-    await create_carrier_account(
-        conn,
-        CarrierCode("carrier"),
-        CarrierProvider.FAKE,
-        ProviderAccountKind.FAKE,
-        "http://mor/_fake/carrier/keyed/acct",
-        timedelta(seconds=2),
-        timedelta(hours=24),
-        PriceExpiry.CARRIER_FIRST,
-        NOW,
-        rng,
-    )
+    await fake_carrier(conn, NOW, rng)
 
 
 async def _psp(conn: Connection, name: str, rng: random.Random) -> PspAccount:

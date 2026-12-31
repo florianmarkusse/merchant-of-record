@@ -36,7 +36,7 @@ from mor.checkout.addresses import Address, parse_address
 from mor.config import load_settings
 from mor.db.connect import Connection, connect
 from mor.db.locks import advisory_lock
-from mor.ids import ActorId, ApiKeyId, ShopAppId
+from mor.ids import ActorId, ApiKeyId, MerchantId, ShopAppId
 from mor.markets.store import market_in_force
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState
 from mor.merchants.ship_from import set_ship_from, ship_from_countries
@@ -58,6 +58,15 @@ from mor.storefront.approving import Settled, settle_merchant
 OPERATOR = Actor(ActorKind.STAFF, ActorId("cli"))
 
 
+async def _known_merchant(conn: Connection, wanted: str) -> MerchantId | None:
+    """None: there is no such merchant, which this told the person."""
+    merchant_id = parse_merchant_id(wanted)
+    if merchant_id is None or await find_merchant(conn, merchant_id) is None:
+        print(f"no merchant {wanted}", file=sys.stderr)
+        return None
+    return merchant_id
+
+
 async def _link(
     conn: Connection, app_id: ShopAppId, shop: str, wanted: str, now: datetime
 ) -> int:
@@ -65,13 +74,12 @@ async def _link(
     if shop_domain is None:
         print(f"not a shop's address: {shop}", file=sys.stderr)
         return 1
-    merchant_id = parse_merchant_id(wanted)
     async with (
         advisory_lock(conn, opening_lock(app_id, shop_domain)),
         transaction(conn),
     ):
-        if merchant_id is None or await find_merchant(conn, merchant_id) is None:
-            print(f"no merchant {wanted}", file=sys.stderr)
+        merchant_id = await _known_merchant(conn, wanted)
+        if merchant_id is None:
             return 1
         linked = await link_shop(conn, app_id, shop_domain, merchant_id, OPERATOR, now)
     match linked:
@@ -152,13 +160,9 @@ async def _main(argv: list[str]) -> int:
                         f"kyb {seller.kyb_state}",
                     )
             case "key":
-                merchant_id = parse_merchant_id(args.merchant)
                 async with transaction(conn):
-                    if (
-                        merchant_id is None
-                        or await find_merchant(conn, merchant_id) is None
-                    ):
-                        print(f"no merchant {args.merchant}", file=sys.stderr)
+                    merchant_id = await _known_merchant(conn, args.merchant)
+                    if merchant_id is None:
                         return 1
                     new = await create_api_key(
                         conn, merchant_id, key_env(settings.environment), now, rng
@@ -173,27 +177,20 @@ async def _main(argv: list[str]) -> int:
                     return 1
                 print(f"revoked {args.key_id}")
             case "kyb":
-                merchant_id = parse_merchant_id(args.merchant)
                 state = KybState(args.state)
-                known = False
-                if merchant_id is not None:
-                    async with transaction(conn):
-                        settled = await settle_merchant(
-                            conn, merchant_id, state, None, OPERATOR, now, rng
-                        )
-                        known = isinstance(settled, Settled)
-                if not known:
-                    print(f"no merchant {args.merchant}", file=sys.stderr)
-                    return 1
+                async with transaction(conn):
+                    merchant_id = await _known_merchant(conn, args.merchant)
+                    if merchant_id is None:
+                        return 1
+                    settled = await settle_merchant(
+                        conn, merchant_id, state, None, OPERATOR, now, rng
+                    )
+                assert isinstance(settled, Settled), "it is there, and no name changes"
                 print(f"{args.merchant} kyb {state}")
             case "ship-from":
-                merchant_id = parse_merchant_id(args.merchant)
                 async with transaction(conn):
-                    if (
-                        merchant_id is None
-                        or await find_merchant(conn, merchant_id) is None
-                    ):
-                        print(f"no merchant {args.merchant}", file=sys.stderr)
+                    merchant_id = await _known_merchant(conn, args.merchant)
+                    if merchant_id is None:
                         return 1
                     market = await market_in_force(conn)
                     if market is None:

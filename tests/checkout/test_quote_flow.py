@@ -8,14 +8,13 @@ import asyncio
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import httpx2
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, Parcel, PriceExpiry
+from mor.carriers.records import Parcel
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.quotes import MadeQuote, read_quote, stored_from
@@ -31,7 +30,6 @@ from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import connect
 from mor.ids import (
     ActorId,
-    CarrierCode,
     CheckoutSessionId,
     CountryCode,
     GoodsCategory,
@@ -48,9 +46,15 @@ from mor.merchants.store import create_api_key, create_merchant, set_kyb_state
 from mor.messaging.worker import drain_once
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.provider_accounts import ProviderAccountKind
 from mor.quote.build import Quote, QuoteLine, QuoteRequest, build_quote
-from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
+from tests.helpers import (
+    ENV,
+    KEYS,
+    Wired,
+    count_rows,
+    fake_carrier,
+    wire,
+)
 from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
 
@@ -155,18 +159,7 @@ async def _with_setup(
             NOW,
             rng,
         )
-        await create_carrier_account(
-            conn,
-            CarrierCode("carrier"),
-            CarrierProvider.FAKE,
-            ProviderAccountKind.FAKE,
-            "http://mor/_fake/carrier/keyed/acct",
-            VENDOR_TIMEOUT,
-            timedelta(hours=24),
-            PriceExpiry.CARRIER_FIRST,
-            NOW,
-            rng,
-        )
+        await fake_carrier(conn, NOW, rng)
     async with wired.http, wired.control:
         await body(
             Setup(

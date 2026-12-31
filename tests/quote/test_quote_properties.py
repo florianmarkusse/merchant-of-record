@@ -15,7 +15,7 @@ the synthetic set and on the research files themselves:
 """
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from fractions import Fraction
 
 from hypothesis import given, strategies
@@ -51,12 +51,16 @@ from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode, round_fraction
 from mor.quote.build import Quote, QuoteLine, QuoteRequest, build_quote
 from mor.quote.groups import PartKind
-from tests.quote.fixtures import live_market, quote_market
+from tests.quote.fixtures import (
+    NOW,
+    live_market,
+    quote_market,
+    request_to,
+)
 
 
 SYNTHETIC = quote_market()
 LIVE = live_market()
-NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
 _texts = read_texts(MARKETS_DIR)
 assert not isinstance(_texts, list)
 _research = parse(_texts)
@@ -189,14 +193,7 @@ def _check(market: MarketSet, request: QuoteRequest, quote: Quote) -> None:
 def test_any_order_on_the_synthetic_set_quotes_consistently_or_is_refused(
     destination: CountryCode, order: list[QuoteLine], parcel: Parcel, on: date
 ) -> None:
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=destination,
-        lines=tuple(order),
-        parcel=parcel,
-        on=on,
-        now=NOW,
-    )
+    request = request_to(destination, *order, parcel=parcel, on=on)
     result = build_quote(SYNTHETIC, request, _lookups((destination,)), {})
     if isinstance(result, Quote):
         _check(SYNTHETIC, request, result)
@@ -211,14 +208,7 @@ def test_any_order_on_the_synthetic_set_quotes_consistently_or_is_refused(
 def test_any_order_on_the_research_files_quotes_consistently_or_is_refused(
     destination: CountryCode, order: list[QuoteLine], parcel: Parcel, on: date
 ) -> None:
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=destination,
-        lines=tuple(order),
-        parcel=parcel,
-        on=on,
-        now=NOW,
-    )
+    request = request_to(destination, *order, parcel=parcel, on=on)
     result = build_quote(RESEARCH, request, RESEARCH_LOOKUPS, {})
     if isinstance(result, Quote):
         _check(RESEARCH, request, result)
@@ -277,14 +267,7 @@ def test_any_carrier_price_quotes_consistently_with_each_part_charged(
         destination=destination,
         parcel=parcel,
     )
-    request = QuoteRequest(
-        origin=CountryCode("VN"),
-        destination=destination,
-        lines=tuple(order),
-        parcel=parcel,
-        on=days_start,
-        now=NOW,
-    )
+    request = request_to(destination, *order, parcel=parcel, on=days_start)
     result = build_quote(LIVE, request, _lookups((destination,)), {question: held})
     if not isinstance(result, Quote):
         return
