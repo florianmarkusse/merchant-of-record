@@ -30,8 +30,9 @@ from deploy_kit.config import (
 from deploy_kit.remote import Failed, VpsContext, app_uv_run
 
 
-# Placeholder until VPS 1 is provisioned (`docs/plan-demo.md` step 2).
-HOST: Final = "0.0.0.0"
+# VPS 1 — BorderTabby sandbox (`docs/plan-demo.md` step 2).
+HOST: Final = "159.195.147.238"
+HOST_IPV6: Final = "2a0a:4cc0:c1:c6f6:e817:d7ff:febe:6c6c"
 DEPLOY_USER: Final = "ubuntu"
 
 DOMAINS: Final = (
@@ -125,9 +126,6 @@ NOT_ARRIVED_PAYOUTS: Final = """
 
 
 def server_config() -> VpsDeployConfig:
-    egress: tuple[EnvStatic, ...] = ()
-    if HOST != "0.0.0.0":
-        egress = (EnvStatic(key="EGRESS_IPS", value=HOST),)
     return VpsDeployConfig(
         project="mor",
         host=HOST,
@@ -172,7 +170,7 @@ def server_config() -> VpsDeployConfig:
                     key="STOREFRONT_ORIGIN",
                     value="https://{slug}.sandbox.bordertabby.com",
                 ),
-                *egress,
+                EnvStatic(key="EGRESS_IPS", value=f"{HOST},{HOST_IPV6}"),
             ),
             # Generated once on the server; never copied from the laptop
             # (`docs/design-test-setup.md` §2).
@@ -264,10 +262,14 @@ def probe(ctx: VpsContext) -> Failed | None:
     return None
 
 
+def enroll_staff_args(email: str) -> list[str]:
+    return ["python", "-m", "mor.staff", "enroll", email]
+
+
 def enroll_staff(ctx: VpsContext, email: str) -> Failed | None:
     print(f"==> Enrolling staff person {email}")
-    if app_uv_run(ctx, ["python", "-m", "mor.staff", "add", email]) != 0:
-        return Failed("mor.staff add")
+    if app_uv_run(ctx, enroll_staff_args(email)) != 0:
+        return Failed("mor.staff enroll")
     return None
 
 

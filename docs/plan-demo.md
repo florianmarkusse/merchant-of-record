@@ -56,28 +56,26 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: step 2** (BorderTabby sandbox VPS deploy at `sandbox.bordertabby.com`), which waits on
-the user, as does 3b.
-Step 2 code and config are built and tested: `deploy-kit` supports `DeployEnvironment` and
-`extra_packages` (WeasyPrint Pango/font packages), runtime conventions packages are vendored
-as wheels in `vendor/`, `GET /healthz` and `mor.messaging.worker --no-reload` are added, and
-`deploy/` holds `deploy.py` (with `migrate`, `load-markets`, `seed`, `probe`, `enroll-staff`,
-and `sql_checks` for outbox, `late_payouts`, and `not_arrived`), nginx configs (6 explicit
-hostnames over HTTP-01, unknown hosts refused, rate-limited sign-in, `/hosts/certificate`
-blocked publicly), systemd units, and READMEs. Remaining for step 2: provision VPS 1 + DNS,
-set `HOST` in `deploy/deploy.py`, run `backup-setup`, `bootstrap`, generate `SECRET_KEYS` on
-the server, run `cert`, `migrate`, `load-markets`, `seed`, `probe`, `enroll-staff`, and
-verify an end-to-end checkout on `https://sandbox.bordertabby.com`.
+**Next: finish step 2** (laptop-side `backup-setup` + end-to-end checkout check on
+`https://sandbox.bordertabby.com`), then **step 4** (connect and verify WooCommerce).
 
-Step 3a is done: `deploy/demo_shops/` (README there) runs WooCommerce, Magento 2 (Mage-OS
-4.2.0, which needs no Adobe account) and the landing page behind nginx in Docker Compose, the
-same files on the laptop and on VPS 2. Both shops install from nothing with one synthetic
-range and our extensions, whose order copies, races, emails and cart form were tried there
-(`design-in-shop.md` §6). No shop was connected to BorderTabby yet, and `shops.py cert` has
-not run against Let's Encrypt.
+Step 2 is live on VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM): `HOST` and `HOST_IPV6`
+are set in `deploy/deploy.py` (and `enroll-staff` fixed to pass `enroll` to `mor.staff`),
+`bootstrap`, `SECRET_KEYS`, `cert` (6-domain Let's Encrypt cert), `migrate`, `load-markets`,
+`seed`, `probe`, and `enroll-staff` (`florian.markusse@bordertabby.com` and
+`alex.bui@bordertabby.com`) all succeeded, and `https://sandbox.bordertabby.com/healthz`
+answers 200. Remaining for step 2: run `uv run python deploy/deploy.py backup-setup` from
+the main checkout, commit `deploy/backup-*.pub`, run `deploy.py config`, verify a backup
+runs/pulls, and verify an end-to-end checkout on `https://sandbox.bordertabby.com`.
 
-Step 2 waits on provisioning VPS 1 and DNS records; step 3b on VPS 2 and DNS; step 6 on
-opening a BigCommerce sandbox/trial store.
+Steps 3a and 3b are done: `deploy/demo_shops/` (README there) runs WooCommerce, Magento 2
+(Mage-OS 4.2.0, which needs no Adobe account) and the landing page behind nginx in Docker
+Compose on VPS 2 (`159.195.146.90`, Debian 13, 8 GB RAM) with SSH hardening, ufw, Let's
+Encrypt TLS for `demo.bordertabby.com`, `woo.demo.bordertabby.com`, and
+`magento.demo.bordertabby.com` (all answering 200 over HTTPS), and a daily
+`demo-shops-cert.timer` with Telegram `OnFailure=` alerts.
+
+Step 6 waits on opening a BigCommerce sandbox/trial store.
 
 ## Steps
 
@@ -135,6 +133,8 @@ Tier: standard — first deploy of the stack to its server, its certificate and 
   README says, get the certificate, and verify both stores load over HTTPS.
 - Run `shops.py cert` on a timer that alerts when it fails (`deploy.md`), and keep SSH and
   the firewall as on VPS 1.
+
+Done.
 
 ### 4. Connect and verify the WooCommerce demo
 

@@ -106,3 +106,16 @@ def test_sql_checks_run_against_migrated_database(database_url: str) -> None:
             assert count == "0", f"{check.name} expected 0, got {out!r}"
         else:
             assert out != "", f"{check.name} returned empty output"
+
+
+def test_enroll_staff_command_matches_mor_staff_cli() -> None:
+    args = deploy.deploy.enroll_staff_args("staff@example.com")
+    assert args[:3] == ["python", "-m", "mor.staff"]
+    result = subprocess.run(
+        ["uv", "run", "--no-sync", "python", "-m", "mor.staff", args[3], "--help"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
