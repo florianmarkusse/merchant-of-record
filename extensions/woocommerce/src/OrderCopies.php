@@ -104,7 +104,7 @@ final class OrderCopies
         $data = $parsed['data'];
         $table = self::tableName();
 
-        $wpdb->query('START TRANSACTION');
+        self::begin();
         $inTx = true;
         $changedProducts = [];
 
@@ -115,6 +115,7 @@ final class OrderCopies
                     $data['reference'],
                 ),
             );
+            self::throwIfRefused();
             if ($existing !== null) {
                 $wpdb->query('COMMIT');
                 $inTx = false;
@@ -166,7 +167,8 @@ final class OrderCopies
                 if ($stockRow['stock_status'] !== 'instock' || $stockRow['stock'] < $needed) {
                     $wpdb->query('ROLLBACK');
                     $inTx = false;
-                    return new \WP_REST_Response(['error' => 'too_few_left'], 409);
+                    return self::madeMeanwhile($data['reference'])
+                        ?? new \WP_REST_Response(['error' => 'too_few_left'], 409);
                 }
                 $toDecrement[$managedId] = [
                     'quantity' => $needed,
@@ -217,8 +219,29 @@ final class OrderCopies
             if ($inTx) {
                 $wpdb->query('ROLLBACK');
             }
-            return new \WP_REST_Response(['error' => $e->getMessage()], 500);
+            return self::madeMeanwhile($data['reference'])
+                ?? new \WP_REST_Response(['error' => $e->getMessage()], 500);
         }
+    }
+
+    /**
+     * The same request, sent again while the first was still under way, waits for that one's
+     * locks and then finds its stock taken or its reference used: the answer is its order.
+     */
+    private static function madeMeanwhile(string $reference): ?\WP_REST_Response
+    {
+        global $wpdb;
+        $table = self::tableName();
+        $copy = $wpdb->get_row(
+            $wpdb->prepare("SELECT wc_order_id, took_stock FROM {$table} WHERE reference = %s", $reference),
+        );
+        if ($copy === null) {
+            return null;
+        }
+        return new \WP_REST_Response([
+            'order' => (string) $copy->wc_order_id,
+            'took_stock' => (bool) $copy->took_stock,
+        ], 200);
     }
 
     public static function handleCancel(\WP_REST_Request $request): \WP_REST_Response
@@ -234,7 +257,7 @@ final class OrderCopies
         $wcOrderId = (int) $request->get_param('id');
         $table = self::tableName();
 
-        $wpdb->query('START TRANSACTION');
+        self::begin();
         $inTx = true;
         $changedProducts = [];
 
@@ -245,6 +268,7 @@ final class OrderCopies
                     $wcOrderId,
                 ),
             );
+            self::throwIfRefused();
             if ($row === null) {
                 $wpdb->query('ROLLBACK');
                 $inTx = false;
@@ -293,6 +317,7 @@ final class OrderCopies
                 ['%s'],
                 ['%s'],
             );
+            self::throwIfRefused();
 
             $wpdb->query('COMMIT');
             $inTx = false;
@@ -383,6 +408,29 @@ final class OrderCopies
     }
 
     /**
+     * Starts a transaction that reads each row as it is at that moment. In MySQL's usual
+     * isolation, MariaDB refuses to lock a row that changed since the transaction began
+     * (error 1020), which two orders for the same product cause.
+     */
+    private static function begin(): void
+    {
+        global $wpdb;
+        $wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        $wpdb->query('START TRANSACTION');
+    }
+
+    /**
+     * WordPress answers a failed query with nothing found and only notes the error.
+     */
+    private static function throwIfRefused(): void
+    {
+        global $wpdb;
+        if ($wpdb->last_error !== '') {
+            throw new \RuntimeException('database: ' . $wpdb->last_error);
+        }
+    }
+
+    /**
      * Locks _manage_stock, _stock, and _stock_status for a product inside the active InnoDB transaction.
      *
      * @return array{manage_stock: string, stock: int, stock_status: string}
@@ -398,6 +446,7 @@ final class OrderCopies
                 $productId,
             ),
         );
+        self::throwIfRefused();
         $meta = ['_manage_stock' => 'no', '_stock' => '0', '_stock_status' => 'outofstock'];
         if (is_array($rows)) {
             foreach ($rows as $row) {
@@ -425,6 +474,7 @@ final class OrderCopies
             ['%s'],
             ['%d', '%s'],
         );
+        self::throwIfRefused();
         $wpdb->update(
             $wpdb->postmeta,
             ['meta_value' => $status],
@@ -432,6 +482,7 @@ final class OrderCopies
             ['%s'],
             ['%d', '%s'],
         );
+        self::throwIfRefused();
         $lookupTable = $wpdb->prefix . 'wc_product_meta_lookup';
         $wpdb->update(
             $lookupTable,
@@ -440,6 +491,7 @@ final class OrderCopies
             ['%d', '%s'],
             ['%d'],
         );
+        self::throwIfRefused();
     }
 
     /**

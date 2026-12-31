@@ -16,7 +16,7 @@ use Magento\Framework\Message\ManagerInterface as MessageManagerInterface;
  * Checks the standing of an open BorderTabby checkout when the buyer returns to /checkout/cart.
  * Empties the cart only when BorderTabby reports `paid`.
  */
-final class CheckCartObserver implements ObserverInterface
+class CheckCartObserver implements ObserverInterface
 {
     public function __construct(
         private readonly Config $config,

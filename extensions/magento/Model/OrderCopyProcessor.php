@@ -8,7 +8,7 @@ use BorderTabby\Protocol\CopyWire;
 /**
  * HTTP response produced by OrderCopyProcessor.
  */
-final class OrderCopyResponse
+class OrderCopyResponse
 {
     /**
      * @param array<string, mixed>|null $body
@@ -23,7 +23,7 @@ final class OrderCopyResponse
  * Platform-tested business logic for POST /bordertabby/v1/orders and
  * POST /bordertabby/v1/orders/{id}/cancel (docs/design-in-shop.md §4).
  */
-final class OrderCopyProcessor
+class OrderCopyProcessor
 {
     public const UNAUTHORIZED_CODE = 'bordertabby_rest_unauthorized';
 
@@ -102,7 +102,8 @@ final class OrderCopyProcessor
                 if (!$check['ok']) {
                     $this->storage->rollBack();
                     $inTx = false;
-                    return new OrderCopyResponse(409, ['error' => $check['reason']]);
+                    return $this->madeMeanwhile($data['reference'])
+                        ?? new OrderCopyResponse(409, ['error' => $check['reason']]);
                 }
                 $stockMode = $check['stock_mode'];
                 $stockId = $check['stock_id'];
@@ -136,8 +137,25 @@ final class OrderCopyProcessor
             if ($inTx) {
                 $this->storage->rollBack();
             }
-            return new OrderCopyResponse(500, ['error' => $e->getMessage()]);
+            return $this->madeMeanwhile($data['reference'])
+                ?? new OrderCopyResponse(500, ['error' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * The same request, sent again while the first was still under way, waits for that one's
+     * locks and then finds its stock taken or its reference used: the answer is its order.
+     */
+    private function madeMeanwhile(string $reference): ?OrderCopyResponse
+    {
+        $copy = $this->storage->lockCopyByReference($reference);
+        if ($copy === null) {
+            return null;
+        }
+        return new OrderCopyResponse(200, [
+            'order' => (string) $copy['magento_order_id'],
+            'took_stock' => $copy['took_stock'],
+        ]);
     }
 
     public function cancel(

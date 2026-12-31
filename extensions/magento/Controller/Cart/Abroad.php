@@ -20,7 +20,7 @@ use Magento\Framework\UrlInterface;
  * POST /bordertabby/cart/abroad
  * Starts or retries a BorderTabby international checkout for the current Magento cart.
  */
-final class Abroad implements HttpPostActionInterface
+class Abroad implements HttpPostActionInterface
 {
     public function __construct(
         private readonly RequestInterface $request,

@@ -73,6 +73,8 @@ check(VariantId::decode('abc') === null, 'decode rejects non-numeric');
 check(VariantId::decode('19&broken') === null, 'decode rejects missing =');
 check(VariantId::decode('19&=val') === null, 'decode rejects empty name');
 
+require __DIR__ . '/order_copies.php';
+
 if ($failures > 0) {
     fwrite(STDERR, "{$failures} failure(s) in WooCommerce PHP tests\n");
     exit(1);

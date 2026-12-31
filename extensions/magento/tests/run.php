@@ -53,7 +53,7 @@ check(
 
 // --- In-memory storage double for OrderCopyProcessor -------------------------
 
-final class FakeMagentoStorage implements OrderCopyStorageInterface
+class FakeMagentoStorage implements OrderCopyStorageInterface
 {
     public string $mode = 'msi';
     public ?int $msiStockId = 1;
@@ -381,6 +381,44 @@ check($legacy->products[10]['qty'] === 0 && $legacy->products[10]['in_stock'] ==
 $legCancelNoPutBack = $legacyProc->cancel($key, $key, 100, '{"put_back":false}');
 check($legCancelNoPutBack->status === 204, 'legacy cancel put_back=false returns 204');
 check($legacy->products[10]['qty'] === 0 && $legacy->products[10]['in_stock'] === false, 'put_back=false leaves legacy stock reduced');
+
+/** The same request, sent again while the first was under way, has just made its copy. */
+class OvertakenStorage extends FakeMagentoStorage
+{
+    public function lockAndCheckStock(array $neededByProductId): array
+    {
+        parent::insertCopy('r-twice', 77, true, 'msi', 1, []);
+        return parent::lockAndCheckStock($neededByProductId);
+    }
+
+    public function insertCopy(
+        string $reference,
+        int $magentoOrderId,
+        bool $tookStock,
+        string $stockMode,
+        ?int $stockId,
+        array $taken,
+    ): void {
+        throw new RuntimeException('Duplicate entry');
+    }
+}
+
+foreach ([5 => 'its copy is made', 0 => 'it took the last ones'] as $left => $case) {
+    $overtaken = new OvertakenStorage();
+    $overtaken->products[10] = ['sku' => 'T', 'name' => 'Tee', 'managed' => true, 'qty' => $left, 'in_stock' => $left > 0];
+    $answer = (new OrderCopyProcessor($overtaken))->create('k', 'k', makeOrderBody('r-twice', [[
+        'variant' => '10', 'name' => 'Tee', 'quantity' => 1,
+        'price_minor' => 2900, 'currency' => 'SGD', 'takes_stock' => true,
+    ]]));
+    check(
+        $answer->status === 200 && $answer->body === ['order' => '77', 'took_stock' => true],
+        "a request overtaken by its first sending gets that one's order ({$case})",
+    );
+    check($overtaken->txDepth === 0, 'no transaction is left open');
+}
+
+require __DIR__ . '/storage.php';
+require __DIR__ . '/buy_abroad.php';
 
 if ($failures > 0) {
     fwrite(STDERR, "{$failures} failure(s) in Magento PHP tests\n");

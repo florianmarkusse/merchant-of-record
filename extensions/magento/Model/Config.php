@@ -9,7 +9,7 @@ use Magento\Store\Model\ScopeInterface;
 /**
  * Reads BorderTabby settings from Magento store/website configuration.
  */
-final class Config
+class Config
 {
     private const XML_SELLING_KEY = 'bordertabby/general/selling_key';
     private const XML_WRITE_KEY = 'bordertabby/general/write_key';

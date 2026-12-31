@@ -4,6 +4,9 @@
     <default>
         <bordertabby>
             <general>
+                <!-- Named here too, or a shop's page reads them encrypted. -->
+                <selling_key backend_model="Magento\Config\Model\Config\Backend\Encrypted"/>
+                <write_key backend_model="Magento\Config\Model\Config\Backend\Encrypted"/>
                 <base_url>https://bordertabby.com</base_url>
                 <order_email>orders@bordertabby.com</order_email>
             </general>

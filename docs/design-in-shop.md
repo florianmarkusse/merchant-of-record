@@ -332,9 +332,18 @@ Read on 30-Dec-2026.
     MSI reservations via `PlaceReservationsForSalesEventInterface` (with legacy `qty`
     fallback), direct `OrderRepositoryInterface::save()` with `can_send_new_email_flag`
     false (zero emails, exact merchant amounts), and cart form in `checkout.cart.methods`
-    plus `controller_action_predispatch_checkout_cart_index` return check. Not yet tried
-    on a live Magento 2 install (check MSI reservations, zero emails, and cart layout
-    once a real store is available).
+    plus `controller_action_predispatch_checkout_cart_index` return check. Tried on
+    Mage-OS 4.2.0 (Magento 2.4.9) on 31-Dec-2026, in `deploy/demo_shops/`: MSI reservations
+    and their compensation, zero emails, and the form under the cart's own button.
+  - What only a real install shows: no class of the module is `final`, as
+    `setup:di:compile` generates subclasses; an encrypted setting is named with its
+    `backend_model` in `config.xml` too, or a shop's page reads it encrypted; and the form
+    lists every country, as `loadByStore()` gives only those the shop itself ships to.
+- **Both extensions' transactions** run in `READ COMMITTED`. In MySQL's usual isolation,
+  stock read after its lock can come from before it, and MariaDB (`innodb_snapshot_isolation`)
+  refuses the lock instead, which WordPress reports only in `$wpdb->last_error`. A request
+  that was overtaken by its own first sending answers with that one's order, never with 409
+  or 500.
 - **BigCommerce.** Its
   [app requirements](https://docs.bigcommerce.com/developer/docs/integrations/apps/guide/approval-requirements)
   pause new payment integrations in the public marketplace, want an app that changes the

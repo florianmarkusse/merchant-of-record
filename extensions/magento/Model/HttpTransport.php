@@ -8,7 +8,7 @@ use BorderTabby\Protocol\HttpResponse;
 /**
  * Outgoing HTTP transport to BorderTabby using PHP cURL (no redirects, 15s timeout).
  */
-final class HttpTransport
+class HttpTransport
 {
     /**
      * @param array<string, string> $headers

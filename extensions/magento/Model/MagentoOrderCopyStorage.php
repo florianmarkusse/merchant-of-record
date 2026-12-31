@@ -32,7 +32,7 @@ use Magento\Store\Model\StoreManagerInterface;
  * MSI classes are resolved dynamically via ObjectManager only when MSI is installed and
  * active, so the module also runs cleanly on stores with MSI disabled.
  */
-final class MagentoOrderCopyStorage implements OrderCopyStorageInterface
+class MagentoOrderCopyStorage implements OrderCopyStorageInterface
 {
     private const COPY_TABLE = 'bordertabby_order_copies';
 
@@ -50,8 +50,14 @@ final class MagentoOrderCopyStorage implements OrderCopyStorageInterface
         private readonly Config $config,
     ) {}
 
+    /**
+     * Each row is read as it is at that moment. In MySQL's usual isolation the salable
+     * quantity, read after the lock, comes from before it, so two orders for one product
+     * would both find enough; MariaDB refuses the lock instead (error 1020).
+     */
     public function beginTransaction(): void
     {
+        $this->connection()->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $this->connection()->beginTransaction();
     }
 

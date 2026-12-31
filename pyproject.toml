@@ -151,6 +151,7 @@ candidates = [
 # its own.
 entry-points = [
     "deploy/deploy.py",
+    "deploy/demo_shops/shops.py",
     "scripts/markets.py",
     "scripts/shop_gateway.py",
     "src/mor/db/migrate.py",

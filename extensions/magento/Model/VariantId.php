@@ -10,7 +10,7 @@ namespace BorderTabby\Extension\Model;
  *
  * In both cases the physical good whose stock is tracked is `product_id` (the simple product).
  */
-final class VariantId
+class VariantId
 {
     public static function encode(int $productId, ?int $childProductId = null): string
     {

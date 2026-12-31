@@ -14,7 +14,7 @@ use Magento\Framework\App\RouterInterface;
  * - POST /bordertabby/v1/orders            -> Controller\Copies\Create
  * - POST /bordertabby/v1/orders/{id}/cancel -> Controller\Copies\Cancel
  */
-final class Router implements RouterInterface
+class Router implements RouterInterface
 {
     public function __construct(
         private readonly ActionFactory $actionFactory,

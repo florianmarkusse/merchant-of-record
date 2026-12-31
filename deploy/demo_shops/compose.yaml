@@ -1,0 +1,133 @@
+# The demo shops (`docs/plan-demo.md` step 3), the same on the laptop and on
+# VPS 2. Run through `shops.py`, which makes the passwords and the certificate.
+name: mor-demo-shops
+
+services:
+  nginx:
+    image: nginx:1.30.9
+    restart: unless-stopped
+    depends_on: [wordpress, magento]
+    ports:
+      - "${BIND_ADDRESS}:80:80"
+      - "${BIND_ADDRESS}:443:443"
+    volumes:
+      - ./nginx/shops.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./landing:/var/www/landing:ro
+      - ./state/tls:/etc/nginx/tls:ro
+      - ./state/acme:/var/www/letsencrypt:ro
+      - wordpress_files:/var/www/html:ro
+      - magento_files:/var/www/magento:ro
+    networks:
+      default:
+        # A shop that calls its own address reaches this nginx.
+        aliases:
+          - woo.demo.bordertabby.com
+          - magento.demo.bordertabby.com
+
+  certbot:
+    image: certbot/certbot:v5.12.1
+    profiles: [tools]
+    volumes:
+      - ./state/letsencrypt:/etc/letsencrypt
+      - ./state/acme:/var/www/letsencrypt
+
+  wordpress:
+    build:
+      # Gathered by `shops.py up` from wordpress/, shared/ and our extension.
+      context: state/build/wordpress
+    restart: unless-stopped
+    depends_on:
+      wordpress-db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD}
+      ADMIN_PASSWORD: ${WORDPRESS_ADMIN_PASSWORD}
+    volumes:
+      - wordpress_files:/var/www/html
+
+  wordpress-db:
+    image: mariadb:12.3.4
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${WORDPRESS_DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - wordpress_db:/var/lib/mysql
+    healthcheck: &mariadb_health
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  magento:
+    build: &magento_build
+      # Gathered by `shops.py up` from magento/, shared/ and our extension.
+      context: state/build/magento
+    image: mor-demo-magento
+    restart: unless-stopped
+    depends_on: &magento_needs
+      magento-db:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    environment: &magento_environment
+      DB_PASSWORD: ${MAGENTO_DB_PASSWORD}
+      ADMIN_PASSWORD: ${MAGENTO_ADMIN_PASSWORD}
+      ADMIN_TOTP_SECRET: ${MAGENTO_ADMIN_TOTP_SECRET}
+    volumes:
+      - magento_files:/var/www/magento
+
+  # Magento's indexes and stock reservations are kept up by its cron.
+  magento-cron:
+    image: mor-demo-magento
+    pull_policy: never # built for `magento`
+    restart: unless-stopped
+    depends_on: [magento]
+    environment: *magento_environment
+    user: www-data
+    command: ["/opt/demo/cron.sh"]
+    volumes:
+      - magento_files:/var/www/magento
+
+  magento-db:
+    image: mariadb:12.3.4
+    restart: unless-stopped
+    # Magento's stock triggers need this while binary logs may be on.
+    command: ["--log-bin-trust-function-creators=1"]
+    environment:
+      MARIADB_DATABASE: magento
+      MARIADB_USER: magento
+      MARIADB_PASSWORD: ${MAGENTO_DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - magento_db:/var/lib/mysql
+    healthcheck: *mariadb_health
+
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      # Reached only on the stack's own network, which publishes no port of it.
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - opensearch:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+volumes:
+  wordpress_files:
+  wordpress_db:
+  magento_files:
+  magento_db:
+  opensearch:

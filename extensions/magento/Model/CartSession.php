@@ -10,7 +10,7 @@ use Magento\Quote\Api\CartRepositoryInterface;
 /**
  * Bridges Magento's Checkout Session / Quote with BorderTabby's SessionState and cart lines.
  */
-final class CartSession
+class CartSession
 {
     private const SESSION_KEY = 'bordertabby_checkout_state';
 

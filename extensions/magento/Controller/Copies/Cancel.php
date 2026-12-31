@@ -18,7 +18,7 @@ use Magento\Framework\Controller\ResultInterface;
 /**
  * POST /bordertabby/v1/orders/{id}/cancel
  */
-final class Cancel implements HttpPostActionInterface, CsrfAwareActionInterface
+class Cancel implements HttpPostActionInterface, CsrfAwareActionInterface
 {
     public function __construct(
         private readonly RequestInterface $request,

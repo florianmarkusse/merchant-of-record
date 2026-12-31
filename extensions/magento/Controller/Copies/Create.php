@@ -18,7 +18,7 @@ use Magento\Framework\Controller\ResultInterface;
 /**
  * POST /bordertabby/v1/orders
  */
-final class Create implements HttpPostActionInterface, CsrfAwareActionInterface
+class Create implements HttpPostActionInterface, CsrfAwareActionInterface
 {
     public function __construct(
         private readonly RequestInterface $request,

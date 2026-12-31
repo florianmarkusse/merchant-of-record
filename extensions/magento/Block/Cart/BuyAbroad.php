@@ -48,11 +48,14 @@ class BuyAbroad extends Template
     }
 
     /**
+     * Every country, not only those the shop itself ships to: BorderTabby's checkout
+     * says whether it delivers there.
+     *
      * @return list<array{code: string, name: string}>
      */
     public function getCountries(): array
     {
-        $collection = $this->countryCollectionFactory->create()->loadByStore();
+        $collection = $this->countryCollectionFactory->create();
         $options = $collection->toOptionArray(false);
         $countries = [];
         foreach ($options as $option) {

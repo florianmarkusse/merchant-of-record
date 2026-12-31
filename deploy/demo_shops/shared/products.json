@@ -1,0 +1,6 @@
+[
+  {"sku": "TEE", "name": "Everyday Tee", "kind": "tee", "description": "A plain T-shirt in heavy combed cotton. 100% cotton.", "price_cents": 2900, "weight_g": 180, "stock": 40, "sizes": ["S", "M", "L"], "colours": [{"code": "IND", "name": "Indigo", "hex": "3b4a8c"}, {"code": "SAN", "name": "Sand", "hex": "d8c3a0"}]},
+  {"sku": "HOOD", "name": "Monsoon Hoodie", "kind": "hoodie", "description": "A mid-weight hoodie with a brushed inside. 80% cotton, 20% polyester.", "price_cents": 7900, "weight_g": 520, "stock": 25, "sizes": ["S", "M", "L"], "colours": [{"code": "FOR", "name": "Forest", "hex": "2f5d50"}, {"code": "CLA", "name": "Clay", "hex": "b5573c"}]},
+  {"sku": "TROU", "name": "Linen Trousers", "kind": "trousers", "description": "Loose trousers for hot days. 55% linen, 45% cotton.", "price_cents": 6500, "weight_g": 340, "stock": 20, "sizes": ["S", "M", "L"], "colours": [{"code": "SAN", "name": "Sand", "hex": "d8c3a0"}, {"code": "CHA", "name": "Charcoal", "hex": "40444b"}]},
+  {"sku": "TOTE", "name": "Market Tote", "kind": "tote", "description": "A canvas bag with long handles. 100% cotton.", "price_cents": 2200, "weight_g": 210, "stock": 60, "sizes": [], "colours": [{"code": "CLA", "name": "Clay", "hex": "b5573c"}]}
+]
