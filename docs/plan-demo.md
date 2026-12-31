@@ -56,8 +56,8 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: step 5** (connect and verify the Magento 2 demo on `magento.demo.bordertabby.com`
-and `magento-demo.sandbox.bordertabby.com`).
+**Next: step 6** (connect and verify the Shopify and BigCommerce SaaS demos;
+BigCommerce waits on opening a sandbox/trial store).
 
 Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
 `https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
@@ -85,6 +85,30 @@ hosted storefront checkout (SG), in-shop "Buy from abroad" checkout (TH DDP), or
 creation (`orders@bordertabby.com`, merchant totals, stock deduction, automatic label
 booking), cancellation + stock restoration, and merchant sign-in at
 `https://sandbox.bordertabby.com/merchant/` (`florian.markusse@bordertabby.com`).
+
+Step 5 is done: created the read-only `BorderTabby` OAuth 1.0a integration in Magento on
+VPS 2 (with `Magento_Backend::store`, `Magento_Catalog::products`,
+`Magento_Catalog::attributes_attributes`, `Magento_Catalog::catalog_inventory`,
+`Magento_InventorySalesApi::stock`), registered `magento` and connected
+`magento.demo.bordertabby.com` (`Pasar Threads Magento`,
+`mer_01a2ce2864b67f84a87539828c9f5868`, `ship-from` VN, default origin VN + maker + boxes,
+approved with slug `magento-demo`, 4 products / 19 variants synced and classified,
+`https://magento-demo.sandbox.bordertabby.com` live). Found and fixed three real-world
+Magento sync bugs in `src/mor/shops/magento.py` (with regression tests in
+`tests/shops/test_magento.py` and updated `docs/design-storefront.md` §12):
+`/V1/inventory/stock-resolver/website/{code}` returns a `{"stock_id": ...}` object rather
+than a bare integer, product lists and configurable children omit
+`extension_attributes.stock_item` (so `/V1/stockItems/{sku}` is now fetched for
+`manage_stock` and `is_in_stock`), and `/V1/configurable-products/{sku}/children` includes
+disabled children (`status` 2), which are now skipped. Configured encrypted `selling_key`
+and `write_key` in Magento and enabled `once_taken` order copies. Verified end-to-end
+across VPS 1 and VPS 2: catalog sync (including `manage_stock = false` → untracked and
+disabled configurable child skipped), hosted storefront checkout (SG), in-shop "Buy from
+abroad" checkout (TH DDP), MSI stock reservations (`TEE-IND-S` 40 → 39, `HOOD-FOR-M`
+25 → 24), order copy creation (`orders@bordertabby.com`, exact merchant totals, automatic
+label booking), cancellation + MSI stock compensation (`HOOD-FOR-M` 24 → 25), and merchant
+sign-in access at `https://sandbox.bordertabby.com/merchant/`
+(`florian.markusse@bordertabby.com`).
 
 Step 6 waits on opening a BigCommerce sandbox/trial store.
 
@@ -176,6 +200,8 @@ Tier: standard — first live Magento 2 verification of OAuth 1.0a sync, MSI sto
   reservations through the whole flow (tried on the extension alone in 3a), hosted + in-shop
   checkout, order copy + cancellation, and merchant sign-in.
 - Fix any real-world bugs found (with tests that fail first).
+
+Done.
 
 ### 6. Connect and verify the Shopify and BigCommerce SaaS demos
 
