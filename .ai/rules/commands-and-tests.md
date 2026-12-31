@@ -203,3 +203,9 @@ What a change to one of these takes, beyond the full checks:
   seeds, through the test itself, as Hypothesis repeats some.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone.
+- That a change leaves the fuzzers' draws alone is shown on a copy of the tree from
+  before and one from after, each with its own cluster and `PYTHONPATH`: for a state
+  machine the trace (`HYPOTHESIS_PROFILE=replay SOAK_EXAMPLES=60 REPLAY_TRACE=<file>`, a
+  fixed `PYTHONHASHSEED`), with `cmp`; for a concurrent run a hash of the steps of
+  `_one_run` on a few seeds. Those steps hold the SQL text, so a reworded query can
+  change the hash and not the draws.

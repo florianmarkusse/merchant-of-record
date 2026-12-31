@@ -6,7 +6,7 @@ describe the design as it is now: when something changes, the document it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 30-Dec-2026.
+Status as of 31-Dec-2026.
 
 ## Built
 
@@ -53,9 +53,6 @@ Then the slices next in line:
    (Shopify, BigCommerce, WooCommerce, Magento 2).
 2. **The first real carrier module**, once the quotes decide which
    (`plan-logistics-next.md`).
-
-**Beside these**: less code by sharing what the domains repeat (`plan-simplify.md`, step
-12b remaining).
 
 Slices of their own, placed when needed:
 
@@ -140,7 +137,6 @@ Slices of their own, placed when needed:
 - `plan-demo.md`: sandbox VPS deployment (`sandbox.bordertabby.com`), demo shops VPS
   (`demo.bordertabby.com`), staff sign-in, and live demos of Shopify, BigCommerce,
   WooCommerce and Magento 2.
-- `plan-simplify.md`: codebase simplification (step 12b remaining).
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 
 **Input for slices not built yet**:
