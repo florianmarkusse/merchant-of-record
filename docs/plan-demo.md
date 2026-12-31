@@ -56,7 +56,8 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: step 2** (BorderTabby sandbox VPS deploy at `sandbox.bordertabby.com`).
+**Next: step 2** (BorderTabby sandbox VPS deploy at `sandbox.bordertabby.com`), which waits on
+the user, as does 3b.
 Step 2 code and config are built and tested: `deploy-kit` supports `DeployEnvironment` and
 `extra_packages` (WeasyPrint Pango/font packages), runtime conventions packages are vendored
 as wheels in `vendor/`, `GET /healthz` and `mor.messaging.worker --no-reload` are added, and
@@ -68,7 +69,14 @@ set `HOST` in `deploy/deploy.py`, run `backup-setup`, `bootstrap`, generate `SEC
 the server, run `cert`, `migrate`, `load-markets`, `seed`, `probe`, `enroll-staff`, and
 verify an end-to-end checkout on `https://sandbox.bordertabby.com`.
 
-Step 2 waits on provisioning VPS 1 and DNS records; step 3 on VPS 2 and DNS; step 6 on
+Step 3a is done: `deploy/demo_shops/` (README there) runs WooCommerce, Magento 2 (Mage-OS
+4.2.0, which needs no Adobe account) and the landing page behind nginx in Docker Compose, the
+same files on the laptop and on VPS 2. Both shops install from nothing with one synthetic
+range and our extensions, whose order copies, races, emails and cart form were tried there
+(`design-in-shop.md` §6). No shop was connected to BorderTabby yet, and `shops.py cert` has
+not run against Let's Encrypt.
+
+Step 2 waits on provisioning VPS 1 and DNS records; step 3b on VPS 2 and DNS; step 6 on
 opening a BigCommerce sandbox/trial store.
 
 ## Steps
@@ -107,21 +115,26 @@ Tier: heavy — first server deploy, `deploy-kit` setup, nginx/TLS, systemd unit
   bank/rail accounts, enroll the first staff person, and verify an end-to-end checkout on
   `https://sandbox.bordertabby.com`.
 
-### 3. Demo shops VPS (`demo.bordertabby.com`): WooCommerce, Magento 2 and landing page
+### 3a. Demo shops stack, built and proven on the laptop
 
 Tier: standard — Docker Compose stack for WooCommerce, Magento 2 and static landing page behind HTTPS.
 
-- Add `deploy/demo-shops/` with Docker Compose, reverse proxy/TLS config, and setup notes
-  for VPS 2 (~8 GB RAM):
-  - Static landing page at `https://demo.bordertabby.com` linking to all 4 platform demos
-    with test-card instructions.
-  - WordPress + WooCommerce at `https://woo.demo.bordertabby.com` with synthetic apparel
-    products and `extensions/woocommerce/` installed.
-  - Magento 2 + OpenSearch + MariaDB at `https://magento.demo.bordertabby.com` with
-    synthetic apparel products and `extensions/magento/` installed.
-- User provisions VPS 2 and DNS (`demo.bordertabby.com`, `woo.demo.bordertabby.com`,
-  `magento.demo.bordertabby.com`); bring up the stack and verify both stores load over
-  HTTPS.
+- `deploy/demo_shops/`: Docker Compose, nginx, a control script (`shops.py`) and setup
+  scripts for both shops with synthetic apparel products and our extensions, and the static
+  landing page with test-card instructions.
+- Try the extensions' order copies, stock, emails and cart form on the local shops.
+
+Done.
+
+### 3b. Demo shops on VPS 2 (`demo.bordertabby.com`)
+
+Tier: standard — first deploy of the stack to its server, its certificate and its renewal.
+
+- User provisions VPS 2 (8 GB RAM) and DNS (`demo.bordertabby.com`,
+  `woo.demo.bordertabby.com`, `magento.demo.bordertabby.com`); bring up the stack as its
+  README says, get the certificate, and verify both stores load over HTTPS.
+- Run `shops.py cert` on a timer that alerts when it fails (`deploy.md`), and keep SSH and
+  the firewall as on VPS 1.
 
 ### 4. Connect and verify the WooCommerce demo
 
@@ -145,7 +158,7 @@ Tier: standard — first live Magento 2 verification of OAuth 1.0a sync, MSI sto
   `https://magento-demo.sandbox.bordertabby.com` live.
 - Verify the open Magento items in `design-storefront.md` §12 and `design-in-shop.md` §6:
   disabled configurable options (`status` 2), `manage_stock` off in product lists, MSI stock
-  reservations, zero customer emails on order copies, cart button layout, hosted + in-shop
+  reservations through the whole flow (tried on the extension alone in 3a), hosted + in-shop
   checkout, order copy + cancellation, and merchant sign-in.
 - Fix any real-world bugs found (with tests that fail first).
 
