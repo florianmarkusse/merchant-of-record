@@ -113,7 +113,13 @@ faults with `msgspec.convert(taken, Fault | None)`, share `PushBody` in `shop.py
 and `tests/dev_vendors/test_carrier_fake.py` drop the redundant checks. Report 12's A14
 (unknown-flavour 404 guards), A16 and B3 (statement-count traps for the pinned seeds), B1 and
 B2 (decisions) and T3 were left.
-**Next is step 12.**
+Step 12 no longer waits for the demos of `plan-demo.md`, so that they verify the simplified
+code. It is split by report (12a, 12b). Step 12a is done: `service_of` (`quote/shipping.py`)
+finds a service of a load, `set_kyb_state` returns nothing, `LockedCart` is a `NewType`, and
+tests have `fake_carrier` (`tests/helpers.py`), `request_to` (`tests/quote/fixtures.py`), and
+`quoted_checkout`, `left`, `set_kyb` and `psp_says` (`tests/storefront/support.py`). Report 07's
+uncertain findings (B) were left.
+**Next is step 12b.** Nothing blocks it.
 
 ## Decisions
 
@@ -344,9 +350,15 @@ the shipment and return runs: the report marks them.
 
 Done.
 
-### 12. Shops, catalog, storefront, checkout, quote
+### 12a. Storefront, checkout, merchants, quote
 
-Tier: standard — 06 and 07, less what step 5 took, and report 10's item 10 (`shops.py`).
+Tier: standard — 07, less what step 5 took.
 
-After `plan-demo.md` (or once the 4-platform demos are verified). Then delete this plan and
-`docs/simplify-survey/`.
+Done.
+
+### 12b. Shops, catalog and the shop admin's sign-in
+
+Tier: standard — 06, less what step 5 took (`lock_merchant`), and report 10's item 10 (`shops.py`).
+
+Check `connecting-flow`, `catalog-flow`, `shop-runs` and `confirming-runs` on the soak budget.
+Then delete this plan, its line in `docs/README.md` and `docs/simplify-survey/`.
