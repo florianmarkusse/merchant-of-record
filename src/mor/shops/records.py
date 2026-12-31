@@ -125,7 +125,9 @@ class ShopAccess:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ShopConnection:
+class LockedConnection:
+    """Read under the connection's row lock (`lock_connection`)."""
+
     id: ShopConnectionId
     app_id: ShopAppId
     merchant_id: MerchantId
@@ -135,8 +137,3 @@ class ShopConnection:
     access: ShopAccess | None  # exactly while connected
     write_key: str | None = field(repr=False)  # for order copies; None: it gets none
     copy_number: int  # the copies made and cancelled there so far
-
-
-@dataclass(frozen=True, kw_only=True)
-class LockedConnection(ShopConnection):
-    """Read under the connection's row lock (`lock_connection`)."""

@@ -31,7 +31,7 @@ from mor.shops.store import keep_write_key, lock_connection
 from tests.flow.storefront_actions import BUYERS_ADDRESS
 from tests.flow.taking_checks import check_takings, check_what_is_left, left_now
 from tests.helpers import KEYS
-from tests.shops.catalog import goods, put, set_stock, with_stock
+from tests.shops.catalog import goods, open_shop, put, set_stock, with_stock
 from tests.shops.copies import (
     in_shop,
     keep_copies,
@@ -48,6 +48,7 @@ from tests.shops.support import (
     install,
     link,
     open_app,
+    run_shops,
     the_connection,
     uninstall,
     work,
@@ -56,8 +57,6 @@ from tests.shops.support import (
 from tests.storefront.support import (
     buy,
     live_shop,
-    open_shop,
-    run_shops,
     sell_abroad,
     variant_of,
 )

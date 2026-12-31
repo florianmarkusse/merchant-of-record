@@ -15,20 +15,14 @@ from mor.catalog.classifying import carriers_of, follow_the_products
 from mor.catalog.descriptions import text_of_html
 from mor.catalog.quantities import copies_changed_it, release_pool
 from mor.catalog.records import (
-    Product,
-    ProductDetails,
     ProductState,
     ProductText,
-    StockPool,
     Variant,
-    VariantDetails,
 )
-from mor.catalog.store import insert_text, lock_product
+from mor.catalog.store import insert_text, insert_variant, lock_product
 from mor.catalog.suggestions import suggest_merchant_code
 from mor.db.connect import Connection
 from mor.ids import (
-    CountryCode,
-    MakerId,
     MerchantId,
     MerchantSku,
     ProductId,
@@ -47,16 +41,6 @@ from mor.shops.port import ShopPool, ShopProduct
 class Written:
     added_variants: bool  # or draws on another pool: news may wait for that item
     counted_otherwise: bool  # a pool it is new to, which another product draws on
-
-
-@dataclass(frozen=True, kw_only=True)
-class _KeptRow:
-    """What of a product is ours, not the platform's."""
-
-    material: str | None
-    origin_country: CountryCode | None
-    weight_g: int | None
-    maker_id: MakerId | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -154,69 +138,41 @@ async def write_product(
     for variant in held:
         ids[variant.platform_variant_id] = variant.id
     added, counted_otherwise = False, False
-    pools: dict[ShopItemId, StockPool] = {}
+    pools: dict[ShopItemId, StockPoolId] = {}
     for counted in read.pools:
         pool = await _write_pool(
             conn, connection_id, product_id, counted, copy_number, actor, now, rng
         )
-        pools[counted.platform_item_id] = pool.pool
+        pools[counted.platform_item_id] = pool.id
         added = added or pool.is_new_here
         counted_otherwise = counted_otherwise or pool.counted_otherwise
     variants: list[Variant] = []
     for position, variant in enumerate(read.variants):
-        pool_id = pools[variant.platform_item_id].id
-        variant_id = ids.pop(variant.platform_variant_id, None)
-        if variant_id is None:
+        pool_id = pools[variant.platform_item_id]
+        known_id = ids.pop(variant.platform_variant_id, None)
+        if known_id is None:
             added = True
-            variant_id = await _id_of(
+            new_id = await _id_of(
                 conn, connection_id, variant.platform_variant_id, now, rng
             )
-            await _insert_variant(
+            written = Variant(new_id, pool_id, variant.details)
+            await insert_variant(
                 conn,
-                variant_id,
                 product_id,
+                position,
+                written,
                 connection_id,
                 variant.platform_variant_id,
-                pool_id,
-                position,
-                variant.details,
             )
         else:
-            await _update_variant(conn, variant_id, pool_id, position, variant.details)
-        variants.append(Variant(variant_id, pool_id, variant.details))
+            written = Variant(known_id, pool_id, variant.details)
+            await _update_variant(conn, position, written)
+        variants.append(written)
     for variant in held:
         if variant.platform_variant_id in ids:
             await _remove_variant(conn, variant.id)
     await follow_the_products(conn, merchant_id, before, actor, now, rng)
-    kept = await fetch_one(
-        conn,
-        """
-        SELECT material, origin_country, weight_g, maker_id FROM product
-        WHERE id = %(product)s
-        """,
-        {"product": product_id},
-        _KeptRow,
-    )
-    assert kept is not None, "written above"
-    product = Product(
-        id=product_id,
-        merchant_id=merchant_id,
-        connection_id=connection_id,
-        details=ProductDetails(
-            state=state,
-            texts=(text,),
-            product_type=read.product_type,
-            material=kept.material,
-            origin_country=kept.origin_country,
-            weight_g=kept.weight_g,
-            maker_id=kept.maker_id,
-            option_names=read.option_names,
-            image_urls=read.image_urls,
-        ),
-        pools=tuple(pools.values()),
-        variants=tuple(variants),
-    )
-    await suggest_merchant_code(conn, product, now, rng)
+    await suggest_merchant_code(conn, product_id, tuple(variants), now, rng)
     return Written(added, counted_otherwise)
 
 
@@ -286,7 +242,7 @@ class _PoolRow:
 
 @dataclass(frozen=True)
 class _WrittenPool:
-    pool: StockPool
+    id: StockPoolId
     is_new_here: bool  # no variant of the product drew on it until now
     counted_otherwise: bool  # and it kept the count that another product's read gave
 
@@ -332,7 +288,7 @@ async def _write_pool(
         _PoolRow,
     )
     if held is None:
-        pool = StockPool(StockPoolId(new_uuid7(now, rng)), read.quantity)
+        pool_id = StockPoolId(new_uuid7(now, rng))
         await conn.execute(
             """
             INSERT INTO stock_pool
@@ -340,18 +296,17 @@ async def _write_pool(
             VALUES (%(id)s, %(connection)s, %(item)s, %(quantity)s, %(counted_to)s)
             """,
             {
-                "id": pool.id,
+                "id": pool_id,
                 "connection": connection_id,
                 "item": read.platform_item_id,
-                "quantity": pool.quantity,
+                "quantity": read.quantity,
                 "counted_to": copy_number,
             },
         )
-        return _WrittenPool(pool, is_new_here=True, counted_otherwise=False)
+        return _WrittenPool(pool_id, is_new_here=True, counted_otherwise=False)
     is_new_here = not held.drawn_on_here
     if is_new_here and held.drawn_on and held.quantity != read.quantity:
-        kept = StockPool(held.id, held.quantity)
-        return _WrittenPool(kept, is_new_here=True, counted_otherwise=True)
+        return _WrittenPool(held.id, is_new_here=True, counted_otherwise=True)
     if held.quantity != read.quantity or held.counted_to != copy_number:
         await conn.execute(
             """
@@ -366,9 +321,7 @@ async def _write_pool(
     )
     if corrected or not held.drawn_on:
         await release_pool(conn, held.id, actor, now)
-    return _WrittenPool(
-        StockPool(held.id, read.quantity), is_new_here, counted_otherwise=False
-    )
+    return _WrittenPool(held.id, is_new_here, counted_otherwise=False)
 
 
 async def are_counted_so(
@@ -445,52 +398,8 @@ async def _id_of(
     return VariantId(known)
 
 
-async def _insert_variant(
-    conn: Connection,
-    variant_id: VariantId,
-    product_id: ProductId,
-    connection_id: ShopConnectionId,
-    platform_variant_id: ShopVariantId,
-    stock_pool_id: StockPoolId,
-    position: int,
-    details: VariantDetails,
-) -> None:
-    await conn.execute(
-        """
-        INSERT INTO variant
-          (id, product_id, connection_id, platform_variant_id, stock_pool_id,
-           position, option_values, merchant_sku, price_minor, currency, weight_g,
-           origin_country, merchant_hs_code)
-        VALUES
-          (%(id)s, %(product)s, %(connection)s, %(platform_id)s, %(pool)s,
-           %(position)s, %(option_values)s, %(sku)s, %(price_minor)s, %(currency)s,
-           %(weight_g)s, %(origin)s, %(merchant_hs_code)s)
-        """,
-        {
-            "id": variant_id,
-            "product": product_id,
-            "connection": connection_id,
-            "platform_id": platform_variant_id,
-            "pool": stock_pool_id,
-            "position": position,
-            "option_values": list(details.option_values),
-            "sku": details.merchant_sku,
-            "price_minor": details.price.amount_minor,
-            "currency": details.price.currency,
-            "weight_g": details.weight_g,
-            "origin": details.origin_country,
-            "merchant_hs_code": details.merchant_hs_code,
-        },
-    )
-
-
-async def _update_variant(
-    conn: Connection,
-    variant_id: VariantId,
-    stock_pool_id: StockPoolId,
-    position: int,
-    details: VariantDetails,
-) -> None:
+async def _update_variant(conn: Connection, position: int, variant: Variant) -> None:
+    details = variant.details
     await conn.execute(
         """
         UPDATE variant
@@ -502,8 +411,8 @@ async def _update_variant(
         WHERE id = %(id)s
         """,
         {
-            "id": variant_id,
-            "pool": stock_pool_id,
+            "id": variant.id,
+            "pool": variant.stock_pool_id,
             "position": position,
             "option_values": list(details.option_values),
             "sku": details.merchant_sku,

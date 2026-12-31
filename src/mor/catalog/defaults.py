@@ -27,10 +27,16 @@ class MakerDetails:
     country: CountryCode
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Maker:
     id: MakerId
-    details: MakerDetails
+    name: str
+    line1: str
+    line2: str | None
+    city: str
+    region: str | None
+    postcode: str | None
+    country: CountryCode
 
 
 async def add_maker(
@@ -71,18 +77,6 @@ async def add_maker(
     return maker_id
 
 
-@dataclass(frozen=True, kw_only=True)
-class _MakerRow:
-    id: MakerId
-    name: str
-    line1: str
-    line2: str | None
-    city: str
-    region: str | None
-    postcode: str | None
-    country: CountryCode
-
-
 async def makers_of(conn: Connection, merchant_id: MerchantId) -> dict[MakerId, Maker]:
     rows = await fetch_all(
         conn,
@@ -91,22 +85,11 @@ async def makers_of(conn: Connection, merchant_id: MerchantId) -> dict[MakerId, 
         FROM maker WHERE merchant_id = %(merchant)s ORDER BY id
         """,
         {"merchant": merchant_id},
-        _MakerRow,
+        Maker,
     )
     makers: dict[MakerId, Maker] = {}
-    for row in rows:
-        makers[row.id] = Maker(
-            row.id,
-            MakerDetails(
-                name=row.name,
-                line1=row.line1,
-                line2=row.line2,
-                city=row.city,
-                region=row.region,
-                postcode=row.postcode,
-                country=row.country,
-            ),
-        )
+    for maker in rows:
+        makers[maker.id] = maker
     return makers
 
 

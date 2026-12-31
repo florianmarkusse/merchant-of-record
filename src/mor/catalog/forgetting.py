@@ -10,7 +10,6 @@ from datetime import datetime
 from postgresql_kit.rows import (
     all_values,
     fetch_all,
-    fetch_one,
     has_row,
 )
 
@@ -262,7 +261,7 @@ async def _forget_codes(
 
 @dataclass(frozen=True)
 class _CodeRow:
-    hs_code: HsCode | None
+    hs_code: HsCode | None  # None: it says that the SKU has none
 
 
 async def _end_code(
@@ -277,16 +276,17 @@ async def _end_code(
     """What is left of the SKU's codes, once the shop's are gone: an older one must not
     hold again, and rows that only say it has none say nothing."""
     named = {"merchant": merchant_id, "sku": sku}
-    has_code = await has_row(
+    codes = await fetch_all(
         conn,
         """
-        SELECT 1 FROM sku_classification
+        SELECT hs_code FROM sku_classification
         WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s
-          AND hs_code IS NOT NULL
+        ORDER BY number DESC
         """,
         named,
+        _CodeRow,
     )
-    if not has_code:
+    if all(code.hs_code is None for code in codes):
         await conn.execute(
             """
             WITH empty AS (
@@ -299,18 +299,7 @@ async def _end_code(
             named,
         )
         return
-    newest = await fetch_one(
-        conn,
-        """
-        SELECT hs_code FROM sku_classification
-        WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s
-        ORDER BY number DESC LIMIT 1
-        """,
-        named,
-        _CodeRow,
-    )
-    assert newest is not None, "it has a code"
-    if was_in_force and newest.hs_code is not None:
+    if was_in_force and codes[0].hs_code is not None:
         await withdraw(conn, merchant_id, sku, actor, now, rng)
 
 

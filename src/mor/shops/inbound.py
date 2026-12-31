@@ -67,6 +67,7 @@ from mor.shops.records import ConnectionState, ShopPlatform
 from mor.shops.redactions import record_redaction, was_deleted
 from mor.shops.store import (
     ShopStanding,
+    address_of,
     connection_of_shop,
     has_unmatched_notice,
     share_connection_of_shop,
@@ -318,12 +319,6 @@ async def _doubt_stock(
     return Applied()
 
 
-@dataclass(frozen=True)
-class _ShopRow:
-    app_id: ShopAppId
-    shop_domain: ShopDomain
-
-
 async def match_notice(
     conn: Connection,
     fact: ShopNoticeUnmatchedV1 | ShopConnectedV1,
@@ -338,12 +333,7 @@ async def match_notice(
                 return Stale()  # its connection, once there is one, runs the match
             connection_id = standing.id
         case ShopConnectedV1(shop_connection_id=connection_id):
-            shop = await one_row(
-                conn,
-                "SELECT app_id, shop_domain FROM shop_connection WHERE id = %(id)s",
-                {"id": connection_id},
-                _ShopRow,
-            )
+            shop = await address_of(conn, connection_id)
             if not await has_unmatched_notice(conn, shop.app_id, shop.shop_domain):
                 return Stale()
     await _doubt(conn, connection_id, MATCHER, now, rng)

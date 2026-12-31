@@ -8,7 +8,7 @@ from datetime import datetime
 
 from postgresql_kit.rows import fetch_all, fetch_one
 
-from mor.catalog.records import Product, SuggestionSource
+from mor.catalog.records import SuggestionSource, Variant
 from mor.catalog.store import lock_product
 from mor.db.connect import Connection
 from mor.ids import (
@@ -36,32 +36,36 @@ class Suggestion:
     created_at: datetime
 
 
-def merchant_codes(product: Product) -> tuple[HsCode, ...]:
-    """The different codes its variants carry, in order."""
+def merchant_codes(variants: tuple[Variant, ...]) -> tuple[HsCode, ...]:
+    """The different codes they carry, in order."""
     codes: set[HsCode] = set()
-    for variant in product.variants:
+    for variant in variants:
         if variant.details.merchant_hs_code is not None:
             codes.add(variant.details.merchant_hs_code)
     return tuple(sorted(codes))
 
 
-def code_the_merchant_gives(product: Product) -> HsCode | None:
-    """The one code its variants agree on, if it is long enough to be ours."""
-    codes = merchant_codes(product)
+def code_the_merchant_gives(variants: tuple[Variant, ...]) -> HsCode | None:
+    """The one code a product's variants agree on, if it is long enough to be ours."""
+    codes = merchant_codes(variants)
     if len(codes) != 1 or len(codes[0]) < MIN_CODE_DIGITS:
         return None
     return codes[0]
 
 
 async def suggest_merchant_code(
-    conn: Connection, product: Product, now: datetime, rng: random.Random
+    conn: Connection,
+    product_id: ProductId,
+    variants: tuple[Variant, ...],
+    now: datetime,
+    rng: random.Random,
 ) -> None:
     """What the merchant's own code says now, as a new row only when it says
     something else than before. The next number is taken under the product's lock."""
-    known = await lock_product(conn, product.id)
+    known = await lock_product(conn, product_id)
     assert known, "the caller made it, or holds its lock"
     source = SuggestionSource.MERCHANT_CODE
-    hs_code = code_the_merchant_gives(product)
+    hs_code = code_the_merchant_gives(variants)
     last = await fetch_one(
         conn,
         """
@@ -69,7 +73,7 @@ async def suggest_merchant_code(
         WHERE product_id = %(product)s AND source = %(source)s
         ORDER BY number DESC LIMIT 1
         """,
-        {"product": product.id, "source": source},
+        {"product": product_id, "source": source},
         _Last,
     )
     if last is None and hs_code is None:
@@ -88,7 +92,7 @@ async def suggest_merchant_code(
         """,
         {
             "id": ClassificationSuggestionId(new_uuid7(now, rng)),
-            "product": product.id,
+            "product": product_id,
             "source": source,
             "number": 1 if last is None else last.number + 1,
             "version": MERCHANT_CODE_VERSION,

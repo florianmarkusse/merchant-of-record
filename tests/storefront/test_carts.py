@@ -18,15 +18,13 @@ from mor.storefront.carts import (
     set_quantity,
 )
 from mor.storefront.records import CART_LIFETIME, MOST_LINES, MOST_OF_ONE, CartItem
-from tests.shops.catalog import goods
-from tests.shops.support import Shops, work_after
+from tests.shops.catalog import goods, open_shop
+from tests.shops.support import Shops, run_shops, work_after
 from tests.storefront.support import (
     cart_with,
     check_out,
     count,
     live_shop,
-    open_shop,
-    run_shops,
     storefront,
 )
 

@@ -1,5 +1,5 @@
 """Shopify's module (docs/design-storefront.md §2, §5, §9) on answers written as its
-docs of 27-Dec-2026 say. No store has confirmed them yet: step 5e of its plan does."""
+docs of 27-Dec-2026 say, and as a store of our own answered where a test says so."""
 
 import asyncio
 import base64

@@ -17,20 +17,20 @@ from mor.storefront.settings import (
 )
 from tests.flow.entering_actions import MERCHANT
 from tests.flow.storefront_checks import check_storefronts
+from tests.shops.catalog import open_shop
 from tests.shops.support import (
     Shops,
     install,
     link,
     open_app,
     open_with,
+    run_shops,
     sellers,
     session_token,
     uninstall,
     work,
 )
 from tests.storefront.support import (
-    open_shop,
-    run_shops,
     set_kyb,
     storefront,
 )

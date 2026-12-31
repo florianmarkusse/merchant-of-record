@@ -23,15 +23,13 @@ from tests.helpers import (
     fake_carrier,
 )
 from tests.quote.fixtures import live_market
-from tests.shops.catalog import goods, put, with_stock
-from tests.shops.support import Shops, uninstall, work
+from tests.shops.catalog import goods, open_shop, put, with_stock
+from tests.shops.support import Shops, run_shops, uninstall, work
 from tests.storefront.support import (
     count,
     host_of,
     live_shop,
     load_a_market,
-    open_shop,
-    run_shops,
     sell_abroad,
     set_line,
     storefront,

@@ -39,6 +39,7 @@ from tests.shops.catalog import delete, goods, put, set_stock, sharing, with_sto
 from tests.shops.support import (
     Shops,
     ask_redaction,
+    run_shops,
     the_connection,
     uninstall,
     work,
@@ -52,7 +53,6 @@ from tests.storefront.support import (
     psp_says,
     quote,
     quoted_checkout,
-    run_shops,
     variant_of,
 )
 

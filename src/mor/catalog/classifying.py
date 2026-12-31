@@ -71,7 +71,7 @@ def evidence_of(product: Product) -> Evidence:
         description=text.description,
         product_type=product.details.product_type,
         material=product.details.material,
-        merchant_hs_codes=merchant_codes(product),
+        merchant_hs_codes=merchant_codes(product.variants),
     )
 
 

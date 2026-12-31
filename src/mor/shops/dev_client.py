@@ -26,7 +26,6 @@ from joserfc.jwk import OctKey, RSAKey
 
 from mor.catalog.records import VariantDetails
 from mor.ids import (
-    CountryCode,
     LanguageCode,
     ShopDomain,
     ShopItemId,
@@ -101,7 +100,6 @@ HEADERS = WebhookHeaders(
 )
 RETRY = RetryHeader("Shop-Retry-Session", "1")
 ASSERTION_LASTS = timedelta(minutes=1)
-COUNTRY = re.compile(r"[A-Z]{2}")
 LANGUAGE = re.compile(r"[a-z]{2}")
 PRODUCT_TOPICS = ("products/create", "products/update", "products/delete")
 CUSTOMER_TOPICS = ("customers/data_request", "customers/redact")
@@ -232,14 +230,14 @@ async def _send(
     url: str,
     form: Mapping[str, str] | None,
     headers: Mapping[str, str],
-) -> bytes | AccessRefused | CallFailure:
-    """The body of a 200, or how the call ended otherwise."""
+) -> dict[str, object] | AccessRefused | CallFailure:
+    """What a 200 says, or how the call ended otherwise."""
     response = await _answer(http, app, method, url, form, headers)
     if not isinstance(response, httpx2.Response):
         return response
     if response.status_code != 200:
         return UndecodableBody(f"status {response.status_code}")
-    return response.content
+    return object_of(response.content)
 
 
 async def ask_access(
@@ -291,7 +289,7 @@ async def ask_access(
 async def read_shop(
     http: httpx2.AsyncClient, app: ShopApp, shop_domain: ShopDomain, access_token: str
 ) -> ProfileResult:
-    body = await _send(
+    answer = await _send(
         http,
         app,
         "GET",
@@ -299,16 +297,13 @@ async def read_shop(
         None,
         {"Shop-Access-Token": access_token},
     )
-    if not isinstance(body, bytes):
-        return body
-    answer = object_of(body)
-    if isinstance(answer, UndecodableBody):
+    if not json_utils.is_object(answer):
         return answer
-    name, country = answer.get("name"), answer.get("country")
+    name, country = answer.get("name"), reading.country(answer.get("country"))
     if not isinstance(name, str) or name.strip() == "":
         return UndecodableBody("a shop without a name")
-    if not isinstance(country, str) or COUNTRY.fullmatch(country) is None:
-        return UndecodableBody(f"country {country!r}")
+    if country is None:
+        return UndecodableBody(f"country {answer.get('country')!r}")
     include_tax = answer.get("taxes_included")
     if not isinstance(include_tax, bool):
         return UndecodableBody(f"taxes_included {include_tax!r}")
@@ -316,7 +311,7 @@ async def read_shop(
     media_origin = parse_media_origin(media_raw) if isinstance(media_raw, str) else None
     return ShopProfile(
         name=name,
-        country=CountryCode(country),
+        country=country,
         prices_include_tax=include_tax,
         media_origin=media_origin,
     )
@@ -325,7 +320,7 @@ async def read_shop(
 async def read_brand(
     http: httpx2.AsyncClient, app: ShopApp, shop_domain: ShopDomain, access_token: str
 ) -> BrandResult:
-    body = await _send(
+    answer = await _send(
         http,
         app,
         "GET",
@@ -333,10 +328,7 @@ async def read_brand(
         None,
         {"Shop-Access-Token": access_token},
     )
-    if not isinstance(body, bytes):
-        return body
-    answer = object_of(body)
-    if isinstance(answer, UndecodableBody):
+    if not json_utils.is_object(answer):
         return answer
     return ShopBrand(
         reading.picture(answer.get("logo_url")),

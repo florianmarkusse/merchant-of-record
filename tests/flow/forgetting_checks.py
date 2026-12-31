@@ -11,7 +11,6 @@ from postgresql_kit.rows import fetch_all, has_row, one_value
 
 from mor.catalog.boxes import Box, set_boxes
 from mor.catalog.defaults import (
-    MakerDetails,
     add_maker,
     set_shop_defaults,
     set_type_weight,
@@ -21,6 +20,7 @@ from mor.db.connect import Connection
 from mor.ids import CountryCode, MerchantId, ShopConnectionId, ShopDomain
 from mor.shops.records import RedactionEnd
 from tests.flow.catalog_actions import STAFF
+from tests.flow.entering_actions import WEAVER
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -300,17 +300,8 @@ async def enter(
 ) -> None:
     """What a merchant enters in our app."""
     async with transaction(conn):
-        maker = MakerDetails(
-            name="Weaver Co.",
-            line1="1 Loom Street",
-            line2=None,
-            city="Hue",
-            region=None,
-            postcode=None,
-            country=CountryCode("VN"),
-        )
         entry = await lock_entry_by_hand(conn, merchant_id)
-        maker_id = await add_maker(conn, entry, maker, STAFF, now, rng)
+        maker_id = await add_maker(conn, entry, WEAVER, STAFF, now, rng)
         await set_shop_defaults(conn, entry, CountryCode("VN"), maker_id, STAFF, now)
         await set_type_weight(conn, entry, "Shirts", 200, STAFF, now)
         box = Box(

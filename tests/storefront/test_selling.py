@@ -46,6 +46,7 @@ from tests.shops.support import (
     Shops,
     install,
     open_app,
+    run_shops,
     the_connection,
     uninstall,
     work,
@@ -58,7 +59,6 @@ from tests.storefront.support import (
     live_shop,
     quote,
     quoted_checkout,
-    run_shops,
     storefront,
     variant_of,
 )

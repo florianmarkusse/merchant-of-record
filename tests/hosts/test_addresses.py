@@ -35,11 +35,10 @@ from tests.people.support import give, new_seller, post, sign_in
 from tests.races import second_waits
 from tests.shops.catalog import goods
 from tests.shops.pages import enter, fetch, send
-from tests.shops.support import Shops, the_connection
+from tests.shops.support import Shops, run_shops, the_connection
 from tests.storefront.support import (
     buy,
     live_shop,
-    run_shops,
     set_line,
     storefront,
     variant_of,

@@ -25,7 +25,6 @@ from postgresql_kit.rows import (
     one_row,
     one_value,
 )
-from psycopg.rows import class_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
@@ -88,15 +87,15 @@ class ShopStanding:
 async def connection_of_shop(
     conn: Connection, app_id: ShopAppId, shop_domain: ShopDomain
 ) -> ShopStanding | None:
-    async with conn.cursor(row_factory=class_row(ShopStanding)) as cur:
-        await cur.execute(
-            """
-            SELECT id, merchant_id, state, forgotten_at FROM shop_connection
-            WHERE app_id = %(app)s AND shop_domain = %(shop)s
-            """,
-            {"app": app_id, "shop": shop_domain},
-        )
-        return await cur.fetchone()
+    return await fetch_one(
+        conn,
+        """
+        SELECT id, merchant_id, state, forgotten_at FROM shop_connection
+        WHERE app_id = %(app)s AND shop_domain = %(shop)s
+        """,
+        {"app": app_id, "shop": shop_domain},
+        ShopStanding,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -123,6 +122,23 @@ async def find_connection(
     )
 
 
+@dataclass(frozen=True)
+class ShopAddress:
+    """A shop as its platform names it, connected or not."""
+
+    app_id: ShopAppId
+    shop_domain: ShopDomain
+
+
+async def address_of(conn: Connection, connection_id: ShopConnectionId) -> ShopAddress:
+    return await one_row(
+        conn,
+        "SELECT app_id, shop_domain FROM shop_connection WHERE id = %(connection)s",
+        {"connection": connection_id},
+        ShopAddress,
+    )
+
+
 async def has_shop(conn: Connection, merchant_id: MerchantId) -> bool:
     """Now or before."""
     return await has_row(
@@ -137,34 +153,28 @@ async def share_connection_of_shop(
 ) -> ShopStanding | None:
     """Its row lock, shared: the shop stays as it is to the end of the transaction, so
     what is written of it comes before its deletion or not at all."""
-    async with conn.cursor(row_factory=class_row(ShopStanding)) as cur:
-        await cur.execute(
-            """
-            SELECT id, merchant_id, state, forgotten_at FROM shop_connection
-            WHERE app_id = %(app)s AND shop_domain = %(shop)s
-            FOR SHARE
-            """,
-            {"app": app_id, "shop": shop_domain},
-        )
-        return await cur.fetchone()
-
-
-@dataclass(frozen=True)
-class _StateRow:
-    state: ConnectionState
+    return await fetch_one(
+        conn,
+        """
+        SELECT id, merchant_id, state, forgotten_at FROM shop_connection
+        WHERE app_id = %(app)s AND shop_domain = %(shop)s
+        FOR SHARE
+        """,
+        {"app": app_id, "shop": shop_domain},
+        ShopStanding,
+    )
 
 
 async def lock_state(
     conn: Connection, connection_id: ShopConnectionId
 ) -> ConnectionState:
     """The connection's row lock, without its tokens."""
-    found = await one_row(
+    return await one_value(
         conn,
         "SELECT state FROM shop_connection WHERE id = %(connection)s FOR UPDATE",
         {"connection": connection_id},
-        _StateRow,
+        ConnectionState,
     )
-    return found.state
 
 
 async def share_connection(

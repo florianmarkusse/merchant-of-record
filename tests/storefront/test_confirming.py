@@ -37,12 +37,11 @@ from tests.flow.taking_checks import check_takings
 from tests.races import second_waits
 from tests.shops.catalog import goods, put, set_stock, sharing, with_stock
 from tests.shops.pages import enter, fetch, send
-from tests.shops.support import Shops, the_connection, work, work_after
+from tests.shops.support import Shops, run_shops, the_connection, work, work_after
 from tests.storefront.support import (
     buy,
     left,
     live_shop,
-    run_shops,
     variant_of,
 )
 

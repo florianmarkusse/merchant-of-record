@@ -19,6 +19,7 @@ from mor.ids import ShopClientId, ShopDomain, ShopSigningKeyId
 from mor.provider_accounts import ProviderAccountKind
 from mor.shops import shopify
 from mor.shops.__main__ import NameTaken, NoRealApps, add_shopify_app, told_to_platform
+from mor.shops.apps import read_app
 from mor.shops.records import ShopApp, TokenMode
 from mor.shops.signing_keys import new_signing_key, public_jwk
 
@@ -46,10 +47,12 @@ def test_app_registered_on_the_test_setup_signs_what_its_printed_key_verifies(
 ) -> None:
     async def body(conn: Connection) -> None:
         settings = _settings(database_url, Environment.TEST)
-        app = await add_shopify_app(
+        added = await add_shopify_app(
             conn, settings, "ours", CLIENT, SECRET, TokenMode.SIGNED_KEY, NOW, rng
         )
-        assert isinstance(app, ShopApp)
+        assert isinstance(added, ShopApp)
+        app = await read_app(conn, settings.secret_keys, added.id)
+        assert app == added
         assert app.kind == ProviderAccountKind.SANDBOX
         assert app.token_mode == TokenMode.SIGNED_KEY
         assert app.client_secret == SECRET

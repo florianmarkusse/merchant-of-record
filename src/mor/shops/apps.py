@@ -3,14 +3,13 @@ platform and environment, its secrets sealed. Never commits."""
 
 import random
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from postgresql_kit.rows import has_row, maybe_value
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_one, has_row, maybe_value
 
 from mor.db.connect import Connection
-from mor.ids import ShopAppId, ShopClientId, ShopSigningKeyId, new_uuid7
+from mor.ids import ShopAppId, ShopClientId, ShopSigningKeyId
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 from mor.sealed import SecretKeys, seal, unseal
@@ -25,21 +24,6 @@ from mor.shops.records import (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class NewApp:
-    platform: ShopPlatform
-    kind: ProviderAccountKind
-    name: str
-    base_url: str
-    timeout: timedelta
-    token_mode: TokenMode
-    sync_mode: SyncMode = SyncMode.WEBHOOKS
-    client_id: ShopClientId | None = None
-    client_secret: str | None = field(default=None, repr=False)
-    signing_key: SigningKey | None = None  # exactly in `signed_key`
-    copies: OrderCopies | None = None
-
-
 def _secret_place(app_id: ShopAppId) -> str:
     return f"shop_app.client_secret:{app_id}"
 
@@ -51,22 +35,21 @@ def _key_place(app_id: ShopAppId) -> str:
 async def create_app(
     conn: Connection,
     secret_keys: SecretKeys,
-    new: NewApp,
+    app: ShopApp,
     now: datetime,
     rng: random.Random,
-) -> ShopAppId:
-    app_id = ShopAppId(new_uuid7(now, rng))
+) -> None:
     signing_key_id: ShopSigningKeyId | None = None
     signing_key: bytes | None = None
-    if new.signing_key is not None:
-        signing_key_id = new.signing_key.key_id
+    if app.signing_key is not None:
+        signing_key_id = app.signing_key.key_id
         signing_key = seal(
-            secret_keys, _key_place(app_id), new.signing_key.private_pem, rng
+            secret_keys, _key_place(app.id), app.signing_key.private_pem, rng
         )
     client_secret: bytes | None = None
     sealed_with: int | None = None
-    if new.client_secret is not None:
-        client_secret = seal(secret_keys, _secret_place(app_id), new.client_secret, rng)
+    if app.client_secret is not None:
+        client_secret = seal(secret_keys, _secret_place(app.id), app.client_secret, rng)
         sealed_with = secret_keys.current.number
     await conn.execute(
         """
@@ -81,25 +64,24 @@ async def create_app(
            %(copy_stock)s, %(copy_guard)s, %(now)s)
         """,
         {
-            "id": app_id,
-            "platform": new.platform,
-            "kind": new.kind,
-            "name": new.name,
-            "base_url": new.base_url,
-            "timeout_ms": int(new.timeout.total_seconds() * 1000),
-            "token_mode": new.token_mode,
-            "sync_mode": new.sync_mode,
-            "client_id": new.client_id,
+            "id": app.id,
+            "platform": app.platform,
+            "kind": app.kind,
+            "name": app.name,
+            "base_url": app.base_url,
+            "timeout_ms": int(app.timeout.total_seconds() * 1000),
+            "token_mode": app.token_mode,
+            "sync_mode": app.sync_mode,
+            "client_id": app.client_id,
             "client_secret": client_secret,
             "signing_key_id": signing_key_id,
             "signing_key": signing_key,
             "sealed_with": sealed_with,
-            "copy_stock": None if new.copies is None else new.copies.stock,
-            "copy_guard": None if new.copies is None else new.copies.guard,
+            "copy_stock": None if app.copies is None else app.copies.stock,
+            "copy_guard": None if app.copies is None else app.copies.guard,
             "now": now,
         },
     )
-    return app_id
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,17 +106,17 @@ async def find_app(
     conn: Connection, secret_keys: SecretKeys, app_id: ShopAppId
 ) -> ShopApp | None:
     """The app with its secrets opened."""
-    async with conn.cursor(row_factory=class_row(_AppRow)) as cur:
-        await cur.execute(
-            """
-            SELECT platform, kind, name, base_url, timeout_ms, token_mode, sync_mode,
-                   client_id, client_secret, signing_key_id, signing_key, sealed_with,
-                   copy_stock, copy_guard
-            FROM shop_app WHERE id = %(app)s
-            """,
-            {"app": app_id},
-        )
-        row = await cur.fetchone()
+    row = await fetch_one(
+        conn,
+        """
+        SELECT platform, kind, name, base_url, timeout_ms, token_mode, sync_mode,
+               client_id, client_secret, signing_key_id, signing_key, sealed_with,
+               copy_stock, copy_guard
+        FROM shop_app WHERE id = %(app)s
+        """,
+        {"app": app_id},
+        _AppRow,
+    )
     if row is None:
         return None
     signing_key: SigningKey | None = None

@@ -18,8 +18,12 @@ from tests.extension.support import (
     new_key,
 )
 from tests.shops.catalog import goods, put, with_stock
-from tests.shops.support import Shops, uninstall, work
-from tests.storefront.support import count_sessions, live_shop, pay_in_full, run_shops
+from tests.shops.support import Shops, run_shops, uninstall, work
+from tests.storefront.support import (
+    count_sessions,
+    live_shop,
+    pay_in_full,
+)
 
 
 SHIRT = goods("p-1", MerchantSku("LIN-S"), MerchantSku("LIN-M"))  # five of each

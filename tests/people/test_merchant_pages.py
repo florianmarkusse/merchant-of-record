@@ -15,7 +15,14 @@ from postgresql_kit.rows import fetch_all, one_value
 
 from mor.audit import ActorKind
 from mor.db.connect import connect
-from mor.ids import MerchantId, ShopConnectionId, ShopDomain, ShopProductId
+from mor.ids import (
+    MerchantId,
+    ShopAppId,
+    ShopConnectionId,
+    ShopDomain,
+    ShopProductId,
+    new_uuid7,
+)
 from mor.markets.store import load_market
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import (
@@ -24,9 +31,9 @@ from mor.public_ids import (
     shop_public_id,
 )
 from mor.shops import registry
-from mor.shops.apps import NewApp, create_app
+from mor.shops.apps import create_app
 from mor.shops.port import AccessGranted
-from mor.shops.records import ShopPlatform, SyncMode, TokenMode
+from mor.shops.records import ShopApp, ShopPlatform, SyncMode, TokenMode
 from mor.shops.store import connect_shop
 from mor.web.shop_layout import HOME, SIGN_IN
 from tests.helpers import KEYS, VENDOR_TIMEOUT, count_rows, empty_tables, wire
@@ -494,10 +501,12 @@ def test_a_page_speaks_of_the_platform_its_shop_is_on(
         now, rng, url = shops.clock[0], shops.rng, shops.url
         seller = await new_seller(url, "Linen House", now, rng)
         async with await connect(url) as conn, transaction(conn):
-            app_id = await create_app(
+            app_id = ShopAppId(new_uuid7(now, rng))
+            await create_app(
                 conn,
                 KEYS,
-                NewApp(
+                ShopApp(
+                    id=app_id,
                     platform=platform,
                     kind=ProviderAccountKind.FAKE,
                     name="test-real",
@@ -505,6 +514,10 @@ def test_a_page_speaks_of_the_platform_its_shop_is_on(
                     timeout=VENDOR_TIMEOUT,
                     token_mode=TokenMode.STATIC_CREDENTIAL,
                     sync_mode=SyncMode.POLLING,
+                    client_id=None,
+                    client_secret=None,
+                    signing_key=None,
+                    copies=None,
                 ),
                 now,
                 rng,

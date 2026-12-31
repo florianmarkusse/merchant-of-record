@@ -21,7 +21,7 @@ taken off sale. Runs are numbered per connection, under its row lock."""
 
 import random
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
 import httpx2
@@ -30,7 +30,6 @@ from messaging_kit.outcome import (
     ConsumerOutcome,
     Done,
     NoCall,
-    RetryLater,
     Stale,
     StepResult,
 )
@@ -61,7 +60,6 @@ from mor.messaging.facts import CatalogPageDueV1, CatalogRunDueV1, ShopConnected
 from mor.messaging.store import append_fact
 from mor.sealed import SecretKeys
 from mor.shops import registry
-from mor.shops.apps import read_app
 from mor.shops.port import (
     AccessRefused,
     CatalogPage,
@@ -69,13 +67,15 @@ from mor.shops.port import (
     RateLimited,
     ShopProduct,
 )
-from mor.shops.records import CatalogRunState, ConnectionState, ShopApp, SyncMode
+from mor.shops.records import CatalogRunState, ConnectionState, SyncMode
 from mor.shops.store import lock_connection, lock_state, record_media_origin
 from mor.shops.syncing import (
+    HeldShop,
     digest_of,
     doubt_product,
-    doubt_refused_access,
+    held_shop,
     name_product,
+    no_answer,
 )
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
@@ -271,16 +271,10 @@ class PageWanted:
     secret_keys: SecretKeys
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True)
 class PageCall:
-    app: ShopApp
-    connection_id: ShopConnectionId
-    shop_domain: ShopDomain
-    access_number: int
-    token: str = field(repr=False)
+    shop: HeldShop
     page: str | None
-    now: datetime
-    rng: random.Random
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -340,34 +334,26 @@ async def prepare_page(
     run = await lock_run(conn, wanted.due.catalog_run_id)
     if not _still_due(run, wanted.due):
         return NoCall(Stale())
-    if connection.access is None:
+    shop = await held_shop(conn, wanted.secret_keys, connection, now, rng)
+    if shop is None:
         await _end(conn, run, CatalogRunState.STOPPED, now)
         return NoCall(Applied())
-    app = await read_app(conn, wanted.secret_keys, connection.app_id)
-    return PageCall(
-        app=app,
-        connection_id=connection_id,
-        shop_domain=connection.shop_domain,
-        access_number=connection.access_number,
-        token=connection.access.token,
-        page=run.next_page,
-        now=now,
-        rng=rng,
-    )
+    return PageCall(shop, run.next_page)
 
 
 async def ask_page(
     http: httpx2.AsyncClient, environment: Environment, call: PageCall
 ) -> PageResult:
+    shop = call.shop
     return await registry.read_page(
         http,
         environment,
-        call.app,
-        call.shop_domain,
-        call.token,
+        shop.app,
+        shop.shop_domain,
+        shop.token,
         call.page,
-        call.now,
-        call.rng,
+        shop.now,
+        shop.rng,
     )
 
 
@@ -426,38 +412,27 @@ async def complete_page(
 ) -> StepResult:
     due = wanted.due
     match result:
-        case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
-            return RetryLater(detail)
-        case UndecodableBody(detail=detail):
-            return RetryLater(f"undecodable: {detail}")
+        case Unavailable() | OutcomeUnknown() | UndecodableBody() | AccessRefused():
+            return await no_answer(
+                conn, wanted.secret_keys, call.shop, result, COMPARER, now, rng
+            )
         case RateLimited(retry_after=retry_after):
             await append_fact(
                 conn, due, COMPARER, now, rng, deliver_at=now + retry_after
             )
             return Done(Applied())
-        case AccessRefused():
-            await doubt_refused_access(
-                conn,
-                wanted.secret_keys,
-                call.connection_id,
-                call.access_number,
-                COMPARER,
-                now,
-                rng,
-            )
-            return RetryLater("the shop refused our token")
         case CatalogPage():
             pass
     # So that the shop is not deleted while its products are named here.
-    state = await lock_state(conn, call.connection_id)
+    state = await lock_state(conn, call.shop.connection_id)
     run = await lock_run(conn, due.catalog_run_id)
     if not _still_due(run, due):
         return Done(Stale())  # replaced while we asked
     if state != ConnectionState.CONNECTED:
         await _end(conn, run, CatalogRunState.STOPPED, now)
         return Done(Applied())
-    await record_tax_setting(conn, call.connection_id, result.prices_include_tax)
-    await record_media_origin(conn, call.connection_id, result.media_origin)
+    await record_tax_setting(conn, call.shop.connection_id, result.prices_include_tax)
+    await record_media_origin(conn, call.shop.connection_id, result.media_origin)
     differing = 0
     # In the order of their ids, as another run's page locks them too.
     for listed in sorted(result.products, key=lambda each: each.platform_product_id):
@@ -498,6 +473,6 @@ async def complete_page(
         COMPARER,
         now,
         rng,
-        deliver_at=next_run_at(call.app.sync_mode, now),
+        deliver_at=next_run_at(call.shop.app.sync_mode, now),
     )
     return Done(Applied())

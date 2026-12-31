@@ -29,6 +29,7 @@ from mor.ids import (
     MerchantSku,
     ProductId,
     ShopConnectionId,
+    ShopVariantId,
     StockPoolId,
     VariantId,
     new_uuid7,
@@ -79,39 +80,15 @@ async def create_product(
     pools: list[StockPool] = []
     stored: list[Variant] = []
     for position, handmade in enumerate(variants):
-        variant = handmade.details
         pool = StockPool(StockPoolId(new_uuid7(now, rng)), handmade.stock)
         await conn.execute(
             "INSERT INTO stock_pool (id, quantity) VALUES (%(id)s, %(quantity)s)",
             {"id": pool.id, "quantity": pool.quantity},
         )
         pools.append(pool)
-        variant_id = VariantId(new_uuid7(now, rng))
-        await conn.execute(
-            """
-            INSERT INTO variant
-              (id, product_id, position, option_values, merchant_sku, price_minor,
-               currency, weight_g, origin_country, merchant_hs_code, stock_pool_id)
-            VALUES
-              (%(id)s, %(product)s, %(position)s, %(option_values)s, %(sku)s,
-               %(price_minor)s, %(currency)s, %(weight_g)s, %(origin)s,
-               %(merchant_hs_code)s, %(pool)s)
-            """,
-            {
-                "id": variant_id,
-                "product": product_id,
-                "position": position,
-                "option_values": list(variant.option_values),
-                "sku": variant.merchant_sku,
-                "price_minor": variant.price.amount_minor,
-                "currency": variant.price.currency,
-                "weight_g": variant.weight_g,
-                "origin": variant.origin_country,
-                "merchant_hs_code": variant.merchant_hs_code,
-                "pool": pool.id,
-            },
-        )
-        stored.append(Variant(variant_id, pool.id, variant))
+        variant = Variant(VariantId(new_uuid7(now, rng)), pool.id, handmade.details)
+        await insert_variant(conn, product_id, position, variant, None, None)
+        stored.append(variant)
     return Product(
         id=product_id,
         merchant_id=merchant_id,
@@ -119,6 +96,45 @@ async def create_product(
         details=details,
         pools=tuple(pools),
         variants=tuple(stored),
+    )
+
+
+async def insert_variant(
+    conn: Connection,
+    product_id: ProductId,
+    position: int,
+    variant: Variant,
+    connection_id: ShopConnectionId | None,
+    platform_variant_id: ShopVariantId | None,
+) -> None:
+    """The last two are both given, or both None for one made by hand."""
+    details = variant.details
+    await conn.execute(
+        """
+        INSERT INTO variant
+          (id, product_id, connection_id, platform_variant_id, stock_pool_id,
+           position, option_values, merchant_sku, price_minor, currency, weight_g,
+           origin_country, merchant_hs_code)
+        VALUES
+          (%(id)s, %(product)s, %(connection)s, %(platform_id)s, %(pool)s,
+           %(position)s, %(option_values)s, %(sku)s, %(price_minor)s, %(currency)s,
+           %(weight_g)s, %(origin)s, %(merchant_hs_code)s)
+        """,
+        {
+            "id": variant.id,
+            "product": product_id,
+            "connection": connection_id,
+            "platform_id": platform_variant_id,
+            "pool": variant.stock_pool_id,
+            "position": position,
+            "option_values": list(details.option_values),
+            "sku": details.merchant_sku,
+            "price_minor": details.price.amount_minor,
+            "currency": details.price.currency,
+            "weight_g": details.weight_g,
+            "origin": details.origin_country,
+            "merchant_hs_code": details.merchant_hs_code,
+        },
     )
 
 

@@ -1,6 +1,7 @@
 """A merchant's shop at the fake platform, with our app there, for the tests of
 connecting (docs/design-storefront.md §9). Every shop and person is made up."""
 
+import asyncio
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -19,16 +20,18 @@ from mor.ids import (
     ActorId,
     CountryCode,
     MerchantId,
+    ShopAppId,
     ShopClientId,
     ShopConnectionId,
     ShopDomain,
+    new_uuid7,
 )
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS
 from mor.merchants.store import create_merchant
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.shops import registry
-from mor.shops.apps import NewApp, create_app, lock_app, read_app
+from mor.shops.apps import create_app, lock_app
 from mor.shops.comparing import RunStarted, ask_for_run
 from mor.shops.port import AccessGranted, AccessRefused, ShopBrand, ShopProfile
 from mor.shops.records import (
@@ -114,29 +117,25 @@ async def make_app(
     key = _signing_key(flavour)
     mode = _token_mode(flavour)
     is_static = mode == TokenMode.STATIC_CREDENTIAL
+    app = ShopApp(
+        id=ShopAppId(new_uuid7(now, rng)),
+        platform=ShopPlatform.FAKE,
+        kind=ProviderAccountKind.FAKE,
+        name=f"test-{flavour}",
+        base_url=f"http://mor/_fake/shop/{flavour}/acct",
+        timeout=VENDOR_TIMEOUT,
+        token_mode=mode,
+        sync_mode=_sync_mode(flavour),
+        client_id=None if is_static else ShopClientId("client-1"),
+        client_secret=(
+            None if is_static else "client-secret-of-a-fake-at-least-32-bytes"
+        ),
+        signing_key=key,
+        copies=copies,
+    )
     async with await connect(url) as conn, transaction(conn):
-        app_id = await create_app(
-            conn,
-            KEYS,
-            NewApp(
-                platform=ShopPlatform.FAKE,
-                kind=ProviderAccountKind.FAKE,
-                name=f"test-{flavour}",
-                base_url=f"http://mor/_fake/shop/{flavour}/acct",
-                timeout=VENDOR_TIMEOUT,
-                token_mode=mode,
-                sync_mode=_sync_mode(flavour),
-                client_id=None if is_static else ShopClientId("client-1"),
-                client_secret=(
-                    None if is_static else "client-secret-of-a-fake-at-least-32-bytes"
-                ),
-                signing_key=key,
-                copies=copies,
-            ),
-            now,
-            rng,
-        )
-        return await read_app(conn, KEYS, app_id)
+        await create_app(conn, KEYS, app, now, rng)
+    return app
 
 
 async def with_shops(
@@ -151,6 +150,14 @@ async def with_shops(
     wired = wire(url, lambda: clock[0], lambda: rng)
     async with wired.http, wired.control:
         await body(await register_app(url, flavour, wired, clock, rng, copies))
+
+
+def run_shops(
+    database_url: str,
+    body: Callable[[Shops], Awaitable[None]],
+    copies: OrderCopies | None = None,
+) -> None:
+    asyncio.run(with_shops(database_url, "signed", body, copies))
 
 
 async def register_app(

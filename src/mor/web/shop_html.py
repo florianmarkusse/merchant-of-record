@@ -43,7 +43,7 @@ from starlette.responses import Response
 
 from mor.catalog.abroad import Abroad
 from mor.catalog.boxes import Box
-from mor.catalog.defaults import Maker, MakerDetails
+from mor.catalog.defaults import Maker
 from mor.catalog.needs import Need, customs_facts, merchant_price, needs_of
 from mor.catalog.records import Product, main_text
 from mor.catalog.seller_catalog import SellerCatalog, chosen_category
@@ -383,7 +383,7 @@ def _stored(value: CountryCode | MakerId | int | None) -> str:
     return "" if value is None else str(value)
 
 
-def _maker_text(maker: MakerDetails) -> str:
+def _maker_text(maker: Maker) -> str:
     return f"{maker.name}, {maker.city}"
 
 
@@ -394,7 +394,7 @@ def _maker_select(makers: Mapping[MakerId, Maker], chosen: str, unset: str) -> H
         options.append(
             option(
                 {"value": str(maker_id), "selected": str(maker_id) == chosen},
-                _maker_text(maker.details),
+                _maker_text(maker),
             )
         )
     return select({"name": "maker"}, options)
@@ -720,7 +720,7 @@ def _own_form(view: View, product: Product) -> Html:
         origin = names.get(defaults.origin_country, str(defaults.origin_country))
     maker: str | None = None
     if defaults.maker_id is not None:
-        maker = _maker_text(view.catalog.makers[defaults.maker_id].details)
+        maker = _maker_text(view.catalog.makers[defaults.maker_id])
     weight: str | None = None
     if details.product_type is not None:
         grams = defaults.type_weights.get(details.product_type)
@@ -885,8 +885,7 @@ def _maker_list(makers: Mapping[MakerId, Maker]) -> Child:
     if not makers:
         return p({"class": "muted"}, "You gave no maker yet.")
     items: list[Child] = []
-    for maker in makers.values():
-        each = maker.details
+    for each in makers.values():
         parts: list[str] = [each.name, each.line1]
         for part in (each.line2, each.postcode, each.city, each.region):
             if part is not None:

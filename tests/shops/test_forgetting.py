@@ -15,19 +15,13 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row, one_value
 
 from mor.audit import Actor, ActorKind
-from mor.catalog.boxes import Box, set_boxes
 from mor.catalog.categories import ChosenSince, choose_category
 from mor.catalog.classifying import (
     ChangedSince,
     Classified,
     classify_product,
-    product_codes_in_force,
-    shown_as,
 )
 from mor.catalog.defaults import (
-    MakerDetails,
-    add_maker,
-    set_shop_defaults,
     set_type_weight,
 )
 from mor.catalog.entering import ShopLeft, lock_entry, lock_entry_by_hand
@@ -35,15 +29,12 @@ from mor.catalog.needs import Need, needs_of
 from mor.catalog.seller_catalog import read_seller_catalog
 from mor.catalog.shop_prices import Answered, AsListed, answer_prices
 from mor.catalog.store import products_of
-from mor.catalog.suggestions import suggestions_in_force
-from mor.db.connect import Connection, connect
+from mor.db.connect import connect
 from mor.db.locks import advisory_lock
 from mor.dev_vendors.shop import Flavour
 from mor.ids import (
     ActorId,
-    CountryCode,
     HsCode,
-    MakerId,
     MerchantId,
     MerchantSku,
     ProductId,
@@ -70,7 +61,8 @@ from mor.shops.syncing import (
     complete_read,
     prepare_read,
 )
-from tests.flow.forgetting_checks import check_forgotten
+from tests.flow.catalog_actions import shown_now
+from tests.flow.forgetting_checks import check_forgotten, enter
 from tests.helpers import ENV, KEYS, count_rows, empty_tables
 from tests.races import (
     new_race,
@@ -156,39 +148,9 @@ async def _open(shops: Shops, shop: ShopDomain = SHOP) -> None:
     await work(shops)
 
 
-async def _enter(shops: Shops, merchant_id: MerchantId) -> MakerId:
-    """What a merchant enters in our app."""
-    now, rng = shops.clock[0], shops.rng
-    async with await connect(shops.url) as conn, transaction(conn):
-        entry = await lock_entry_by_hand(conn, merchant_id)
-        maker_id = await add_maker(
-            conn,
-            entry,
-            MakerDetails(
-                name="Weaver Co.",
-                line1="1 Loom Street",
-                line2=None,
-                city="Hue",
-                region=None,
-                postcode=None,
-                country=CountryCode("VN"),
-            ),
-            STAFF,
-            now,
-            rng,
-        )
-        await set_shop_defaults(conn, entry, CountryCode("VN"), maker_id, STAFF, now)
-        await set_type_weight(conn, entry, "Shirts", 200, STAFF, now)
-        box = Box(
-            name="Small",
-            length_mm=200,
-            width_mm=150,
-            height_mm=50,
-            weight_g=40,
-            max_goods_g=900,
-        )
-        await set_boxes(conn, entry, (box,), STAFF, now, rng)
-    return maker_id
+async def _enter(shops: Shops, merchant_id: MerchantId) -> None:
+    async with await connect(shops.url) as conn:
+        await enter(conn, merchant_id, shops.clock[0], shops.rng)
 
 
 ENTERED = (
@@ -204,15 +166,6 @@ async def _entered(shops: Shops) -> list[int]:
     return [await count_rows(shops.url, counted) for counted in ENTERED]
 
 
-async def _shown(conn: Connection, merchant_id: MerchantId, id_: ProductId) -> str:
-    for product in await products_of(conn, merchant_id):
-        if product.id == id_:
-            suggested = await suggestions_in_force(conn, merchant_id)
-            codes = await product_codes_in_force(conn, merchant_id)
-            return shown_as(product, suggested.get(id_, []), codes.get(id_))
-    raise AssertionError(id_)
-
-
 async def _classify_all(
     shops: Shops, merchant_id: MerchantId, code: HsCode = CODE
 ) -> list[ProductId]:
@@ -220,7 +173,8 @@ async def _classify_all(
     async with await connect(shops.url) as conn:
         for product in await products_of(conn, merchant_id):
             async with transaction(conn):
-                shown = await _shown(conn, merchant_id, product.id)
+                shown = await shown_now(conn, product.id)
+                assert shown is not None
                 now, rng = shops.clock[0], shops.rng
                 outcome = await classify_product(
                     conn, merchant_id, product.id, code, shown, STAFF, now, rng

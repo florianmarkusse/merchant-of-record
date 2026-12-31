@@ -7,8 +7,23 @@ from postgresql_kit.rows import fetch_all, one_value
 
 from mor.catalog.descriptions import text_of_html
 from mor.db.connect import Connection, connect
-from mor.ids import MerchantSku, ShopDomain, ShopItemId, ShopProductId, ShopVariantId
-from tests.shops.support import SHOP, Shops, at_the_platform
+from mor.ids import (
+    MerchantId,
+    MerchantSku,
+    ShopDomain,
+    ShopItemId,
+    ShopProductId,
+    ShopVariantId,
+)
+from tests.shops.support import (
+    SHOP,
+    Shops,
+    at_the_platform,
+    install,
+    open_app,
+    the_connection,
+    work,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -132,6 +147,22 @@ async def put(
             "push": push,
         },
     )
+
+
+async def open_installed(shops: Shops, *products: Goods) -> MerchantId:
+    """A shop that has our app opens it, and its products are read."""
+    for product in products:
+        await put(shops, product)
+    answer = await open_app(shops)
+    assert answer.status_code == 200, answer.text
+    await work(shops)
+    return (await the_connection(shops)).merchant_id
+
+
+async def open_shop(shops: Shops, *products: Goods) -> MerchantId:
+    """The shop installs our app too."""
+    await install(shops)
+    return await open_installed(shops, *products)
 
 
 async def delete(

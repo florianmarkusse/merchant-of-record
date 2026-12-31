@@ -23,7 +23,6 @@ from mor.catalog.classifying import (
     shown_as,
 )
 from mor.catalog.defaults import (
-    MakerDetails,
     add_maker,
     catalog_defaults,
     remove_type_weight,
@@ -43,6 +42,7 @@ from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_merchant, set_kyb_state
 from mor.public_ids import product_public_id
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, handmade, shown_on
+from tests.flow.entering_actions import WEAVER
 from tests.helpers import Wired, wire
 from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, quote_market
@@ -56,15 +56,6 @@ CODE = HsCode("620449")
 OTHER_CODE = HsCode("620444")
 SMALL = dress_size("S")
 MEDIUM = dress_size("M")
-MAKER = MakerDetails(
-    name="Example Garments Co.",
-    line1="2 Example Street",
-    line2=None,
-    city="Hanoi",
-    region=None,
-    postcode=None,
-    country=CountryCode("VN"),
-)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -86,7 +77,7 @@ async def _with_catalog(
         await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
         entry = await lock_entry_by_hand(conn, seller.id)
         await set_boxes(conn, entry, (MAILER,), ACTOR, NOW, rng)
-        maker_id = await add_maker(conn, entry, MAKER, ACTOR, NOW, rng)
+        maker_id = await add_maker(conn, entry, WEAVER, ACTOR, NOW, rng)
         await set_shop_defaults(conn, entry, None, maker_id, ACTOR, NOW)
         await load_market(conn, quote_market(), "test", ACTOR, NOW, rng)
     wired = wire(url, lambda: NOW, lambda: rng)
@@ -105,7 +96,9 @@ async def _add(catalog: Catalog, *variants: VariantDetails) -> Product:
             NOW,
             catalog.rng,
         )
-        await suggest_merchant_code(conn, product, NOW, catalog.rng)
+        await suggest_merchant_code(
+            conn, product.id, product.variants, NOW, catalog.rng
+        )
     return product
 
 
@@ -299,15 +292,13 @@ def test_the_merchants_code_is_suggested_while_its_variants_agree_on_one(
         )
         async with await connect(catalog.url) as conn, transaction(conn):
             assert await _suggested(conn, product) == [CODE]
-            disagreeing = replace(product, variants=(small, differs))
-            await suggest_merchant_code(conn, disagreeing, NOW, rng)
+            await suggest_merchant_code(conn, product.id, (small, differs), NOW, rng)
             assert await _suggested(conn, product) == []
-            too_short = replace(product, variants=(heading,))
-            await suggest_merchant_code(conn, too_short, NOW, rng)
+            await suggest_merchant_code(conn, product.id, (heading,), NOW, rng)
             assert await _suggested(conn, product) == []
             # Said twice, it is one row; said again after it was gone, a new one.
-            await suggest_merchant_code(conn, product, NOW, rng)
-            await suggest_merchant_code(conn, product, NOW, rng)
+            await suggest_merchant_code(conn, product.id, product.variants, NOW, rng)
+            await suggest_merchant_code(conn, product.id, product.variants, NOW, rng)
             assert await _suggested(conn, product) == [CODE]
             rows = await fetch_all(
                 conn,

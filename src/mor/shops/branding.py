@@ -7,7 +7,7 @@ asks. It is a step of its own, as a shop's products never wait for its logo."""
 
 import random
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
@@ -17,15 +17,14 @@ from postgresql_kit.rows import has_row, one_value
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.ids import ActorId, CatalogRunId, ShopConnectionId, ShopDomain
+from mor.ids import ActorId, CatalogRunId, ShopConnectionId
 from mor.messaging.facts import CatalogPageDueV1
 from mor.sealed import SecretKeys
 from mor.shops import registry
-from mor.shops.apps import read_app
 from mor.shops.port import AccessRefused, BrandResult, RateLimited, ShopBrand
-from mor.shops.records import ConnectionState, ShopApp
+from mor.shops.records import ConnectionState
 from mor.shops.store import lock_connection, lock_state
-from mor.shops.syncing import doubt_refused_access
+from mor.shops.syncing import HeldShop, held_shop, no_answer
 from mor.storefront.brands import record_brand
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
@@ -39,17 +38,6 @@ class BrandWanted:
 
     due: CatalogPageDueV1
     secret_keys: SecretKeys
-
-
-@dataclass(frozen=True, kw_only=True)
-class BrandCall:
-    app: ShopApp
-    connection_id: ShopConnectionId
-    shop_domain: ShopDomain
-    access_number: int
-    token: str = field(repr=False)
-    now: datetime
-    rng: random.Random
 
 
 async def _has_newer_run(conn: Connection, run_id: CatalogRunId) -> bool:
@@ -70,7 +58,7 @@ async def _has_newer_run(conn: Connection, run_id: CatalogRunId) -> bool:
 
 async def prepare_brand(
     conn: Connection, wanted: BrandWanted, now: datetime, rng: random.Random
-) -> NoCall | BrandCall:
+) -> NoCall | HeldShop:
     run_id = wanted.due.catalog_run_id
     if wanted.due.page != 1:
         return NoCall(Stale())
@@ -83,66 +71,47 @@ async def prepare_brand(
         )
     )
     connection = await lock_connection(conn, wanted.secret_keys, connection_id)
-    if connection.access is None or await _has_newer_run(conn, run_id):
+    shop = await held_shop(conn, wanted.secret_keys, connection, now, rng)
+    if shop is None or await _has_newer_run(conn, run_id):
         return NoCall(Stale())  # connecting it again starts a run
-    app = await read_app(conn, wanted.secret_keys, connection.app_id)
-    return BrandCall(
-        app=app,
-        connection_id=connection_id,
-        shop_domain=connection.shop_domain,
-        access_number=connection.access_number,
-        token=connection.access.token,
-        now=now,
-        rng=rng,
-    )
+    return shop
 
 
 async def ask_brand(
-    http: httpx2.AsyncClient, environment: Environment, call: BrandCall
+    http: httpx2.AsyncClient, environment: Environment, shop: HeldShop
 ) -> BrandResult:
     return await registry.read_brand(
         http,
         environment,
-        call.app,
-        call.shop_domain,
-        call.token,
-        call.now,
-        call.rng,
+        shop.app,
+        shop.shop_domain,
+        shop.token,
+        shop.now,
+        shop.rng,
     )
 
 
 async def complete_brand(
     conn: Connection,
     wanted: BrandWanted,
-    call: BrandCall,
+    shop: HeldShop,
     result: BrandResult,
     now: datetime,
     rng: random.Random,
 ) -> StepResult:
     match result:
-        case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
-            return RetryLater(detail)
-        case UndecodableBody(detail=detail):
-            return RetryLater(f"undecodable: {detail}")
+        case Unavailable() | OutcomeUnknown() | UndecodableBody() | AccessRefused():
+            return await no_answer(
+                conn, wanted.secret_keys, shop, result, READER, now, rng
+            )
         case RateLimited():
             return RetryLater("asked too often")
-        case AccessRefused():
-            await doubt_refused_access(
-                conn,
-                wanted.secret_keys,
-                call.connection_id,
-                call.access_number,
-                READER,
-                now,
-                rng,
-            )
-            return RetryLater("the shop refused our token")
         case ShopBrand():
             pass
     # So that nothing is written of a shop that left, whose data may be deleted.
-    if await lock_state(conn, call.connection_id) != ConnectionState.CONNECTED:
+    if await lock_state(conn, shop.connection_id) != ConnectionState.CONNECTED:
         return Done(Stale())
     if await _has_newer_run(conn, wanted.due.catalog_run_id):
         return Done(Stale())
-    await record_brand(conn, call.connection_id, result)
+    await record_brand(conn, shop.connection_id, result)
     return Done(Applied())

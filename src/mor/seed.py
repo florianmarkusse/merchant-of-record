@@ -108,10 +108,12 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    ShopAppId,
     ShopClientId,
     ShopDomain,
     ShopSigningKeyId,
     StorefrontSlug,
+    new_uuid7,
 )
 from mor.markets.store import latest_load, read_market
 from mor.merchants.classifications import classifications_in_force, classify
@@ -147,7 +149,7 @@ from mor.psp.port import (
 from mor.rails.accounts import create_rail_account, rail_account_by_name
 from mor.rails.port import RailAccount, RailProvider, RailStatusMode
 from mor.settlement.fetch import start_settlement_reading
-from mor.shops.apps import NewApp, app_named, create_app, read_app
+from mor.shops.apps import app_named, create_app, read_app
 from mor.shops.records import (
     CopyStock,
     OrderCopies,
@@ -711,10 +713,12 @@ async def seed_shop_apps(
                     client_secret = rng.randbytes(32).hex()
                 case TokenMode.STATIC_CREDENTIAL:
                     pass
-            app_id = await create_app(
+            app_id = ShopAppId(new_uuid7(now, rng))
+            await create_app(
                 conn,
                 settings.secret_keys,
-                NewApp(
+                ShopApp(
+                    id=app_id,
                     platform=ShopPlatform.FAKE,
                     kind=ProviderAccountKind.FAKE,
                     name=name,
@@ -929,7 +933,7 @@ async def _seed_catalog(
     dress = await create_product(
         conn, merchant_id, DRESS, tuple(sizes), SEEDER, now, rng
     )
-    await suggest_merchant_code(conn, dress, now, rng)
+    await suggest_merchant_code(conn, dress.id, dress.variants, now, rng)
 
 
 EXAMPLE_MERCHANT = ("Example Store of ours", "Example Store")

@@ -14,13 +14,12 @@ from tests.helpers import count_rows, empty_tables, wire
 from tests.races import new_race, run_race, second_stops_at
 from tests.shops.catalog import delete, goods, with_stock
 from tests.shops.pages import address, enter, fetch, send
-from tests.shops.support import Shops, install, session_token, work
+from tests.shops.support import Shops, install, run_shops, session_token, work
 from tests.storefront.support import (
     left,
     live_shop,
     psp_says,
     quoted_checkout,
-    run_shops,
     variant_of,
 )
 

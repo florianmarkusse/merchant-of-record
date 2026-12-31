@@ -57,10 +57,12 @@ from mor.db.locks import advisory_lock
 from mor.ids import (
     ActorId,
     MerchantId,
+    ShopAppId,
     ShopClientId,
     ShopConnectionId,
     ShopDomain,
     ShopSigningKeyId,
+    new_uuid7,
 )
 from mor.merchants.store import find_merchant
 from mor.order_copies.flow import AskedAgain, NothingToAsk, Retry, ask_again
@@ -70,7 +72,7 @@ from mor.order_copies.store import copies_of
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import parse_merchant_id, parse_order_id
 from mor.shops import magento, registry, shopify, woocommerce
-from mor.shops.apps import NewApp, app_named, create_app, lock_app, read_app
+from mor.shops.apps import app_named, create_app, lock_app, read_app
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -175,25 +177,22 @@ async def add_shopify_app(
             signing_key = None
         case TokenMode.STATIC_CREDENTIAL:
             raise AssertionError(token_mode)
-    app_id = await create_app(
-        conn,
-        settings.secret_keys,
-        NewApp(
-            platform=ShopPlatform.SHOPIFY,
-            kind=kind,
-            name=name,
-            base_url=shopify.ADMIN,
-            timeout=TIMEOUT,
-            token_mode=token_mode,
-            sync_mode=SyncMode.WEBHOOKS,
-            client_id=client_id,
-            client_secret=client_secret,
-            signing_key=signing_key,
-        ),
-        now,
-        rng,
+    app = ShopApp(
+        id=ShopAppId(new_uuid7(now, rng)),
+        platform=ShopPlatform.SHOPIFY,
+        kind=kind,
+        name=name,
+        base_url=shopify.ADMIN,
+        timeout=TIMEOUT,
+        token_mode=token_mode,
+        sync_mode=SyncMode.WEBHOOKS,
+        client_id=client_id,
+        client_secret=client_secret,
+        signing_key=signing_key,
+        copies=None,
     )
-    return await read_app(conn, settings.secret_keys, app_id)
+    await create_app(conn, settings.secret_keys, app, now, rng)
+    return app
 
 
 async def add_static_app(
@@ -211,22 +210,22 @@ async def add_static_app(
         return kind
     if await app_named(conn, name) is not None:
         return NameTaken()
-    app_id = await create_app(
-        conn,
-        settings.secret_keys,
-        NewApp(
-            platform=platform,
-            kind=kind,
-            name=name,
-            base_url="",
-            timeout=TIMEOUT,
-            token_mode=TokenMode.STATIC_CREDENTIAL,
-            sync_mode=SyncMode.POLLING,
-        ),
-        now,
-        rng,
+    app = ShopApp(
+        id=ShopAppId(new_uuid7(now, rng)),
+        platform=platform,
+        kind=kind,
+        name=name,
+        base_url="",
+        timeout=TIMEOUT,
+        token_mode=TokenMode.STATIC_CREDENTIAL,
+        sync_mode=SyncMode.POLLING,
+        client_id=None,
+        client_secret=None,
+        signing_key=None,
+        copies=None,
     )
-    return await read_app(conn, settings.secret_keys, app_id)
+    await create_app(conn, settings.secret_keys, app, now, rng)
+    return app
 
 
 # What a shop's credentials are, by its platform: BigCommerce's is one token.

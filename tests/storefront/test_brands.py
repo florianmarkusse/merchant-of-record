@@ -11,12 +11,13 @@ from postgresql_kit.rows import has_row, one_row
 from mor.db.connect import connect
 from mor.ids import BrandColor, CatalogRunId, MerchantId, ShopDomain
 from mor.messaging.facts import CatalogPageDueV1
-from mor.shops.branding import BrandCall, BrandWanted, complete_brand, prepare_brand
+from mor.shops.branding import BrandWanted, complete_brand, prepare_brand
 from mor.shops.comparing import next_night
 from mor.shops.port import ShopBrand
+from mor.shops.syncing import HeldShop
 from mor.storefront.brands import NO_BRAND, brand_of
 from tests.helpers import KEYS
-from tests.shops.catalog import goods
+from tests.shops.catalog import goods, open_shop
 from tests.shops.support import (
     SHOP,
     Shops,
@@ -28,6 +29,7 @@ from tests.shops.support import (
     new_merchant,
     open_app,
     open_with,
+    run_shops,
     session_token,
     set_brand,
     uninstall,
@@ -37,8 +39,6 @@ from tests.shops.support import (
 from tests.storefront.support import (
     live_shop,
     load_a_market,
-    open_shop,
-    run_shops,
     storefront,
     visitor_at,
 )
@@ -178,7 +178,7 @@ class _RunRow:
 @dataclass(frozen=True)
 class _Asked:
     wanted: BrandWanted
-    call: BrandCall
+    shop: HeldShop
 
 
 async def _asked(shops: Shops) -> _Asked:
@@ -191,15 +191,15 @@ async def _asked(shops: Shops) -> _Asked:
             _RunRow,
         )
         wanted = BrandWanted(CatalogPageDueV1(catalog_run_id=run.id, page=1), KEYS)
-        call = await prepare_brand(conn, wanted, shops.clock[0], shops.rng)
-        assert isinstance(call, BrandCall), call
-    return _Asked(wanted, call)
+        shop = await prepare_brand(conn, wanted, shops.clock[0], shops.rng)
+        assert isinstance(shop, HeldShop), shop
+    return _Asked(wanted, shop)
 
 
 async def _answered(shops: Shops, asked: _Asked, brand: ShopBrand) -> StepResult:
     async with await connect(shops.url) as conn, transaction(conn):
         return await complete_brand(
-            conn, asked.wanted, asked.call, brand, shops.clock[0], shops.rng
+            conn, asked.wanted, asked.shop, brand, shops.clock[0], shops.rng
         )
 
 

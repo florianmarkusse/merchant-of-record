@@ -12,7 +12,6 @@ first, so nothing comes back after. A webhook that comes later loses its body as
 read (`mor.shops.inbound`)."""
 
 import random
-from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
@@ -32,21 +31,15 @@ from mor.messaging.facts import ShopRedactionAskedV1, ShopUninstalledV1
 from mor.shops.apps import lock_app
 from mor.shops.records import ConnectionState, RedactionEnd
 from mor.shops.redactions import end_redactions, has_open_redaction
-from mor.shops.store import connection_of_shop, lock_state
+from mor.shops.store import ShopAddress, address_of, connection_of_shop, lock_state
 
 
 FORGETTER = Actor(ActorKind.SYSTEM, ActorId("shop_redact"))
 
 
-@dataclass(frozen=True)
-class _ShopRow:
-    app_id: ShopAppId
-    shop_domain: ShopDomain
-
-
 async def _shop_of(
     conn: Connection, fact: ShopRedactionAskedV1 | ShopUninstalledV1
-) -> _ShopRow:
+) -> ShopAddress:
     match fact:
         case ShopRedactionAskedV1(inbox_id=inbox_id):
             return await one_row(
@@ -54,15 +47,10 @@ async def _shop_of(
                 "SELECT app_id, shop_domain FROM shop_redaction"
                 " WHERE inbox_id = %(inbox)s",
                 {"inbox": inbox_id},
-                _ShopRow,
+                ShopAddress,
             )
         case ShopUninstalledV1(shop_connection_id=connection_id):
-            return await one_row(
-                conn,
-                "SELECT app_id, shop_domain FROM shop_connection WHERE id = %(id)s",
-                {"id": connection_id},
-                _ShopRow,
-            )
+            return await address_of(conn, connection_id)
 
 
 async def forget_shop(

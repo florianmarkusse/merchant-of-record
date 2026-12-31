@@ -32,15 +32,13 @@ from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
 from tests.helpers import count_rows, empty_tables, settings_at
 from tests.races import new_race, run_race, second_stops_at, second_waits
-from tests.shops.catalog import goods
+from tests.shops.catalog import goods, open_shop
 from tests.shops.pages import enter, fetch, send
-from tests.shops.support import Shops, session_token
+from tests.shops.support import Shops, run_shops, session_token
 from tests.storefront.support import (
     host_of,
     live_shop,
     load_a_market,
-    open_shop,
-    run_shops,
     set_kyb,
     storefront,
     visitor_at,

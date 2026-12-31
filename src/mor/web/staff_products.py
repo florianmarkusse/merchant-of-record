@@ -786,7 +786,7 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
         facts = customs_facts(catalog.facts.defaults, product.details, details)
         maker = ""
         if facts.maker_id is not None:
-            made_by = catalog.makers[facts.maker_id].details
+            made_by = catalog.makers[facts.maker_id]
             maker = f"{made_by.name}, {made_by.city}"
         code: SkuClassification | None = None
         if details.merchant_sku is not None:

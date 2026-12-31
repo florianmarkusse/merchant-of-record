@@ -54,6 +54,7 @@ from mor.shops.store import (
 )
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 from mor.web import shop_layout
+from mor.web.api_wire import json_response
 from mor.web.shop_session import actor_of, bearer, parse_app_id
 
 
@@ -69,15 +70,11 @@ class AppNotOpened(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 def _opened(merchant_id: MerchantId) -> Response:
     answer = AppOpened(merchant_public_id(merchant_id))
-    return Response(msgspec.json.encode(answer), media_type="application/json")
+    return json_response(200, msgspec.json.encode(answer))
 
 
 def _not_opened(status: int, error: str) -> Response:
-    return Response(
-        msgspec.json.encode(AppNotOpened(error)),
-        status_code=status,
-        media_type="application/json",
-    )
+    return json_response(status, msgspec.json.encode(AppNotOpened(error)))
 
 
 def _session_refused(app: ShopApp) -> Response:

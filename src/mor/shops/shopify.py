@@ -44,7 +44,6 @@ from joserfc.jwk import OctKey, RSAKey
 
 from mor.catalog.records import VariantDetails
 from mor.ids import (
-    CountryCode,
     LanguageCode,
     ShopDomain,
     ShopItemId,
@@ -132,7 +131,6 @@ _LOCALE = re.compile(r"([a-z]{2})(?:-[A-Za-z]+)?")
 # Filipino has no code of two letters, and Tagalog, which it is based on, has.
 _FILIPINO = "fil"
 _TAGALOG = LanguageCode("tl")
-_COUNTRY = re.compile(r"[A-Z]{2}")
 
 
 class _Resource(StrEnum):
@@ -449,15 +447,14 @@ async def read_shop(
     name = reading.text(shop.get("name"))
     if name is None:
         return UndecodableBody("a shop without a name")
-    country = json_utils.get_nested_safe(shop, ("shopAddress", "countryCodeV2"))
-    if not isinstance(country, str) or _COUNTRY.fullmatch(country) is None:
-        return UndecodableBody(f"country {country!r}")
+    said = json_utils.get_nested_safe(shop, ("shopAddress", "countryCodeV2"))
+    country = reading.country(said)
+    if country is None:
+        return UndecodableBody(f"country {said!r}")
     include_tax = shop.get("taxesIncluded")
     if not isinstance(include_tax, bool):
         return UndecodableBody(f"taxesIncluded {include_tax!r}")
-    return ShopProfile(
-        name=name, country=CountryCode(country), prices_include_tax=include_tax
-    )
+    return ShopProfile(name=name, country=country, prices_include_tax=include_tax)
 
 
 async def _brand_refused(

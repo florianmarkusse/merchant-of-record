@@ -149,7 +149,14 @@ from tests.refunds.support import (
 )
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
-from tests.shops.catalog import goods, one_listing, put, set_stock, with_stock
+from tests.shops.catalog import (
+    goods,
+    one_listing,
+    open_shop,
+    put,
+    set_stock,
+    with_stock,
+)
 from tests.shops.copies import keep_copies, new_write_key
 from tests.shops.pages import enter, fetch
 from tests.shops.support import (
@@ -173,7 +180,6 @@ from tests.storefront.support import (
     check_out,
     live_shop,
     load_a_market,
-    open_shop,
     quote,
     sell_abroad,
     set_line,
@@ -1067,7 +1073,7 @@ async def _product_pages(setup: Setup) -> list[PageState]:
             now,
             setup.rng,
         )
-        await suggest_merchant_code(conn, product, now, setup.rng)
+        await suggest_merchant_code(conn, product.id, product.variants, now, setup.rng)
         entry = await lock_entry_by_hand(conn, setup.shop.merchant_id)
         await set_boxes(conn, entry, (MAILER,), ACTOR, now, setup.rng)
     address = f"{route}/{product_public_id(product.id)}"

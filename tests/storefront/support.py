@@ -1,9 +1,8 @@
 """A merchant whose shop is synced and classified and whose storefront is live, at the
 fake platform (docs/design-storefront.md §6). Every shop and person is made up."""
 
-import asyncio
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import httpx2
@@ -29,7 +28,6 @@ from mor.ids import (
 from mor.markets.store import load_market
 from mor.merchants.records import KybState
 from mor.merchants.store import set_kyb_state
-from mor.shops.records import OrderCopies
 from mor.storefront.carts import lock_cart, open_cart, set_quantity
 from mor.storefront.records import Storefront
 from mor.storefront.selling import NoCheckout, start_checkout
@@ -47,13 +45,9 @@ from tests.flow.storefront_actions import (
 from tests.flow.taking_checks import left_now
 from tests.helpers import ENV
 from tests.quote.fixtures import quote_market
-from tests.shops.catalog import Goods, put
+from tests.shops.catalog import Goods, open_shop
 from tests.shops.support import (
     Shops,
-    install,
-    open_app,
-    the_connection,
-    with_shops,
     work,
 )
 
@@ -61,25 +55,6 @@ from tests.shops.support import (
 CODE = HsCode("620449")
 SG = CountryCode("SG")
 SMALL = MerchantSku("LIN-S")
-
-
-def run_shops(
-    database_url: str,
-    body: Callable[[Shops], Awaitable[None]],
-    copies: OrderCopies | None = None,
-) -> None:
-    asyncio.run(with_shops(database_url, "signed", body, copies))
-
-
-async def open_shop(shops: Shops, *products: Goods) -> MerchantId:
-    """The shop installs our app, and its products are read."""
-    await install(shops)
-    for product in products:
-        await put(shops, product)
-    answer = await open_app(shops)
-    assert answer.status_code == 200, answer.text
-    await work(shops)
-    return (await the_connection(shops)).merchant_id
 
 
 async def load_a_market(shops: Shops) -> None:
