@@ -1321,6 +1321,7 @@ dev = [
     { name = "sqlite-kit", editable = "../conventions/sqlite-kit" },
     { name = "sqlite-test-kit", editable = "../conventions/sqlite-test-kit" },
     { name = "stripe-kit", editable = "../conventions/stripe-kit" },
+    { name = "sync-kit", editable = "../conventions/sync-kit" },
     { name = "typed-checks", editable = "../conventions/typed-checks" },
 ]
 
