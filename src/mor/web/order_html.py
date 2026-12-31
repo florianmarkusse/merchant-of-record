@@ -5,11 +5,12 @@ is (docs/design-shipments.md §7) or how its cancelling goes (docs/design-refund
 (docs/design-refunds.md §9), the returns and how to ask for one
 (`mor.web.order_return_html`), the invoice as a page and a PDF, what happens next,
 and whom to ask. Until the invoice is issued, moments after payment, the page waits
-for it like the checkout page waits (`ts/waiting.ts`, or a <meta> refresh without
+for it like the checkout page waits (`sync-kit` SSE, or a <meta> refresh without
 JavaScript)."""
 
 from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import urlencode
 
 from conventions_core.dates import nato_minute
 from html_builder import (
@@ -45,6 +46,7 @@ from mor.shipments.records import (
     TrackingStatus,
 )
 from mor.web.buyer_layout import (
+    WAITING_STATUS_ID,
     address_block,
     buyer_page,
     cart_section,
@@ -321,15 +323,19 @@ def _refunds(view: OrderView) -> Html | None:
     return section({"class": "refunds"}, h2({}, heading), shown)
 
 
+def invoice_waiting_message() -> Html:
+    return p(
+        {"class": "waiting", "role": "status", "id": str(WAITING_STATUS_ID)},
+        "Your invoice is being prepared. This page updates by itself.",
+    )
+
+
 def _invoice(view: OrderView) -> Html:
     if view.invoice_number is None:
         return section(
             {"class": "invoice"},
             h2({}, "Your invoice"),
-            p(
-                {"class": "waiting", "role": "status"},
-                "Your invoice is being prepared. This page updates by itself.",
-            ),
+            invoice_waiting_message(),
         )
     base = f"/o/{view.token}/invoice"
     return section(
@@ -434,6 +440,15 @@ def render_cancel_page(view: CancelView) -> Html:
 def render_order_page(view: OrderView) -> Html:
     # Until the invoice is issued, moments after payment.
     head_extra = waiting_head() if view.invoice_number is None else None
+    body_attrs = (
+        {
+            "data-sync-url": (
+                f"/o/{view.token}/events?{urlencode({'status': view.status})}"
+            )
+        }
+        if view.invoice_number is None
+        else None
+    )
     option = view.option
     transit = transit_text(option)
     if transit:
@@ -482,8 +497,5 @@ def render_order_page(view: OrderView) -> Html:
             ),
         ),
         head_extra=head_extra,
-        body_attrs={
-            "data-status-url": f"/o/{view.token}/status",
-            "data-status": view.status,
-        },
+        body_attrs=body_attrs,
     )

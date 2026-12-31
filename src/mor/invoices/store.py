@@ -16,6 +16,7 @@ from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_value
+from sync_kit.postgresql import notify_topic
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
@@ -31,6 +32,7 @@ from mor.ids import (
 from mor.invoices.lines import invoice_lines
 from mor.invoices.numbering import SERIES, number_text, series_for
 from mor.invoices.records import Invoice, InvoiceLine, Series
+from mor.live_topics import order_topic
 from mor.merchants.store import read_merchant
 from mor.messaging.facts import InvoiceIssuedV1
 from mor.messaging.store import append_fact
@@ -154,6 +156,7 @@ async def issue_invoice(
         now,
         rng,
     )
+    await notify_topic(conn, order_topic(order.id))
     return Applied()
 
 

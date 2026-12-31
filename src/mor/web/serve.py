@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import conventions_core.tasks
 import httpx2
 import postgresql_kit.connection
 import uvicorn
@@ -30,6 +31,7 @@ import mor.dev_vendors.connection
 from mor.config import Environment, load_settings
 from mor.dev_vendors.hang import hang_a_minute
 from mor.emails import PREVIEW_FILE, into_mailbox, over_smtp
+from mor.web.live import Live
 from mor.web.main import Fakes, make_app
 
 
@@ -82,6 +84,9 @@ def create_app() -> ASGIApp:
         await outgoing.aclose()
         await vendors.aclose()
 
+    runtime = Live(
+        clock=_now, sleep=asyncio.sleep, tasks=conventions_core.tasks.plain()
+    )
     return make_app(
         settings,
         fakes,
@@ -91,6 +96,8 @@ def create_app() -> ASGIApp:
         vendors,
         send_email,
         lifespan,
+        runtime=runtime,
+        drain_on_signal=True,
     )
 
 

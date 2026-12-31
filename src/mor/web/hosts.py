@@ -26,7 +26,7 @@ from mor.public_ids import parse_session_id
 from mor.storefront.addresses import slug_at
 
 
-type Endpoint = Callable[[Request], Awaitable[Response]]
+type Endpoint = Callable[[Request], Awaitable[ASGIApp]]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -125,7 +125,7 @@ def of_its_merchant(
     """A buyer's page at a merchant's own address: of that merchant alone, so no other's
     checkout is ever under its name."""
 
-    async def guarded(request: Request) -> Response:
+    async def guarded(request: Request) -> ASGIApp:
         if not await _is_its_merchants(request, settings, open_connection):
             return PlainTextResponse("This link is not valid.", status_code=404)
         return await endpoint(request)

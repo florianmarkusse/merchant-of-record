@@ -71,8 +71,8 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         assert waiting.status_code == 200
         assert "Your invoice is being prepared" in words(waiting.text)
         assert '<noscript><meta http-equiv="refresh"' in waiting.text
-        status = await setup.wired.control.get(f"{page_url}/status")
-        assert status.json() == {"status": "preparing"}
+        assert 'src="/sync-kit/sync.js' in waiting.text
+        assert "/events?status=preparing" in waiting.text
         missing = await setup.wired.control.get(f"{page_url}/invoice")
         assert missing.status_code == 404
 
@@ -88,8 +88,8 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         assert "Tan Mei Ling" in shown and "1 Example Road" in shown
         assert "nothing more is due on delivery" in shown
         assert 'rel="noreferrer"' in page.text
-        status = await setup.wired.control.get(f"{page_url}/status")
-        assert status.json() == {"status": "invoiced"}
+        assert "data-sync-url=" not in page.text
+        assert "/sync-kit/sync.js" not in page.text
 
         invoice_page = await setup.wired.control.get(f"{page_url}/invoice")
         assert invoice_page.status_code == 200
@@ -359,7 +359,7 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
 
 def test_an_unknown_order_link_is_not_found(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        for path in ("", "/status", "/invoice", "/invoice.pdf"):
+        for path in ("", "/events", "/invoice", "/invoice.pdf"):
             answer = await setup.wired.control.get(f"http://mor/o/no-such{path}")
             assert answer.status_code == 404
             assert answer.headers["referrer-policy"] == "no-referrer"

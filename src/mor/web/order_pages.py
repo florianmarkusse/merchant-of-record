@@ -17,9 +17,12 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Final
 
+import sync_kit.sse
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from sync_kit.wire import Reload, Update, morph
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
@@ -30,6 +33,7 @@ from mor.ids import ActorId, OrderId, TrackingNumber
 from mor.invoices.credit_notes import credit_note_lines_of, credit_note_of_order
 from mor.invoices.records import CreditNote, Invoice, InvoiceLine
 from mor.invoices.store import invoice_for_order, invoice_lines_of
+from mor.live_topics import order_topic
 from mor.merchants.store import read_merchant
 from mor.orders.confirmations import read_confirmation
 from mor.orders.confirming import NoShipmentYet, cancel_order, order_cancellation
@@ -42,19 +46,21 @@ from mor.returns.review import returns_of_order
 from mor.shipments.cancelling import OnItsWay, cancel_offered
 from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import order_shipment, reached_milestones
+from mor.web.buyer_layout import WAITING_STATUS_ID
 from mor.web.forms import same_origin
 from mor.web.invoice_html import credit_note_document, invoice_document
 from mor.web.invoice_pdf import invoice_pdf
+from mor.web.live import Live
 from mor.web.order_html import (
     CancelView,
     OrderView,
     ParcelView,
+    invoice_waiting_message,
     order_status,
     render_cancel_page,
     render_order_page,
 )
 from mor.web.order_return_html import ReturnsView
-from mor.web.status_wire import status_response
 
 
 PRIVATE: Final = MappingProxyType[str, str](
@@ -251,10 +257,37 @@ async def post_cancel(
     )
 
 
-async def order_status_route(
-    request: Request, settings: Settings, open_connection: Connect
-) -> Response:
-    """For the waiting script: whether the invoice is issued yet."""
+def _with_private_headers(app: ASGIApp) -> ASGIApp:
+    extra = (
+        (b"referrer-policy", b"no-referrer"),
+        (b"x-robots-tag", b"noindex"),
+    )
+
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_private(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {name.lower() for name, _ in headers}
+                for name, value in extra:
+                    if name not in present:
+                        headers.append((name, value))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await app(scope, receive, send_private)
+
+    return wrapped
+
+
+async def order_events(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    runtime: Live | None,
+) -> ASGIApp:
+    """SSE stream while the order waits for its invoice."""
+    if runtime is None:
+        return Response(status_code=404, headers=PRIVATE)
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
@@ -262,8 +295,32 @@ async def order_status_route(
         if order is None:
             return not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
-    number = None if tax_invoice is None else tax_invoice.number_text
-    return status_response(order_status(number), PRIVATE)
+    order_id = order.id
+    initial_number = None if tax_invoice is None else tax_invoice.number_text
+    seen = request.query_params.get("status") or order_status(initial_number)
+
+    async def render() -> Update:
+        async with await connect(
+            settings.database_url, open_connection=open_connection
+        ) as conn:
+            current = await invoice_for_order(conn, order_id)
+        number = None if current is None else current.number_text
+        if order_status(number) != seen:
+            return Reload()
+        return morph(invoice_waiting_message(), WAITING_STATUS_ID)
+
+    return _with_private_headers(
+        sync_kit.sse.response(
+            runtime.hub,
+            (order_topic(order_id),),
+            render,
+            sync_kit.sse.Stream(
+                tasks=runtime.tasks,
+                clock=runtime.clock,
+                sleep=runtime.sleep,
+            ),
+        )
+    )
 
 
 async def invoice_page(

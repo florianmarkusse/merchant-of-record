@@ -27,14 +27,17 @@ from html_builder import (
     title,
     ul,
 )
+from sync_kit.wire import TargetId
 
 from mor.checkout.quotes import StoredOption
 from mor.checkout.records import SoldLine
 from mor.entity import ENTITY
+from mor.web.live import SCRIPT_PATH
 from mor.web.staff_layout import days_text, static_url
 
 
 REFRESH_SECONDS = 2
+WAITING_STATUS_ID = TargetId("waiting-status")
 
 
 def buyer_head(page_title: str, *extra: Child) -> Html:
@@ -86,11 +89,11 @@ def buyer_page(
 
 
 def waiting_head() -> tuple[Child, ...]:
-    """For a page whose state changes by itself: `ts/waiting.ts` reloads it once
+    """For a page whose state changes by itself: `sync-kit` reloads it once
     it has, and without the script it refreshes itself."""
     return (
         noscript({}, meta({"http-equiv": "refresh", "content": str(REFRESH_SECONDS)})),
-        script({"src": static_url("js/waiting.js"), "type": "module"}),
+        script({"src": SCRIPT_PATH, "type": "module"}),
     )
 
 

@@ -254,10 +254,10 @@ Xendit's card session work alike. Stripe's CSP needs `js.stripe.com` in
   JavaScript, QR. It runs nightly beside the soak.
 
 **Waiting without reloads**: the waiting pages (quote and payment) keep
-`<meta http-equiv="refresh">` inside `<noscript>`; `ts/waiting.ts` polls
-`GET /c/{session}/status` (a small JSON of the state) every 2 s and
-reloads the page once it changes. The QR is drawn on the server as inline
-SVG.
+`<meta http-equiv="refresh">` inside `<noscript>`; `sync-kit` opens an SSE
+stream at `GET /c/{session}/events` (backed by PostgreSQL `LISTEN`/`NOTIFY`)
+and reloads the page once its state changes. The QR is drawn on the server
+as inline SVG.
 
 ## 5. The order and the capture entry
 
@@ -425,7 +425,7 @@ installed on this laptop, and a line in the deploy script for the server.
   (`design-refunds.md` §9), the merchant's support email if it has one, our support,
   and "Back to <merchant>".
 - Until the invoice exists the page says "Your invoice is being
-  prepared" and waits like the other waiting pages (`/o/{token}/status`).
+  prepared" and waits like the other waiting pages (`/o/{token}/events`).
 - The token is in the URL, so the page sends `Referrer-Policy:
   no-referrer` (the back link must not hand the token to the merchant's
   site) and `X-Robots-Tag: noindex`. An unknown token is a plain 404.

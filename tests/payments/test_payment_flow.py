@@ -94,7 +94,8 @@ def test_card_payment_completes_the_session_with_one_order_and_its_entry(
         assert await session_state(setup) == "paying"
         waiting = (await setup.wired.control.get(setup.page)).text
         assert "Confirming your payment" in words(waiting)
-        assert 'src="/static/js/waiting.js' in waiting
+        assert 'src="/sync-kit/sync.js' in waiting
+        assert "data-sync-url=" in waiting
         assert '<noscript><meta http-equiv="refresh"' in waiting
 
         await drain(setup)
@@ -529,15 +530,16 @@ def test_goods_priced_in_another_currency_convert_through_fx_position(
     )
 
 
-def test_the_status_route_changes_when_the_page_would(database_url: str) -> None:
+def test_the_waiting_sync_url_changes_when_the_page_would(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        url = f"{setup.page}/status"
-        before = (await setup.wired.control.get(url)).json()["status"]
         await pay_on_page(setup)
-        after = (await setup.wired.control.get(url)).json()["status"]
-        assert before != after
-        page = (await setup.wired.control.get(setup.page)).text
-        assert f'data-status="{after}"' in page
+        waiting = (await setup.wired.control.get(setup.page)).text
+        assert 'data-sync-url="/c/' in waiting
+        assert "/events?status=" in waiting
+        await drain(setup)
+        after = (await setup.wired.control.get(setup.page)).text
+        assert waiting != after
+        assert "data-sync-url=" in after
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

@@ -776,6 +776,7 @@ dependencies = [
     { name = "python-multipart" },
     { name = "segno" },
     { name = "starlette" },
+    { name = "sync-kit", extra = ["postgresql"] },
     { name = "uvicorn" },
     { name = "watchfiles" },
     { name = "weasyprint" },
@@ -816,6 +817,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.37" },
     { name = "segno", specifier = ">=1.6.6" },
     { name = "starlette", specifier = ">=1.11.2" },
+    { name = "sync-kit", extras = ["postgresql"], path = "vendor/sync_kit-0.1.0-py3-none-any.whl" },
     { name = "uvicorn", specifier = ">=0.58.0" },
     { name = "watchfiles", specifier = ">=1.3.0" },
     { name = "weasyprint", specifier = ">=70.0" },
@@ -1402,6 +1404,37 @@ sdist = { url = "https://files.pythonhosted.org/packages/91/87/250059077b15ef889
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl", hash = "sha256:90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1", size = 81601, upload-time = "2026-12-19T14:19:31.431Z" },
 ]
+
+[[package]]
+name = "sync-kit"
+version = "0.1.0"
+source = { path = "vendor/sync_kit-0.1.0-py3-none-any.whl" }
+dependencies = [
+    { name = "conventions-core" },
+    { name = "html-builder" },
+    { name = "msgspec" },
+    { name = "starlette" },
+]
+wheels = [
+    { filename = "sync_kit-0.1.0-py3-none-any.whl", hash = "sha256:dd70f62b9d1e4ccf7a6e62deac8273c7be9132f70546bf50fe73d640e4077cb9" },
+]
+
+[package.optional-dependencies]
+postgresql = [
+    { name = "postgresql-kit" },
+    { name = "psycopg" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "conventions-core" },
+    { name = "html-builder" },
+    { name = "msgspec", specifier = ">=0.23.0" },
+    { name = "postgresql-kit", marker = "extra == 'postgresql'" },
+    { name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.11" },
+    { name = "starlette", specifier = ">=1.11.2" },
+]
+provides-extras = ["postgresql"]
 
 [[package]]
 name = "tinycss2"

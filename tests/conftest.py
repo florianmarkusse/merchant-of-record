@@ -42,9 +42,10 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.fixture(scope="session")
 def thread_audit_allowed() -> frozenset[str]:
-    """typed-checks runs mypy, whose parser always starts a thread pool. No code
-    of ours starts a thread."""
-    return frozenset({"mypy"})
+    """typed-checks runs mypy, whose parser always starts a thread pool;
+    Starlette's FileResponse (used by sync_kit.client.sync_js_response) uses
+    anyio worker threads. No code of ours starts a thread."""
+    return frozenset({"anyio", "mypy"})
 
 
 # Hypothesis profiles (design-architecture.md §10). "dev" is the small budget

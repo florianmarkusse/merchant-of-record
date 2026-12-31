@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.37",
     "segno>=1.6.6",
     "starlette>=1.11.2",
+    "sync-kit[postgresql]",
     "uvicorn>=0.58.0",
     "watchfiles>=1.3.0",
     "weasyprint>=70.0",
@@ -114,6 +115,7 @@ email-kit = { path = "vendor/email_kit-0.1.0-py3-none-any.whl" }
 html-builder = { path = "vendor/html_builder-0.1.0-py3-none-any.whl" }
 messaging-kit = { path = "vendor/messaging_kit-0.1.0-py3-none-any.whl" }
 postgresql-kit = { path = "vendor/postgresql_kit-0.1.0-py3-none-any.whl" }
+sync-kit = { path = "vendor/sync_kit-0.1.0-py3-none-any.whl" }
 # The row-order and module-state checks (the conventions' fuzzing.md, Checks),
 # the NewType-flow check (tests/test_typed_checks.py), and deploy-kit.
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
@@ -189,6 +191,9 @@ route-tables = ["src/mor/web/main.py"]
 connect-modules = ["src/mor/db/connect.py", "tests/cluster.py"]
 # The worker's one net: a consumer's failure is recorded on its own delivery.
 nets = ["src/mor/messaging/worker.py::run_one"]
+
+[tool.conventions.task-sites]
+"tests/web/test_live_updates.py::test_live_bridge_shutdown_replays" = ["src/mor/web/main.py::app_lifespan"]
 
 [tool.conventions.function-ignores]
 # Lock functions that read FOR UPDATE, plus record_payment which writes the

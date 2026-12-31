@@ -1,9 +1,9 @@
 """The buyer's checkout page (`/c/{session}`, docs/design-quote.md §5, 4d-2;
 docs/design-payments.md §4): typed HTML, English first, mobile first, the
 merchant's name on top and ours only in the one line the law asks for.
-While a quote is worked out or a payment confirmed, `ts/waiting.ts` asks
-whether the state changed and reloads once it has; without the script the
-page refreshes itself (the <meta> refresh in its <noscript>).
+While a quote is worked out or a payment confirmed, `sync-kit` listens for
+state changes over SSE and reloads once the state has moved; without the
+script the page refreshes itself (the <meta> refresh in its <noscript>).
 
 What the buyer sees of a price is the four lines decided in
 design-architecture §8: items (our fee inside), shipping, duties and
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Final
+from urllib.parse import urlencode
 
 from conventions_core.dates import nato_minute, rfc3339_seconds
 from html_builder import (
@@ -61,7 +62,13 @@ from mor.psp.port import ActionKind, CardFields, PaymentMethod
 from mor.quote.build import Part
 from mor.quote.groups import group_of
 from mor.quote.refusals import RefusalCode
-from mor.web.buyer_layout import buyer_page, cart_section, transit_text, waiting_head
+from mor.web.buyer_layout import (
+    WAITING_STATUS_ID,
+    buyer_page,
+    cart_section,
+    transit_text,
+    waiting_head,
+)
 from mor.web.qr import qr_svg
 from mor.web.staff_layout import amount_text, money_text, static_url
 
@@ -164,6 +171,30 @@ def waiting(view: BuyerView) -> bool:
     return False
 
 
+def waiting_status(session: CheckoutSession, attempt: Attempt | None) -> Html:
+    """The waiting status message morphed by SSE while the state is unchanged."""
+    text = "Updating…"
+    if session.state == SessionState.QUOTING:
+        text = "Working out shipping, duties and taxes for your address…"
+    elif session.state == SessionState.PAYING:
+        if (
+            attempt is not None
+            and attempt.state == AttemptState.ACTION_REQUIRED
+            and attempt.action is not None
+        ):
+            match attempt.action.kind:
+                case ActionKind.QR:
+                    text = "This page updates by itself once you've paid."
+                case ActionKind.REDIRECT:
+                    text = "Once you've paid, this page updates by itself."
+        else:
+            text = "Confirming your payment…"
+    return p(
+        {"class": "waiting", "role": "status", "id": str(WAITING_STATUS_ID)},
+        text,
+    )
+
+
 def _page(view: BuyerView, *content: Child) -> Html:
     extra: list[Child] = [
         # The link is a bearer token: never sent to another site. Not
@@ -172,8 +203,11 @@ def _page(view: BuyerView, *content: Child) -> Html:
         # the sandbox, 19-Nov-2026).
         meta({"name": "referrer", "content": "same-origin"})
     ]
+    body_attrs: dict[str, str] = {}
     if waiting(view):
         extra.extend(waiting_head())
+        query = urlencode({"status": view.status})
+        body_attrs["data-sync-url"] = f"/c/{view.public_id}/events?{query}"
     if view.card_fields is not None:
         # The PSP's script, then our glue that mounts its form.
         extra.append(script({"src": view.card_fields.script_url}))
@@ -185,10 +219,7 @@ def _page(view: BuyerView, *content: Child) -> Html:
         view.merchant_name,
         content,
         head_extra=extra,
-        body_attrs={
-            "data-status-url": f"/c/{view.public_id}/status",
-            "data-status": view.status,
-        },
+        body_attrs=body_attrs,
     )
 
 
@@ -441,7 +472,7 @@ def _paying(view: BuyerView) -> Html:
         return section(
             {"class": "paying"},
             total,
-            p({"class": "waiting", "role": "status"}, "Confirming your payment…"),
+            waiting_status(view.session, attempt),
         )
     action = attempt.action
     expiry: Child = None
@@ -462,10 +493,7 @@ def _paying(view: BuyerView) -> Html:
             p({}, "Scan this code with your banking app to pay."),
             qr_svg(action.url, "QR code to pay"),
             expiry,
-            p(
-                {"class": "waiting", "role": "status"},
-                "This page updates by itself once you've paid.",
-            ),
+            waiting_status(view.session, attempt),
             _another_way(view),
         )
     # With card fields, the PSP's form appears here and our glue hides the
@@ -488,10 +516,7 @@ def _paying(view: BuyerView) -> Html:
             {"id": "hosted-link"},
             a({"href": action.url, "class": "button"}, "Continue to payment"),
         ),
-        p(
-            {"class": "waiting", "role": "status"},
-            "Once you've paid, this page updates by itself.",
-        ),
+        waiting_status(view.session, attempt),
         _another_way(view),
     )
 
@@ -524,10 +549,7 @@ def render_buyer_page(view: BuyerView) -> Html:
         return _page(
             view,
             cart_section(view.session.lines),
-            p(
-                {"class": "waiting", "role": "status"},
-                "Working out shipping, duties and taxes for your address…",
-            ),
+            waiting_status(view.session, view.attempt),
         )
     if state == SessionState.QUOTED and view.quote is not None:
         return _page(

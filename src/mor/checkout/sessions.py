@@ -8,6 +8,7 @@ from datetime import datetime
 
 from postgresql_kit.rows import one_row, one_value
 from psycopg.rows import class_row
+from sync_kit.postgresql import notify_topic
 
 from mor.audit import Actor
 from mor.carriers.records import Parcel
@@ -39,6 +40,7 @@ from mor.ids import (
     VariantId,
     new_uuid7,
 )
+from mor.live_topics import checkout_topic
 from mor.messaging.facts import CheckoutSessionCreatedV1, CheckoutSessionExpiryDueV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
@@ -346,6 +348,7 @@ async def set_session_state(
             "id": session.id,
         },
     )
+    await notify_topic(conn, checkout_topic(session.id))
 
 
 async def add_address(

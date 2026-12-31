@@ -5,10 +5,14 @@ are part of the same app (design-architecture.md §6, design-test-setup.md §4),
 so local development is one web server.
 """
 
+import asyncio
+import contextlib
 import random
-from collections.abc import Callable
+import signal
+from collections.abc import AsyncGenerator, Callable, Generator
 from dataclasses import dataclass
 from datetime import datetime
+from types import FrameType
 
 import httpx2
 from postgresql_kit.connection import Connect
@@ -18,6 +22,9 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Lifespan
+from sync_kit.client import sync_js_response
+from sync_kit.hub import close_hub
+from sync_kit.postgresql import bridge
 
 import mor.psp.registry
 import mor.shops.registry
@@ -71,6 +78,7 @@ from mor.web.hosts import (
     of_its_merchant,
     open_page,
 )
+from mor.web.live import SCRIPT_PATH, Live
 from mor.web.staff_layout import STATIC_DIR
 
 
@@ -98,6 +106,30 @@ def _post(path: str, endpoint: Endpoint) -> Route:
     return Route(path, endpoint, methods=["POST"])
 
 
+@contextlib.contextmanager
+def drain_streams_on_shutdown(runtime: Live) -> Generator[None]:
+    """Uvicorn waits for active HTTP requests before shutting down lifespan."""
+    loop = asyncio.get_running_loop()
+    previous_handlers = {
+        signal.SIGINT: signal.getsignal(signal.SIGINT),
+        signal.SIGTERM: signal.getsignal(signal.SIGTERM),
+    }
+
+    def drain(signum: int, frame: FrameType | None) -> None:
+        loop.call_soon_threadsafe(close_hub, runtime.hub)
+        handler = previous_handlers[signal.Signals(signum)]
+        if callable(handler):
+            handler(signum, frame)
+
+    for signum in previous_handlers:
+        signal.signal(signum, drain)
+    try:
+        yield
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+
+
 def make_app(
     settings: Settings,
     fakes: Fakes | None,
@@ -107,6 +139,10 @@ def make_app(
     http: httpx2.AsyncClient,
     send_email: SendEmail,
     lifespan: Lifespan[Starlette] | None = None,
+    *,
+    runtime: Live | None = None,
+    drain_on_signal: bool = False,
+    live_connect: Connect | None = None,
 ) -> ASGIApp:
     """`clock` gives the current time, aware UTC: `datetime.now(UTC)` when
     serving, a controlled one in tests, so time is an argument here too;
@@ -424,8 +460,8 @@ def make_app(
             request, settings, open_connection, clock(), make_rng()
         )
 
-    async def buyer_status(request: Request) -> Response:
-        return await buyer.get_status(request, settings, open_connection)
+    async def buyer_events(request: Request) -> ASGIApp:
+        return await buyer.checkout_events(request, settings, open_connection, runtime)
 
     async def order_page(request: Request) -> Response:
         return await order_pages.order_page(request, settings, open_connection, clock())
@@ -461,8 +497,10 @@ def make_app(
     async def return_label(request: Request) -> Response:
         return await order_return_form.label_route(request, settings, open_connection)
 
-    async def order_status(request: Request) -> Response:
-        return await order_pages.order_status_route(request, settings, open_connection)
+    async def order_events(request: Request) -> ASGIApp:
+        return await order_pages.order_events(
+            request, settings, open_connection, runtime
+        )
 
     async def invoice_page(request: Request) -> Response:
         return await order_pages.invoice_page(request, settings, open_connection)
@@ -1361,10 +1399,10 @@ def make_app(
         _post("/c/{session_id}/refresh", buyer_refresh),
         _post("/c/{session_id}/pay", buyer_pay),
         _post("/c/{session_id}/pay-another-way", buyer_another_way),
-        _get("/c/{session_id}/status", buyer_status),
+        _get("/c/{session_id}/events", buyer_events),
         # The buyer's order page and invoice: its token is the bearer secret.
         _get("/o/{token}", order_page),
-        _get("/o/{token}/status", order_status),
+        _get("/o/{token}/events", order_events),
         _get("/o/{token}/cancel", order_cancel_page),
         _post("/o/{token}/cancel", order_cancel),
         _get("/o/{token}/withdraw", withdraw_page),
@@ -1398,6 +1436,7 @@ def make_app(
     checkouts = Starlette(
         routes=[
             static,
+            Route(SCRIPT_PATH, sync_js_response),
             _get("/.well-known/merchant-address", open_page),
             *checkout_pages,
         ]
@@ -1405,6 +1444,7 @@ def make_app(
 
     routes: list[BaseRoute] = [
         _get("/healthz", healthz),
+        Route(SCRIPT_PATH, sync_js_response),
         _post("/webhooks/psp/{account_id}", psp_webhook),
         _post("/webhooks/carrier/{account_id}", carrier_webhook),
         _post("/webhooks/rail/{account_id}", rail_webhook),
@@ -1677,13 +1717,44 @@ def make_app(
             ]
         )
         routes.extend(fakes.app.routes)
+
+    @contextlib.asynccontextmanager
+    async def app_lifespan(app: Starlette) -> AsyncGenerator[None]:
+        async with contextlib.AsyncExitStack() as stack:
+            if lifespan is not None:
+                await stack.enter_async_context(lifespan(app))
+            if runtime is None:
+                yield
+                return
+            if drain_on_signal:
+                stack.enter_context(drain_streams_on_shutdown(runtime))
+            listener = runtime.tasks["spawn"](
+                "live update bridge",
+                bridge(
+                    runtime.hub,
+                    url,
+                    live_connect if live_connect is not None else open_connection,
+                    runtime.tasks,
+                    runtime.sleep,
+                    make_rng(),
+                ),
+            )
+            try:
+                yield
+            finally:
+                close_hub(runtime.hub)
+                await runtime.tasks["wait_any"](
+                    "live update bridge shutdown", [listener]
+                )
+                runtime.tasks["result"](listener)
+
     header = csp.policy(mor.psp.registry.browser_origins(settings))
     return by_host(
         settings,
         open_connection,
         HostApps(
             ours=csp.with_policy(
-                Starlette(routes=routes, lifespan=lifespan), header=header
+                Starlette(routes=routes, lifespan=app_lifespan), header=header
             ),
             storefronts=csp.with_policy(
                 storefronts,

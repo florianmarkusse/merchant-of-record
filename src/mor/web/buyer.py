@@ -12,9 +12,12 @@ from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import msgspec
+import sync_kit.sse
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.types import ASGIApp
+from sync_kit.wire import Reload, Update, encode, morph
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.quantities import SoldOut, supplies_of, to_take
@@ -36,6 +39,7 @@ from mor.checkout.sessions import find_session, read_address
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CheckoutSessionId, CountryCode
+from mor.live_topics import checkout_topic
 from mor.markets.records import MarketSet
 from mor.markets.store import market_in_force
 from mor.merchants.records import KybState
@@ -56,9 +60,15 @@ from mor.psp.accounts import read_psp_account, route_for
 from mor.psp.port import CardFields, PaymentMethod
 from mor.public_ids import parse_session_id, session_public_id
 from mor.storefront.store import may_be_paid
-from mor.web.buyer_html import BuyerView, address_values, render_buyer_page
+from mor.web.buyer_html import (
+    BuyerView,
+    address_values,
+    render_buyer_page,
+    waiting_status,
+)
+from mor.web.buyer_layout import WAITING_STATUS_ID
 from mor.web.forms import posted_form, read_form, same_origin
-from mor.web.status_wire import status_response
+from mor.web.live import Live
 
 
 TOO_MANY = "This checkout has had too many addresses. Please start again from the shop."
@@ -384,18 +394,52 @@ async def post_another_way(
     return RedirectResponse(_page_url(session_id), status_code=303)
 
 
-async def get_status(
-    request: Request, settings: Settings, open_connection: Connect
-) -> Response:
-    """For the waiting script: the page's state as one string."""
+async def checkout_events(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    runtime: Live | None,
+) -> ASGIApp:
+    """SSE stream for the buyer's waiting page: reloads once state moves."""
+    if runtime is None:
+        return Response(status_code=404)
     session_id = _session_id(request)
     if session_id is None:
         return _not_found()
+    now = runtime.clock()
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
         session = await find_session(conn, session_id)
         if session is None:
             return _not_found()
-        attempt = await _latest_attempt(conn, session_id)
-    return status_response(status_text(session, attempt), {"Cache-Control": "no-store"})
+        initial_attempt = await _latest_attempt(conn, session_id)
+    if shown_as_over(session, now):
+        return Response(encode(Reload()), media_type="text/event-stream")
+    seen = request.query_params.get("status") or status_text(session, initial_attempt)
+    expires_at = session.expires_at
+
+    async def render() -> Update:
+        current_now = runtime.clock()
+        async with await connect(
+            settings.database_url, open_connection=open_connection
+        ) as conn:
+            current = await find_session(conn, session_id)
+            if current is None or shown_as_over(current, current_now):
+                return Reload()
+            attempt = await _latest_attempt(conn, session_id)
+        if status_text(current, attempt) != seen:
+            return Reload()
+        return morph(waiting_status(current, attempt), WAITING_STATUS_ID)
+
+    return sync_kit.sse.response(
+        runtime.hub,
+        (checkout_topic(session_id),),
+        render,
+        sync_kit.sse.Stream(
+            tasks=runtime.tasks,
+            clock=runtime.clock,
+            sleep=runtime.sleep,
+            expires_at=expires_at,
+        ),
+    )

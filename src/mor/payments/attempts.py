@@ -11,6 +11,7 @@ from typing import NewType
 
 from postgresql_kit.rows import has_row, one_row
 from psycopg.rows import class_row
+from sync_kit.postgresql import notify_topic
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.records import LockedSession
@@ -25,6 +26,7 @@ from mor.ids import (
     QuoteId,
     new_uuid7,
 )
+from mor.live_topics import checkout_topic
 from mor.messaging.facts import (
     Fact,
     PaymentAbandonDueV1,
@@ -189,6 +191,7 @@ async def insert_attempt(
         now,
         rng,
     )
+    await notify_topic(conn, checkout_topic(session.id))
     return attempt_id
 
 
@@ -292,6 +295,7 @@ async def record_payment(
             "id": attempt.id,
         },
     )
+    await notify_topic(conn, checkout_topic(attempt.session_id))
     return LockedAttempt(
         replace(attempt, provider_payment_id=provider_payment_id, action=keep)
     )
@@ -386,6 +390,7 @@ async def move(
         case AttemptState.REQUESTED:
             raise AssertionError("an attempt never returns to requested")
     await append_fact(conn, fact, actor, now, rng)
+    await notify_topic(conn, checkout_topic(session_id))
     return state
 
 
