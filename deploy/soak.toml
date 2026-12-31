@@ -1,5 +1,9 @@
 # Nightly soak configuration (fuzz_check.soak_runner).
 #
+# Since 31-Dec-2026 targets run side by side, beside other projects', and a night takes
+# about twice the time of one alone. The guards are about twice what that night took at
+# `most_examples`; the times below are older, from targets alone or few at once.
+#
 # Budgets measured on the laptop. A state machine draws each example by itself
 # (fuzz_check.independent), so none is small and time grows with the count. Those
 # of 25-Dec-2026 are from samples of 20 to 200 examples with five targets side by
@@ -52,87 +56,87 @@ prepare_npm = true
 [[targets]]
 name = "probe-flow"
 examples = 8000
-guard_minutes = 60
+guard_minutes = 120
 paths = ["tests/flow/test_probe_flow.py"]
 
 [[targets]]
 name = "sign-in-flow"
 examples = 3000
-guard_minutes = 60
+guard_minutes = 90
 paths = ["tests/flow/test_sign_in_flow_fuzz.py"]
 
 [[targets]]
 name = "merchant-host-flow"
 examples = 3000
 most_examples = 6000
-guard_minutes = 90
+guard_minutes = 240
 paths = ["tests/flow/test_merchant_host_fuzz.py"]
 
 [[targets]]
 name = "duty-flow"
 examples = 10000
-guard_minutes = 90
+guard_minutes = 180
 paths = ["tests/flow/test_duty_lookup_fuzz.py"]
 
 [[targets]]
 name = "shipping-price-flow"
 examples = 10000
-guard_minutes = 105
+guard_minutes = 210
 paths = ["tests/flow/test_shipping_price_fuzz.py"]
 
 [[targets]]
 name = "quote-flow"
 examples = 6000
-guard_minutes = 90
+guard_minutes = 150
 paths = ["tests/flow/test_quote_flow_fuzz.py"]
 
 [[targets]]
 name = "payment-flow"
 examples = 6000
 most_examples = 6000
-guard_minutes = 90
+guard_minutes = 150
 paths = ["tests/flow/test_payment_flow_fuzz.py"]
 
 [[targets]]
 name = "order-flow"
 examples = 6000
 most_examples = 6000
-guard_minutes = 120
+guard_minutes = 180
 paths = ["tests/flow/test_order_flow_fuzz.py"]
 
 [[targets]]
 name = "settlement-flow"
 examples = 6000
 most_examples = 6000
-guard_minutes = 150
+guard_minutes = 240
 paths = ["tests/flow/test_settlement_flow_fuzz.py"]
 
 [[targets]]
 name = "shipment-flow"
 examples = 4000
-most_examples = 8000
-guard_minutes = 150
+most_examples = 10000
+guard_minutes = 450
 paths = ["tests/flow/test_shipment_flow_fuzz.py"]
 
 [[targets]]
 name = "carrier-invoice-flow"
 examples = 4000
 most_examples = 6000
-guard_minutes = 180
+guard_minutes = 285
 paths = ["tests/flow/test_carrier_invoice_flow_fuzz.py"]
 
 [[targets]]
 name = "carrier-invoice-runs"
 examples = 500
 most_examples = 1000
-guard_minutes = 60
+guard_minutes = 110
 paths = ["tests/concurrent/test_carrier_invoice_runs.py"]
 
 [[targets]]
 name = "refund-flow"
 examples = 4000
-most_examples = 9000
-guard_minutes = 330
+most_examples = 11000
+guard_minutes = 390
 paths = ["tests/flow/test_refund_flow_fuzz.py"]
 
 [[targets]]
@@ -146,28 +150,28 @@ paths = ["tests/concurrent/test_refund_runs.py"]
 name = "connecting-flow"
 examples = 4000
 most_examples = 7000
-guard_minutes = 220
+guard_minutes = 320
 paths = ["tests/flow/test_connecting_flow_fuzz.py"]
 
 [[targets]]
 name = "catalog-flow"
 examples = 2000
 most_examples = 6000
-guard_minutes = 360
+guard_minutes = 600
 paths = ["tests/flow/test_catalog_flow_fuzz.py"]
 
 [[targets]]
 name = "shop-runs"
 examples = 500
 most_examples = 3000
-guard_minutes = 340
+guard_minutes = 740
 paths = ["tests/concurrent/test_shop_runs.py"]
 
 [[targets]]
 name = "confirming-runs"
 examples = 500
-most_examples = 3500
-guard_minutes = 200
+most_examples = 4500
+guard_minutes = 420
 paths = ["tests/concurrent/test_confirming_runs.py"]
 
 [[targets]]
@@ -181,7 +185,7 @@ paths = ["tests/flow/test_return_flow_fuzz.py"]
 name = "return-runs"
 examples = 500
 most_examples = 1000
-guard_minutes = 90
+guard_minutes = 120
 paths = ["tests/concurrent/test_return_runs.py"]
 
 [[targets]]
@@ -202,21 +206,21 @@ paths = ["tests/concurrent/test_dispute_runs.py"]
 name = "payout-flow"
 examples = 2000
 most_examples = 7000
-guard_minutes = 380
+guard_minutes = 700
 paths = ["tests/flow/test_payout_flow_fuzz.py"]
 
 [[targets]]
 name = "payout-runs"
 examples = 500
 most_examples = 5000
-guard_minutes = 480
+guard_minutes = 540
 paths = ["tests/concurrent/test_payout_runs.py"]
 
 [[targets]]
 name = "shipment-runs"
 examples = 500
 most_examples = 3500
-guard_minutes = 360
+guard_minutes = 900
 paths = ["tests/concurrent/test_shipment_runs.py"]
 
 [[targets]]
@@ -237,7 +241,7 @@ paths = ["tests/concurrent/test_payment_runs.py"]
 name = "order-runs"
 examples = 500
 most_examples = 1125
-guard_minutes = 75
+guard_minutes = 120
 paths = ["tests/concurrent/test_order_runs.py"]
 
 [[targets]]
@@ -256,7 +260,7 @@ paths = ["tests_browser"]
 [[targets]]
 name = "properties"
 examples = 100000
-guard_minutes = 105
+guard_minutes = 400
 paths = [
     "tests/money",
     "tests/messaging/test_facts.py",

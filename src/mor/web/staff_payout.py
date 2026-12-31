@@ -348,7 +348,8 @@ def _stuck(address: str, transfer: InstructionSeen) -> Html:
 
 
 def _look_again(history: PayoutHistory) -> Html | None:
-    """For those that went out. One that needs a person has its own section."""
+    """For those that went out or were given up. One that needs a person has its own
+    section."""
     forms: list[Child] = []
     for each in history.instructions:
         if each.state == TransferState.NEEDS_PERSON or not can_look_again(each.state):
@@ -363,6 +364,21 @@ def _look_again(history: PayoutHistory) -> Html | None:
                 button({"type": "submit"}, f"Look again for transfer {each.number}"),
             )
         )
+    for conversion in history.conversions:
+        if conversion.state != ConversionState.GIVEN_UP:
+            continue
+        forms.append(
+            form(
+                {
+                    "method": "post",
+                    "action": f"{payout_address(history.facts.id)}/look-for-conversion",
+                },
+                hidden("conversion", str(conversion.id)),
+                button(
+                    {"type": "submit"}, f"Look again for conversion {conversion.number}"
+                ),
+            )
+        )
     if not forms:
         return None
     return section(
@@ -371,8 +387,9 @@ def _look_again(history: PayoutHistory) -> Html | None:
         p(
             {},
             "For a transfer that takes long, or whose money came back without the rail"
-            " telling us. We only ask what the rail has of it, and never send it again."
-            " What it says is under What happened to them.",
+            " telling us, and for what was given up but the rail made after all. We"
+            " only ask what the rail has of it, and never send it again. What it says"
+            " is under What happened to them.",
         ),
         forms,
     )

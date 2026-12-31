@@ -364,7 +364,9 @@ refund          gains return_id UNIQUE
   open it again, for 30 more days. A scheduled `return_close_due` wakes the step; a
   parcel already scanned is not closed; where a person takes its only scan back after the
   last day, the close is due again. One scanned after the close refunds nothing by
-  itself: it is on the staff list, and a person decides.
+  itself: it is on the staff list, and a person opens it again. That refunds what is still
+  owed of it, also where some of its units were refunded since, unless another open return
+  has them. One never sent is opened again only with all its units.
 - **A return parcel the carrier loses or destroys** is refunded to the buyer all the
   same, as the carrier had it, and the merchant bears that as any withdrawal. What the
   carrier pays for it goes to the merchant, once claims are built.

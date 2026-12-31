@@ -39,6 +39,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.balance import MerchantBalance, merchant_balance
 from mor.payouts.conversions import (
+    can_look_for,
     conversion_of,
     funding_of,
     settle_conversion,
@@ -365,7 +366,7 @@ async def look_for_conversion(
     """Ask the rail once more whether it made it. Never converts."""
     payout = await lock_payout(conn, payout_id)
     conversion = await conversion_of(conn, payout, conversion_id)
-    if conversion.state != ConversionState.NEEDS_PERSON:
+    if not can_look_for(conversion.state):
         return NotStuck()
     doubted = PayoutConversionDoubtedV1(
         payout_id=payout.id, conversion_id=conversion.id

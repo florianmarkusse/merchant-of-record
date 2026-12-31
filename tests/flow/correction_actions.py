@@ -26,6 +26,7 @@ from mor.shipments.records import (
     Change,
     CountAgain,
     Disregard,
+    PollingState,
     State,
     StatedTarget,
     Target,
@@ -107,8 +108,12 @@ async def undoing(conn: Connection, shipment_id: ShipmentId) -> list[Change]:
 async def check_outcome(
     conn: Connection, shipment_id: ShipmentId, outcome: Outcome
 ) -> None:
-    """In the correction's own transaction: what was shown is what happened."""
+    """In the correction's own transaction: what was shown is what happened, and a
+    shipment no longer polled is asked for once more. Checked here, as the clock cannot
+    say it later: the poll that ends the polling may have waited for the shipment's lock
+    while the clock went on, and so be dated before the correction it read."""
     after = await read_shipment(conn, shipment_id)
+    assert after.polling_state not in (PollingState.OVER, PollingState.STOPPED), after
     assert after.tracking_status == outcome.status, (after, outcome)
     assert after.return_window_ends_at == outcome.window_ends_at, (after, outcome)
 

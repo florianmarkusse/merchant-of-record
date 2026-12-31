@@ -347,6 +347,27 @@ def test_units_refunded_since_the_close_open_no_return_again(database_url: str) 
     with_sold(database_url, depot(), body)
 
 
+def test_a_parcel_sent_late_is_opened_again_for_what_is_still_owed_of_it(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup, sold: Sold) -> None:
+        return_id = await asked(setup, sold, quantity=2)
+        setup.clock[0] += 31 * DAY
+        await drain(setup)
+        parcel = await sent_parcel(setup, return_id)
+        await scan(setup, sold.carrier, parcel, whole=True)
+        await made_refund(setup, sold.order_id, 1)
+        setup.clock[0] += DAY
+        assert isinstance(await step(setup, reopen_return, return_id), ReturnReopened)
+        await drain(setup)
+        assert [(back.return_id, back.units) for back in await paid_back(setup)] == [
+            (None, 1),
+            (return_id, 1),
+        ]
+
+    with_sold(database_url, depot(), body)
+
+
 def test_a_return_opened_again_while_its_carrier_is_asked_is_asked_anew(
     database_url: str,
 ) -> None:

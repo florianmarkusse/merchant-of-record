@@ -106,7 +106,6 @@ from tests.flow import reach
 from tests.flow.cancel_actions import (
     AFTER,
     ASKERS,
-    CRASHED,
     EARLIER,
     After,
     ByHand,
@@ -988,8 +987,9 @@ class ShipmentFlow(RuleBasedStateMachine):
                 await confirm(conn, order, REASONS[0], self.now, self.rng)
 
     async def _follow(self, after: After) -> None:
-        if await follow(self.worker, self.http, after, self.now, self.rng):
-            self.met.add(CRASHED)
+        met = await follow(self.worker, self.http, after, self.now, self.rng)
+        if met is not None:
+            self.met.add(met)
 
     async def _ask_the_carrier(self, waiting: ByHand) -> None:
         async with await connect(TEST_URL) as conn:

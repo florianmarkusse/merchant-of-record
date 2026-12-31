@@ -464,9 +464,15 @@ def test_a_rail_without_keys_that_shows_no_conversion_waits_for_a_person(
         assert states == [ConversionState.GIVEN_UP, ConversionState.SETTLED]
         assert await _sent(setup, payout_id)
         assert await _made(setup) == 1
-        for action in ("look-for-conversion", "give-up-conversion"):
-            again = await press(setup, payout_id, action, named)
-            assert "needs nobody any more" in again
+        again = await press(setup, payout_id, "give-up-conversion", named)
+        assert "needs nobody any more" in again
+
+        # The rail may have made it after all, so a person may still have us look.
+        assert "Look again for conversion 1" in await show_payout(setup, payout_id)
+        await press(setup, payout_id, "look-for-conversion", named)
+        await drain(setup)
+        assert await _made(setup) == 1
+        assert [each.state for each in await _conversions(setup, payout_id)] == states
 
     with_sold(database_url, None, body)
 

@@ -33,6 +33,7 @@ from mor.money.amount import Money
 from mor.payouts.conversions import (
     Conversion,
     book_conversion,
+    can_look_for,
     conversion_of,
     settle_conversion,
 )
@@ -98,7 +99,7 @@ async def prepare_convert(
     find = FindCall(account, str(conversion.id))
     match fact:
         case PayoutConversionDoubtedV1():
-            if conversion.state != ConversionState.NEEDS_PERSON:
+            if not can_look_for(conversion.state):
                 return NoCall(Stale())
             return find
         case BankShowedConversionV1():
@@ -267,7 +268,13 @@ async def complete_convert(
             return Done(Applied())
         case ConversionState.BOOKED:
             return RetryLater(f"a conversion the rail made: {detail}")
-        case (
-            ConversionState.SETTLED | ConversionState.REFUSED | ConversionState.GIVEN_UP
-        ):
+        case ConversionState.GIVEN_UP:
+            if not isinstance(fact, PayoutConversionDoubtedV1):
+                return Done(Stale())
+            # The person who asked is told that nothing changed.
+            await settle_conversion(
+                conn, payout, conversion, conversion.state, detail, CONVERTER, now, rng
+            )
+            return Done(Applied())
+        case ConversionState.SETTLED | ConversionState.REFUSED:
             return Done(Stale())

@@ -107,6 +107,7 @@ class SignInFlow(RuleBasedStateMachine):
         try:
             if self.sellers:
                 self.run(check_moments(self.conn, RUN_START, self.now))
+                self.run(trace_state(self.conn))
         finally:
             self.run(close())
             self.loop.close()

@@ -955,7 +955,8 @@ async def _start_with_orders(
                         conn,
                         order.order_id,
                         state.rng.choice(EARLIER),
-                        1,
+                        # Of its two. Only after both does cancelling release any.
+                        state.rng.choice((1, 2, 2)),
                         state.run.clock[0],
                         stream(state.run),
                     )
@@ -1191,8 +1192,9 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
         _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
-        # A silent parcel turns up as its last poll stops it.
-        pinned=(176226,),
+        # A silent parcel turns up as its last poll stops it, and a poll whose clock is
+        # behind a correction's ends the polling.
+        pinned=(176226, 86471),
     )
 
 

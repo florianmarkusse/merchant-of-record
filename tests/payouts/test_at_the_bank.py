@@ -270,6 +270,32 @@ def test_a_transfer_a_person_gave_up_is_taken_again_once_the_bank_shows_it(
     with_sold(database_url, None, body)
 
 
+def test_a_transfer_given_up_and_made_after_all_is_found_by_looking_again(
+    database_url: str,
+) -> None:
+    """The bank tells nothing where a person linked another entry to it before."""
+
+    async def body(setup: Setup, _sold: Sold) -> None:
+        start = await _waiting(setup, UNKEYED)
+        await rail_fault(setup, "fail_500")
+        await approve_payout(setup, start.payout_id)
+        (stuck,) = (await history_of(setup, start.payout_id)).instructions
+        named = {"transfer": str(stuck.id)}
+        await press(setup, start.payout_id, "give-up", named)
+        await press(setup, start.payout_id, "look-again", named)
+        await drain(setup)
+        assert await _transfer(setup, start.payout_id) == TransferState.GIVEN_UP
+        assert -await balance_of(setup, "merchant_payable") == PRICE
+
+        await send_unasked(setup, str(stuck.id))
+        await press(setup, start.payout_id, "look-again", named)
+        await drain(setup)
+        assert await _transfer(setup, start.payout_id) == TransferState.PENDING
+        assert await balance_of(setup, "merchant_payable") == 0
+
+    with_sold(database_url, None, body)
+
+
 # --- what the bank gets wrong --------------------------------------------------------
 
 

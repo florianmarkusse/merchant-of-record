@@ -157,6 +157,22 @@ def is_open(state: ConversionState) -> bool:
             return False
 
 
+def can_look_for(state: ConversionState) -> bool:
+    """Whether a person may have the rail asked for it once more: one in doubt, and one
+    given up, as the rail may have made it after all. The others are asked for by their
+    own facts, or ended as the rail said."""
+    match state:
+        case ConversionState.NEEDS_PERSON | ConversionState.GIVEN_UP:
+            return True
+        case (
+            ConversionState.REQUESTED
+            | ConversionState.BOOKED
+            | ConversionState.SETTLED
+            | ConversionState.REFUSED
+        ):
+            return False
+
+
 def refused_in(conversions: Sequence[Conversion], number: int) -> frozenset[RefusedAsk]:
     """`number`: the round."""
     refused: set[RefusedAsk] = set()

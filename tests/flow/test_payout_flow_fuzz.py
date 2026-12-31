@@ -599,9 +599,22 @@ class PayoutFlow(RuleBasedStateMachine):
             self.run(bank_day(self.worker, self.state))
 
     @precondition(lambda self: self.run(self._given_up()) != [])
-    @rule(data=strategies.data())
-    def what_was_given_up_is_made(self, data: strategies.DataObject) -> None:
-        self._make_late(data.draw(strategies.sampled_from(self.run(self._given_up()))))
+    @rule(data=strategies.data(), looks=strategies.booleans())
+    def what_was_given_up_is_made(
+        self, data: strategies.DataObject, looks: bool
+    ) -> None:
+        """`looks`: a person sees it at the rail, and has us look again."""
+        given_up = data.draw(strategies.sampled_from(self.run(self._given_up())))
+        self._make_late(given_up)
+        if not looks:
+            return
+        match given_up:
+            case OurTransfer():
+                note = self.run(press_transfer(self.state, given_up, "look-again"))
+            case OurConversion():
+                note = self.run(press_conversion(self.state, given_up, "look-again"))
+        assert "needs nobody" not in note, note
+        self.run(run_only(self.worker, self.state.world, MOVING))
 
     def _make_late(self, given_up: OurTransfer | OurConversion) -> None:
         match given_up:

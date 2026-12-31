@@ -19,9 +19,7 @@ from mor.ids import CountryCode, OrderId, ReturnRequestId, ShipmentId
 from mor.merchants.return_settings import KeepIt, Wanted
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates
-from mor.orders.store import lock_order
 from mor.refunds.records import RefundReason
-from mor.refunds.requests import RefundUnits, request_refund
 from mor.returns.records import ReturnReason, ReturnState, ReturnUnits
 from mor.returns.requests import (
     ClaimDecided,
@@ -85,6 +83,7 @@ WANTED: tuple[Wanted | None, ...] = (
     replace(depot(), country=CountryCode("TH"), city="Bangkok"),
 )
 SERVED = CountryCode("SG")
+MOST_SENT_LATE = 4  # returns of one order, owed the same units
 
 
 def goes_back(wanted: Wanted | None) -> bool:
@@ -401,27 +400,6 @@ async def people_decide(conn: Connection, now: datetime, rng: random.Random) -> 
             await reopen_return(conn, row.id, STAFF, now, rng)
 
 
-async def refund_what_cannot_be_opened(
-    conn: Connection, now: datetime, rng: random.Random
-) -> None:
-    """A parcel sent after its close, of which some units were refunded since: it is not
-    opened again, so a person refunds the rest of what it held."""
-    for row in closed(await read_books(conn)):
-        books = await read_books(conn)
-        if row.tracking_status == TrackingStatus.NONE or not owes(books, row):
-            continue
-        rest: list[RefundUnits] = []
-        for line_no, quantity in books.asked[row.id].items():
-            left = min(quantity, books.left[row.order_id][line_no])
-            if left > 0:
-                rest.append(RefundUnits(line_no, left))
-        async with transaction(conn):
-            order = await lock_order(conn, row.order_id)
-            await request_refund(
-                conn, order, RefundReason.WITHDRAWAL, rest, STAFF, now, rng
-            )
-
-
 async def _people_book_again(
     conn: Connection, now: datetime, rng: random.Random
 ) -> None:
@@ -466,10 +444,11 @@ async def drain_returns(
     await people_decide(conn, clock[0], rng)
     await passes(DAY, 2)
     await passes(31 * DAY, 1)
-    # A unit that was in another return too is free now, or refunded.
-    await people_decide(conn, clock[0], rng)
-    await passes(DAY, 2)
-    await refund_what_cannot_be_opened(conn, clock[0], rng)
+    # A unit that was in another return too is free now, or refunded. Two parcels sent
+    # late may be owed the same units: the second is opened once the first is refunded.
+    for _ in range(MOST_SENT_LATE):
+        await people_decide(conn, clock[0], rng)
+        await passes(DAY, 2)
     for order in await undelivered_orders(conn):
         await confirm(conn, order, REASONS[0], clock[0], rng)
     # Months without news: every polling ends.
@@ -483,8 +462,11 @@ async def open_again(
     async with transaction(conn):
         books = await read_books(conn)
         free = units_free(books, row.order_id)
-        gone = False
+        sent = row.tracking_status != TrackingStatus.NONE
+        gone = sent and not owes(books, row)
         for line_no, quantity in books.asked[row.id].items():
+            if sent:  # opened for what is still owed of it
+                quantity = min(quantity, books.left[row.order_id][line_no])
             gone = gone or quantity > free[line_no]
         done = await reopen_return(conn, row.id, STAFF, now, rng)
     if isinstance(done, ReturnReopened):

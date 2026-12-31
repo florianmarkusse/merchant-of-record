@@ -303,8 +303,9 @@ async def complete_create(
     if isinstance(sending.fact, PayoutInstructionDoubtedV1) and instruction.state in (
         TransferState.PENDING,
         TransferState.PAID,
+        TransferState.GIVEN_UP,
     ):
-        # The rail had it before, so its silence now moves no money.
+        # The rail had it before, or a person gave it up: its silence moves no money.
         state = instruction.state
     elif instruction.state not in (
         TransferState.REQUESTED,

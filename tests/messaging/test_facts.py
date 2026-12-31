@@ -2,6 +2,7 @@ import uuid
 
 from messaging_kit.codec import UndecodableFact, encode
 from schema_check.messages import (
+    FactSpec,
     assert_arbitrary_bytes_decode_safely,
     assert_facts_round_trip,
     assert_message_types_covered,
@@ -20,16 +21,28 @@ from mor.messaging.facts import (
     aggregate_of,
     decode,
 )
+from tests.budget import Profile
 
 
 SPECS = fact_specs_from_union(Fact)
 
 
-def test_every_fact_decodes_back_to_itself_by_its_own_type_and_version() -> None:
-    # Each by itself: drawn from all of them, one could go without an example.
-    for spec in SPECS:
+def _drawn_together(profile: Profile) -> list[tuple[FactSpec, ...]]:
+    """In a small budget each by itself: drawn from all of them, one could go without an
+    example. The soak's is for all of them together, some hundreds for each."""
+    match profile:
+        case "dev":
+            return [(spec,) for spec in SPECS]
+        case "soak" | "replay":
+            return [tuple(SPECS)]
+
+
+def test_every_fact_decodes_back_to_itself_by_its_own_type_and_version(
+    hypothesis_profile: Profile,
+) -> None:
+    for specs in _drawn_together(hypothesis_profile):
         assert_facts_round_trip(
-            (spec,),
+            specs,
             encode=encode,
             decode=decode,
             to_message_type=MessageType,

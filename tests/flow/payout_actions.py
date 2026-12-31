@@ -965,33 +965,51 @@ class _MadeAfterAll:
     """At the rail, of what a person gave up and we still believe was never made."""
 
     what: str
+    payout_id: MerchantPayoutId
     rail_id: RailTransferId | RailConversionId
     leaves_minor: int
+    said_to_be_another: bool  # a person linked an entry to it, so no other is offered
 
 
 async def _people_find_what_was_made_after_all(conn: Connection, state: Paying) -> None:
     """A rail that is polled does not tell, and the bank may name only the rail's id,
-    which we never learned, or nothing. A person who looks at the rail knows it."""
+    which we never learned, or nothing. A person who looks at the rail knows it: they
+    link the entry, which has us ask the rail, or where an entry was linked before,
+    wrongly, have us look again."""
     found = await fetch_all(
         conn,
         """
-        SELECT 'transfer:' || f.reference AS what, f.id AS rail_id,
-               i.amount_minor AS leaves_minor
+        SELECT 'transfer:' || f.reference AS what, i.payout_id, f.id AS rail_id,
+               i.amount_minor AS leaves_minor,
+               EXISTS (SELECT 1 FROM bank_match m
+                       WHERE m.instruction_id = i.id AND m.side = 'out'
+                         AND m.actor_kind = 'staff') AS said_to_be_another
         FROM fake_vendor.rail_fake_transfer f
         JOIN payout_instruction i ON i.id::text = f.reference
         WHERE i.state = 'given_up'
         UNION ALL
-        SELECT 'conversion:' || f.reference AS what, f.id AS rail_id,
-               f.sold_minor AS leaves_minor
+        SELECT 'conversion:' || f.reference AS what, c.payout_id, f.id AS rail_id,
+               f.sold_minor AS leaves_minor,
+               EXISTS (SELECT 1 FROM bank_match m
+                       WHERE m.conversion_id = c.id
+                         AND m.actor_kind = 'staff') AS said_to_be_another
         FROM fake_vendor.rail_fake_conversion f
         JOIN payout_conversion c ON c.id::text = f.reference
         WHERE c.state = 'given_up'
-        ORDER BY what, rail_id, leaves_minor
+        ORDER BY what, payout_id, rail_id, leaves_minor, said_to_be_another
         """,
         {},
         _MadeAfterAll,
     )
     for made in found:
+        if made.said_to_be_another:
+            kind, _, named_id = made.what.partition(":")
+            step = "look-again" if kind == "transfer" else "look-for-conversion"
+            note = await _staff_form(
+                state, f"{payout_page(made.payout_id)}/{step}", {kind: named_id}
+            )
+            assert "needs nobody" not in note, note
+            continue
         for link in await links_offered(conn, state):
             named = made.rail_id in mor.bank.entries.tokens(link.remittance)
             if link.what == made.what and (

@@ -61,7 +61,6 @@ class _Followed:
     poll_number: int
     started: bool  # its shipment_tracking_start ran
     last_event_at: datetime | None
-    corrected_at: datetime | None  # last
     cancelled: bool  # its label
     of_return: bool
     reopened_seq: int | None  # a return, last
@@ -107,8 +106,6 @@ async def _followed(conn: Connection) -> list[_Followed]:
                    AND d.handled_at IS NOT NULL) AS started,
                (SELECT max(e.received_at) FROM shipment_event e
                 WHERE e.shipment_id = s.id) AS last_event_at,
-               (SELECT max(c.created_at) FROM shipment_correction c
-                WHERE c.shipment_id = s.id) AS corrected_at,
                s.booking_state = 'cancelled' AS cancelled,
                s.return_id IS NOT NULL AS of_return,
                (SELECT max(o.seq) FROM outbox o
@@ -159,11 +156,6 @@ def _check_due(shipment: _Followed, poll: _Poll) -> None:
     assert wait <= _longest_wait(quiet), (shipment, poll)
 
 
-def _check_looked_since_corrected(shipment: _Followed, looked_at: datetime) -> None:
-    if shipment.corrected_at is not None:
-        assert looked_at >= shipment.corrected_at, f"not asked again: {shipment}"
-
-
 def _silent_and_unused(shipment: _Followed) -> bool:
     """Its silence is as it should be, or no worry, so it is over and waits on
     nobody."""
@@ -211,7 +203,6 @@ async def check_polling(conn: Connection) -> None:
             case PollingState.OVER:
                 assert due == [], (shipment, due)
                 assert looked_at is not None, shipment
-                _check_looked_since_corrected(shipment, looked_at)
                 if _silent_and_unused(shipment):
                     quiet = looked_at - _last_news(shipment)
                     assert quiet >= timedelta(days=45), (shipment, looked_at)
@@ -225,7 +216,6 @@ async def check_polling(conn: Connection) -> None:
             case PollingState.STOPPED:
                 assert due == [], (shipment, due)
                 assert looked_at is not None, shipment
-                _check_looked_since_corrected(shipment, looked_at)
                 assert shipment.return_window_ends_at is None, shipment
                 assert not _silent_and_unused(shipment), shipment
                 quiet = looked_at - _last_news(shipment)

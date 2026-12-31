@@ -326,7 +326,7 @@ def _closed(seen: ReturnSeen) -> list[Child]:
     if seen.sent_after_close:
         what = (
             "The buyer sent it after it closed. Opened again, it is refunded as any"
-            " other return."
+            " other return, but for units refunded since."
         )
     return [p({}, what), _step(seen, "reopen", "Open it again")]
 

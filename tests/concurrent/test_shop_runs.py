@@ -650,20 +650,22 @@ async def _classifies(state: _World, rng: random.Random) -> None:
             return
         for _ in range(rng.choice(READING_TURNS)):
             await postgresql_scheduler.gate(state.run.schedule, "turn: reads the page")
-        match await classify(
-            conn,
-            product_id,
-            rng.choice(CODES),
-            shown,
-            state.run.clock[0],
-            stream(state.run),
-        ):
-            case Classified():
-                state.met.add("classified")
-            case ChangedSince():
-                state.met.add("changed since it was shown")
-            case None:
-                pass
+        # At times two people read one page, and each sends a code.
+        for _ in range(rng.choice((1, 1, 1, 2))):
+            match await classify(
+                conn,
+                product_id,
+                rng.choice(CODES),
+                shown,
+                state.run.clock[0],
+                stream(state.run),
+            ):
+                case Classified():
+                    state.met.add("classified")
+                case ChangedSince():
+                    state.met.add("changed since it was shown")
+                case None:
+                    pass
 
 
 async def _asks_for_a_comparison(state: _World, rng: random.Random) -> None:

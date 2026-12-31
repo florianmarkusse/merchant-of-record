@@ -84,17 +84,18 @@ def is_sent(state: TransferState) -> bool:
 
 def can_look_again(state: TransferState) -> bool:
     """Whether a person may have the rail asked for it once more: one in doubt or that
-    takes long, and one paid, as its money can still come back. One not answered yet is
-    asked for by its own fact."""
+    takes long, one paid, as its money can still come back, and one given up, as the
+    rail may have made it after all. One not answered yet is asked for by its own
+    fact."""
     match state:
-        case TransferState.PENDING | TransferState.PAID | TransferState.NEEDS_PERSON:
-            return True
         case (
-            TransferState.REQUESTED
-            | TransferState.FAILED
-            | TransferState.RETURNED
+            TransferState.PENDING
+            | TransferState.PAID
+            | TransferState.NEEDS_PERSON
             | TransferState.GIVEN_UP
         ):
+            return True
+        case TransferState.REQUESTED | TransferState.FAILED | TransferState.RETURNED:
             return False
 
 

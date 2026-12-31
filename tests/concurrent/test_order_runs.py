@@ -267,7 +267,9 @@ async def _start_with_approvals(
         move_clock(run, timedelta(minutes=1))
         await run_all_but(run, conn, http, withheld)
     if focus_needs_person:
-        state.network.crash_next = "after_answer"
+        # The PSP never hears of a capture marked sent, so it shows the payment still
+        # authorised: that proves nothing, and a person decides.
+        state.network.crash_next = "before_send"
     elif rng.randrange(3) == 2:
         # The first worker to capture dies: a capture's moment is short.
         state.network.crash_next = rng.choice(("before_send", "after_answer"))

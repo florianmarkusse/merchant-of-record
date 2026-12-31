@@ -870,8 +870,9 @@ def test_returns_run_concurrently_and_each_ends_once(
         _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
-        # Opened again by a person whose clock is behind the poll's.
-        pinned=(7844,),
+        # Opened again by a person whose clock is behind the poll's; and a parcel that
+        # arrived after its close, of which one line was refunded since.
+        pinned=(7844, 529115),
     )
 
 

@@ -30,7 +30,12 @@ from mor.shipments.cancelling import (
 )
 from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import read_shipment
-from tests.flow.payment_checks import catch_up, crash_in_a_local_step
+from tests.flow.payment_checks import (
+    catch_up,
+    crash_in_a_local_step,
+    handled_of,
+    meet_again,
+)
 from tests.helpers import deliver
 from tests.payments.support import ACTOR
 
@@ -133,10 +138,13 @@ async def silent_labels(conn: Connection) -> list[Cancellable]:
 # --- what the worker does next --------------------------------------------------
 
 
-# `crash`: as `looked`, and it dies in the step that gives the money back.
-type After = Literal["nothing", "looked", "crash"]
-AFTER: tuple[After, ...] = ("nothing", "looked", "looked", "crash")
+# `crash`: as `looked`, and it dies in the step that gives the money back. `again`: as
+# `looked`, and that step meets its fact once more, which among all handled facts it
+# hardly ever did.
+type After = Literal["nothing", "looked", "crash", "again"]
+AFTER: tuple[After, ...] = ("nothing", "looked", "looked", "crash", "again")
 CRASHED = f"crash in {ConsumerName.SHIPMENT_CANCEL_REFUND.value}"
+MET_AGAIN = f"met again: {ConsumerName.SHIPMENT_CANCEL_REFUND.value}"
 
 
 async def follow(
@@ -145,14 +153,21 @@ async def follow(
     after: After,
     now: datetime,
     rng: random.Random,
-) -> bool:
-    """Whether it died there."""
+) -> str | None:
+    """The milestone it reached, `CRASHED` or `MET_AGAIN`, if any."""
     match after:
         case "nothing":
-            return False
+            return None
         case "looked":
             await catch_up(worker, http, now, rng)
-            return False
+            return None
+        case "again":
+            await catch_up(worker, http, now, rng)
+            handled = await handled_of(worker, (ConsumerName.SHIPMENT_CANCEL_REFUND,))
+            if not handled:
+                return None
+            await meet_again(handled[-1], now, rng)  # the newest: of this cancelling
+            return MET_AGAIN
         case "crash":
             pass
     for _ in range(100):
@@ -166,7 +181,7 @@ async def follow(
         if not due:
             for candidate in refunds:
                 await crash_in_a_local_step(candidate, now, rng)
-            return refunds != []
+            return CRASHED if refunds else None
         for candidate in due:
             await deliver(worker, http, candidate, now, rng)
     raise AssertionError("the worker never caught up")

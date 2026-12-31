@@ -304,7 +304,9 @@ requested ─▶ pending ─▶ paid ─▶ returned
   (`given_up`), which gives the money back. The rail's news still counts after that: if it made
   the transfer after all, the money is taken again.
 - **A person may look again at any transfer that went out**, also one that is paid
-  (`can_look_again`): it takes long, or its money came back unseen. We only look for our
+  (`can_look_again`): it takes long, or its money came back unseen. Also at one given up, and
+  at a conversion given up (`can_look_for`): the rail may have made it after all, and the bank
+  does not tell where a person linked another entry to it before. We only look for our
   reference. What the rail says counts as its news does; if that is nothing new, or it no
   longer shows the transfer, a step says so and no money moves.
 - **Events** come by webhook or by polling through one path: raw bytes, then one

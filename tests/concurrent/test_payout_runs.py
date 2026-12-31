@@ -174,6 +174,8 @@ SCENES: tuple[Scene, ...] = (
     "it is given up as our bank shows it",
     "its entry is linked as the rule matches it",
     "its entry is linked as the rule matches it",
+    "its entry is linked as the rule matches it",
+    "its entry is linked as the rule matches it",
     "the rail names it as our bank shows it",
 )
 # The driver's, the likelier the more often it is listed.

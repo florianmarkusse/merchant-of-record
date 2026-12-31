@@ -109,6 +109,7 @@ class MerchantHosts(RuleBasedStateMachine):
             if self.sellers:
                 self.run(self._drained())
                 self.run(check_moments(self.conn, RUN_START, self.now))
+                self.run(trace_state(self.conn))
                 reach.record(TALLY, self.reached)
         finally:
             self.run(close())

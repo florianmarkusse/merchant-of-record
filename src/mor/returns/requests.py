@@ -475,7 +475,8 @@ class ReturnReopened:
 
 @dataclass(frozen=True)
 class NotReopened:
-    """`units_gone`: refunded, or in another return, since it closed."""
+    """`units_gone`: refunded, or in another return, since it closed. Of a parcel that
+    was sent, only if none is owed or another return has them."""
 
     reason: Literal["not_closed", "units_gone"]
 
@@ -488,19 +489,25 @@ async def reopen_return(
     rng: random.Random,
 ) -> ReturnReopened | NotReopened:
     """For as long again. A parcel scanned since it closed counts from now on, so its
-    buyer is refunded."""
+    buyer is refunded what is still owed of it, also where some was refunded since."""
     locked = await lock_with_order(conn, return_id)
     held = locked.held
     if held.state != ReturnState.CLOSED:
         return NotReopened("not_closed")
-    free = await _units_free(conn, locked.order)
-    for part in await return_units(conn, held.id):
-        if part.quantity > free.get(part.line, 0):
-            return NotReopened("units_gone")
-    closes_at = now + SEND_WITHIN
-    await set_open_until(conn, held, closes_at)
     shipment = await lock_return_shipment(conn, held.id)
     assert shipment is not None, held.id  # it closes only after its label
+    if shipment.tracking_status == TrackingStatus.NONE:
+        wanted = _by_line(await return_units(conn, held.id))
+    else:
+        wanted = _by_line(await _units_to_refund(conn, locked.order, held))
+    free = await _units_free(conn, locked.order)
+    for line, quantity in wanted.items():
+        if quantity > free.get(line, 0):
+            return NotReopened("units_gone")
+    if not wanted:
+        return NotReopened("units_gone")
+    closes_at = now + SEND_WITHIN
+    await set_open_until(conn, held, closes_at)
     await poll_from_now(conn, shipment, actor, now, rng)
     reopened = ReturnReopenedV1(return_id=held.id, order_id=held.order_id)
     await append_fact(conn, reopened, actor, now, rng)

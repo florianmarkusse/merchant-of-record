@@ -56,7 +56,6 @@ from tests.flow import reach
 from tests.flow.cancel_actions import (
     AFTER,
     ASKERS,
-    CRASHED,
     After,
     Cancellable,
     ask,
@@ -474,8 +473,9 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
     async def _cancel(self, order: Cancellable, actor: Actor, after: After) -> None:
         async with await connect(TEST_URL) as conn:
             await ask(conn, order.id, actor, self.now, self.rng)
-        if await follow(self.worker, self.http, after, self.now, self.rng):
-            self.met.add(CRASHED)
+        met = await follow(self.worker, self.http, after, self.now, self.rng)
+        if met is not None:
+            self.met.add(met)
 
     async def _cut(self, faults: tuple[InvoiceFault, ...]) -> list[Uploaded]:
         made = await cut_bills(self.control, self.base, faults)
