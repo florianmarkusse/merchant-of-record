@@ -356,7 +356,7 @@ def test_read_simple_product_with_msi_and_weight_units() -> None:
             if path == "/rest/V1/store/websites":
                 return _json_response([{"id": 1, "code": "base"}])
             if path == "/rest/V1/inventory/stock-resolver/website/base":
-                return _json_response(2)
+                return _json_response({"stock_id": 2, "name": "Default Stock"})
             if path == "/rest/V1/inventory/get-product-salable-quantity/TEE-BLK/2":
                 return _json_response(5)
             return httpx2.Response(404)
@@ -905,3 +905,106 @@ def test_cancel_copy_sends_put_back_and_handles_204_and_404() -> None:
         ),
         AccessRefused,
     )
+
+
+def test_read_product_fetches_stock_item_when_omitted_from_product() -> None:
+    """Real Magento `/V1/products` omits `extension_attributes.stock_item`; we read
+    `/V1/stockItems/{sku}` so `manage_stock = false` is untracked and `is_in_stock =
+    false` is 0 even when MSI salable quantity is positive."""
+
+    async def run() -> None:
+        item = _simple_product(10, sku="TOTE")
+        item["extension_attributes"] = {"website_ids": [1]}
+
+        def handler(manage_stock: bool, is_in_stock: bool, msi_qty: int) -> Answer:
+            def respond(request: httpx2.Request) -> httpx2.Response:
+                path = request.url.path
+                if path == "/rest/V1/store/storeConfigs":
+                    return _json_response(_store_configs())
+                if path == "/rest/V1/products":
+                    return _json_response({"items": [item], "total_count": 1})
+                if path == "/rest/V1/store/websites":
+                    return _json_response([{"id": 1, "code": "base"}])
+                if path == "/rest/V1/inventory/stock-resolver/website/base":
+                    return _json_response({"stock_id": 1, "name": "Default Stock"})
+                if path == "/rest/V1/stockItems/TOTE":
+                    return _json_response(
+                        {
+                            "manage_stock": manage_stock,
+                            "is_in_stock": is_in_stock,
+                            "qty": 60,
+                        }
+                    )
+                if path == "/rest/V1/inventory/get-product-salable-quantity/TOTE/1":
+                    return _json_response(msi_qty)
+                return httpx2.Response(404)
+
+            return respond
+
+        async with _client(handler(False, True, 60)) as http:
+            untracked = await magento.read_product(
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(1)
+            )
+        assert isinstance(untracked, ShopProduct), untracked
+        assert untracked.pools[0].quantity is None
+
+        async with _client(handler(True, False, 60)) as http:
+            out = await magento.read_product(
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(2)
+            )
+        assert isinstance(out, ShopProduct), out
+        assert out.pools[0].quantity == 0
+
+        async with _client(handler(True, True, 55)) as http:
+            tracked = await magento.read_product(
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(3)
+            )
+        assert isinstance(tracked, ShopProduct), tracked
+        assert tracked.pools[0].quantity == 55
+
+    asyncio.run(run())
+
+
+def test_read_configurable_skips_disabled_children() -> None:
+    """`/V1/configurable-products/{sku}/children` includes disabled children (`status`
+    2); we skip them so buyers never see disabled options."""
+
+    async def run() -> None:
+        configurable = _configurable(20, "TEE")
+        enabled = _simple_product(21, sku="TEE-S", status=1, visibility=1, qty=5)
+        enabled["custom_attributes"] = [{"attribute_code": "size", "value": "9"}]
+        disabled = _simple_product(22, sku="TEE-M", status=2, visibility=1, qty=5)
+        disabled["custom_attributes"] = [{"attribute_code": "size", "value": "10"}]
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            path = request.url.path
+            if path == "/rest/V1/store/storeConfigs":
+                return _json_response(_store_configs())
+            if path == "/rest/V1/products":
+                return _json_response({"items": [configurable], "total_count": 1})
+            if path == "/rest/V1/store/websites":
+                return httpx2.Response(404)
+            if path == "/rest/V1/products/attributes/141":
+                return _json_response(
+                    {
+                        "attribute_code": "size",
+                        "options": [
+                            {"value": "9", "label": "S"},
+                            {"value": "10", "label": "M"},
+                        ],
+                    }
+                )
+            if path == "/rest/V1/configurable-products/TEE/children":
+                return _json_response([enabled, disabled])
+            return httpx2.Response(404)
+
+        async with _client(handler) as http:
+            found = await magento.read_product(
+                http, APP, SHOP, ENCODED, ShopProductId("20"), NOW, random.Random(1)
+            )
+        assert isinstance(found, ShopProduct), found
+        assert [v.details.merchant_sku for v in found.variants] == [
+            MerchantSku("TEE-S")
+        ]
+
+    asyncio.run(run())

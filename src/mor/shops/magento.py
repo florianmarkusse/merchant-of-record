@@ -373,8 +373,10 @@ async def _resolve_stock(
         return resolved
     if isinstance(resolved, _NotFound):
         return None
-    if isinstance(resolved.value, int) and not isinstance(resolved.value, bool):
-        return _MagentoStock(resolved.value)
+    if json_utils.is_object(resolved.value):
+        stock_id = resolved.value.get("stock_id")
+        if isinstance(stock_id, int) and not isinstance(stock_id, bool):
+            return _MagentoStock(stock_id)
     return None
 
 
@@ -434,10 +436,8 @@ class _LegacyStock:
     qty: int
 
 
-def _legacy_stock_of(raw: Mapping[str, object]) -> _LegacyStock:
-    """Read legacy `extension_attributes.stock_item`."""
-    ext = json_utils.object_or_empty(raw.get("extension_attributes"))
-    stock_item = json_utils.object_or_empty(ext.get("stock_item"))
+def _parse_stock_item(stock_item: Mapping[str, object]) -> _LegacyStock:
+    """Decode `stock_item` from `extension_attributes` or `/V1/stockItems/{sku}`."""
     manage = stock_item.get("manage_stock")
     manage_stock = True if not isinstance(manage, bool) else manage
     in_stock_raw = stock_item.get("is_in_stock")
@@ -447,6 +447,40 @@ def _legacy_stock_of(raw: Mapping[str, object]) -> _LegacyStock:
     if isinstance(qty_raw, (int, float)) and not isinstance(qty_raw, bool):
         qty = max(0, int(qty_raw))
     return _LegacyStock(manage_stock, is_in_stock, qty)
+
+
+async def _read_stock_item(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    credentials: MagentoCredentials,
+    raw: Mapping[str, object],
+    sku_text: str | None,
+    now: datetime,
+    rng: random.Random,
+) -> _LegacyStock | AccessRefused | RateLimited | CallFailure:
+    """Magento's product lists and configurable children omit `stock_item`, so fetch
+    `/V1/stockItems/{sku}` when absent to read `manage_stock` and `is_in_stock`."""
+    ext = json_utils.object_or_empty(raw.get("extension_attributes"))
+    embedded = ext.get("stock_item")
+    if json_utils.is_object(embedded):
+        return _parse_stock_item(embedded)
+    if sku_text:
+        fetched = await _get_json(
+            http,
+            app,
+            shop_domain,
+            credentials,
+            f"stockItems/{quote(sku_text, safe='')}",
+            (),
+            now,
+            rng,
+        )
+        if isinstance(fetched, _STOP):
+            return fetched
+        if not isinstance(fetched, _NotFound) and json_utils.is_object(fetched.value):
+            return _parse_stock_item(fetched.value)
+    return _LegacyStock(manage_stock=True, is_in_stock=True, qty=0)
 
 
 async def _stock_of(
@@ -460,7 +494,11 @@ async def _stock_of(
     now: datetime,
     rng: random.Random,
 ) -> int | None | AccessRefused | RateLimited | CallFailure:
-    legacy = _legacy_stock_of(raw)
+    legacy = await _read_stock_item(
+        http, app, shop_domain, credentials, raw, sku_text, now, rng
+    )
+    if isinstance(legacy, _STOP):
+        return legacy
     if not legacy.manage_stock:
         return None
     if not legacy.is_in_stock:
@@ -724,6 +762,8 @@ async def _build_product(
     for child in children_raw.value:
         if not json_utils.is_object(child):
             return UndecodableBody("configurable child is not an object")
+        if child.get("status") != _STATUS_ENABLED:
+            continue
         child_attrs = _custom_attrs(child)
         values: list[str] = []
         for info in attr_infos:

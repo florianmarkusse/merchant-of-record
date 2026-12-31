@@ -870,15 +870,18 @@ contract, per merchant country.
   inbound webhooks (`404`) and schedule `catalog_run` hourly (`POLL_INTERVAL = 1 hour`)
   instead of nightly so stock stays fresh.
 - **Catalog, stock & tax:** syncs `configurable` parents (resolving attribute option
-  labels and `/configurable-products/{sku}/children`) and individually visible `simple`
+  labels and `/configurable-products/{sku}/children`, skipping disabled children with
+  `status != 1`) and individually visible `simple`
   products (`visibility != 1`), keyed by `entity_id`. One simple product may be both, and an
   option of several configurables (`catalog_product_super_link` is unique on the pair,
   read 30-Dec-2026). So an option's variant is named by its parent's id and its own
-  (`20-21`), and its pool by its own: one good in several listings (§4). Uses MSI salable quantity
-  (`/V1/inventory/stock-resolver/website/{code}` and
+  (`20-21`), and its pool by its own: one good in several listings (§4). Uses
+  `/V1/stockItems/{sku}` (when `extension_attributes.stock_item` is omitted, as in product
+  lists and configurable children; requires `Magento_Catalog::catalog_inventory`) for
+  `manage_stock` (`false` → not counted) and `is_in_stock` (`false` → `0`), and MSI
+  salable quantity (`/V1/inventory/stock-resolver/website/{code}`, reading `stock_id`, and
   `/V1/inventory/get-product-salable-quantity/{sku}/{stockId}`) with fallback to legacy
-  `extension_attributes.stock_item` (`manage_stock = false` → not counted;
-  `is_in_stock = false` → `0`). Because `/V1/store/storeConfigs` does not expose
+  `stock_item.qty`. Because `/V1/store/storeConfigs` does not expose
   `tax/calculation/price_includes_tax`, Magento reports `prices_include_tax = True` so
   the merchant confirms once (`as_listed` vs `tax_taken_out`) without installing a
   custom Magento module.
@@ -959,9 +962,6 @@ and the source of 11.4.2 read 29-Dec-2026, tried on a real one with made-up good
   BorderTabby Partner organization (the owner makes both, as an app's distribution cannot be
   changed later; `bordertabby-dev` keeps `signed_key`), a price abroad, a product with more
   than 25 variants, and `shop/redact` 48 hours after an uninstall.
-- **Magento**: a configurable's disabled options (`status` 2) may not be filtered out, and
-  product lists may omit `stock_item` so goods with `manage_stock` off could be read as
-  counted.
 - **BigCommerce**: exact `weight_units` values returned by Store Information.
 
 **To read in the docs when the part starts:** how Haravan
