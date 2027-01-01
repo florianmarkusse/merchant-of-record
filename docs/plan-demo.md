@@ -124,17 +124,30 @@ unclassified:
   15-Jan-2027, with a read-only key, a write key and `once_confirmed` order copies. The
   copies were tried through the adapter alone (orders 100 and 101, both cancelled).
 
-Left in step 6:
+Left in step 6. The user approved the deploy, the menu link and the sign-in access below:
 
-- Deploy the commit that orders BigCommerce's pictures (asked, not answered yet), then see
-  the comparison of `9xjtaim6qy` differ in 0 products: 11 of 17 did in every run before.
-- Add the link to the hosted storefront to the Shopify store's main menu (approved by the
-  user; the admin page did not load).
-- A checkout on both hosted storefronts. The user pays them, as the agent may not pay on a
-  hosted site. Then the label download in Shopify's admin, and at BigCommerce the order
-  copy, confirming it and its cancellation.
-- Merchant sign-in for both merchants (asked, not answered yet), and a look that
-  `orders@bordertabby.com` got no mail about orders 100 and 101.
+- Deploy `8b3e35d` (a BigCommerce product's pictures in one order) with
+  `deploy/deploy.py`, then see the comparison of `9xjtaim6qy` differ in 0 products
+  (`catalog_run.differing`): it was 11 of 17 in every hourly run before.
+- Add a link to `https://shopify-demo.sandbox.bordertabby.com` to the Shopify store's main
+  menu (Content → Menus → Main menu). Nothing is changed there yet.
+- Give `florian.markusse@bordertabby.com` merchant sign-in to both merchants and verify it.
+- A checkout on both hosted storefronts. The agent prepares it up to the payment and the
+  user pays, as the agent may not pay on a hosted site. Then the label download in
+  Shopify's admin, and at BigCommerce the order copy, its confirming and its cancellation.
+- The user looks that `orders@bordertabby.com` got no mail about orders 100 and 101.
+
+How it is done, and what went wrong before:
+
+- The user types secrets into a command on the server by themselves; the agent never
+  reads them, and reloads a page that shows one before it takes a screenshot.
+- Webhook addresses cannot be changed in Shopify's version form, only with `shopify app
+  deploy --allow-updates` on a copy of `extensions/shopify/shopify.app.toml` with the
+  sandbox's address and the app's id (`python -m mor.shops show shopify`).
+- Chrome's window has to stay visible: with the screen locked, Shopify's admin stops
+  loading and screenshots time out. A page inside BigCommerce's control panel is an
+  iframe, which the tools reach only when it is opened by its own address.
+- The exit code of the checks is read from the checks, never through `tail`.
 
 ## Steps
 
@@ -230,6 +243,8 @@ Done.
 ### 6. Connect and verify the Shopify and BigCommerce SaaS demos
 
 Tier: standard — connecting both SaaS stores to `sandbox.bordertabby.com` and first live BigCommerce verification.
+
+What is done of it and what is left is under Where this stands.
 
 - **Shopify**: update `bordertabby-dev.myshopify.com`'s app URLs to
   `https://sandbox.bordertabby.com` (replacing the old local tunnel), connect and sync,
