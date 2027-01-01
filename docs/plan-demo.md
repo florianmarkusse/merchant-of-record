@@ -56,7 +56,7 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: the one open answer of step 6** (below), then step 7.
+**Next: step 7** (what step 6 found for it is below).
 
 Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
 `https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
@@ -109,7 +109,7 @@ label booking), cancellation + MSI stock compensation (`HOOD-FOR-M` 24 → 25), 
 sign-in access at `https://sandbox.bordertabby.com/merchant/`
 (`florian.markusse@bordertabby.com`).
 
-Step 6 is done but for one answer. Both shops are connected, approved, set up as the
+Step 6 is done. Both shops are connected, approved, set up as the
 Magento demo (VN origin, maker, boxes) and live, each with the 4 products / 19 variants of
 `deploy/demo_shops/shared/products.json` beside the store's own samples, which stay
 unclassified:
@@ -130,8 +130,8 @@ inside its admin. At BigCommerce the order copy (order 102, EUR 19.95 exactly) f
 order's cancellation, and a comparison differs in 0 of 17 products. Shopify's main menu
 links to the hosted storefront ("Buy from abroad").
 
-Left in step 6: the user looks whether `orders@bordertabby.com`, which exists since order
-102 was made and confirmed, got a mail when that order was cancelled.
+`orders@bordertabby.com` is a real mailbox now, and got no mail when order 102 was
+cancelled.
 
 For step 7:
 
@@ -251,8 +251,6 @@ Done.
 
 Tier: standard — connecting both SaaS stores to `sandbox.bordertabby.com` and first live BigCommerce verification.
 
-What is done of it and what is left is under Where this stands.
-
 - **Shopify**: update `bordertabby-dev.myshopify.com`'s app URLs to
   `https://sandbox.bordertabby.com` (replacing the old local tunnel), connect and sync,
   approve the demo merchant, take `https://shopify-demo.sandbox.bordertabby.com` live, link
@@ -266,6 +264,8 @@ What is done of it and what is left is under Where this stands.
   verify hosted storefront checkout, `RECORDS_ONLY` order copy + cancellation, and merchant
   sign-in.
 - Fix any real-world bugs found (with tests that fail first).
+
+Done.
 
 ### 7. Polish `demo.bordertabby.com` and end-to-end walkthrough
 

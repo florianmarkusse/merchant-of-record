@@ -365,7 +365,7 @@ Read on 30-Dec-2026.
     - Tried on a real store on 01-Jan-2027, with made-up orders to SG and TH: both
       addresses are taken, the totals are the merchant's exact amounts, `GET
       /v2/orders?email=…` pages and ends with 204, and a cancelled order is no longer
-      found. Still to check: that no email was sent.
+      found. Cancelling sent no email. Still to check: that making one sends none.
 
 **To check in the step that needs it, on a real install:** what an order does to stock on
 each platform, whether it sends emails, and whether the shop's cart blocks let us put our
