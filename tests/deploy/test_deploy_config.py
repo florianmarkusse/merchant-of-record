@@ -119,3 +119,16 @@ def test_enroll_staff_command_matches_mor_staff_cli() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_restore_counts_rows_of_tables_that_exist(database_url: str) -> None:
+    backup = deploy.deploy.server_config().backup
+    assert backup is not None
+    for table in backup.restore_count_tables:
+        done = subprocess.run(
+            ["psql", "-XAt", "-d", database_url, "-c", f"SELECT count(*) FROM {table}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr

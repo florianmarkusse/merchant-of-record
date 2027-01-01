@@ -183,7 +183,7 @@ def server_config() -> VpsDeployConfig:
             laptop_max_age_days=2,
             restore_count_tables=(
                 "merchant",
-                "customer_order",
+                "order_",
                 "journal_entry",
                 "merchant_payout",
             ),
