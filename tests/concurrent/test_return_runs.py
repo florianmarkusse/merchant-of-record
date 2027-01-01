@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 import httpx2
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, turns
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
@@ -249,6 +249,7 @@ class _Opened:
     its way to a worker."""
 
     times: int = 0
+    answering: int = 0
     beside_an_answer: bool = False
 
 
@@ -265,9 +266,14 @@ class _Returns:
     auth: dict[str, str]
     orders: list[OrderId]
     scene: Scene
+    scan_first: (
+        bool  # in "it is scanned as it closes", the scan starts before the close
+    )
     keys: int  # sent to the merchant's API
     under_way: list[Visit]  # requests not answered yet
     opened: _Opened
+    forms_read: int  # buyers who read the page in "it is asked for twice at once"
+    first_acted: bool  # one of the two people in a two-person scene already started
     met: set[str]
 
 
@@ -351,7 +357,28 @@ async def _the_buyer_asks(state: _Returns, rng: random.Random, first: bool) -> N
     if way == "claim":
         form["reason"] = "defective"
         form["explanation"] = "a seam is open"
-    await _reads(state, rng)
+    # Both tabs read `number = 1` before either submits.
+    if first and state.scene == "it is asked for twice at once":
+        state.forms_read += 1
+        # Keep one unit free and differ on withdraw vs claim so whichever tab loses
+        # still sees MayReturn and the "meanwhile" refusal instead of NotReturnable.
+        form["units-0"] = "1"
+        if state.forms_read == 1:
+            way = "withdraw"
+            form.pop("reason", None)
+            form.pop("explanation", None)
+            for _ in range(50):
+                if state.forms_read >= 2:
+                    break
+                await idle(state.run)
+        else:
+            if rng.randrange(4) != 0:
+                way = "claim"
+                form["reason"] = "defective"
+                form["explanation"] = "a seam is open"
+            turns.tell_news(state.run.shared.turns)
+    else:
+        await _reads(state, rng)
     answer = await _post(state, "the buyer asks", f"/o/{token}/{way}", form=form)
     assert answer.status_code in (303, 409), answer.text
     if "meanwhile" in answer.text:
@@ -419,34 +446,55 @@ async def _the_merchant_refunds(
     assert answer.status_code in (201, 409, 422), answer.text
 
 
-async def _we_open_again(state: _Returns, rng: random.Random) -> None:
+async def _we_open_again(state: _Returns, rng: random.Random, first: bool) -> None:
     row = await _found(state, rng, closed)
     if row is None:
         return
-    await _reads(state, rng)
+    if first and state.scene == "it is opened again as its carrier is asked":
+        # Wait for the due poll to reach its carrier answer and stand aside.
+        for _ in range(50):
+            if state.opened.answering > 0:
+                break
+            await idle(state.run)
+    else:
+        await _reads(state, rng)
+    beside = state.opened.answering > 0
     note = await _staff_step(state, "we open one again", row, "reopen")
     if "until" in note:
         state.opened.times += 1
+        if beside or state.opened.answering > 0:
+            state.opened.beside_an_answer = True
     if state.scene == "it is sent as it is opened again" and "until" in note:
         state.met.add("together: it is sent as it is opened again")
 
 
-async def _we_refund_without(state: _Returns, rng: random.Random) -> None:
+async def _we_refund_without(state: _Returns, rng: random.Random, first: bool) -> None:
     row = await _found(state, rng, without_label)
     if row is None:
         return
-    await _reads(state, rng)
+    if first and not state.first_acted:
+        state.first_acted = True
+    else:
+        await _reads(state, rng)
     note = await _staff_step(state, "we refund without a label", row, "refund")
     if "goes back to the buyer" in note:
         state.met.add("its refund without one won")
 
 
-async def _we_book_again(state: _Returns, rng: random.Random) -> None:
+async def _we_book_again(state: _Returns, rng: random.Random, first: bool) -> None:
     row = await _found(state, rng, without_label)
     if row is None:
         return
     assert row.shipment_id is not None
-    await _reads(state, rng)
+    if first and not state.first_acted:
+        state.first_acted = True
+    elif first:
+        # Booking reaches the lock in fewer statements than refunding, so let the
+        # refund keep its head start when shuffled first.
+        for _ in range(rng.choice((1, 2, 4))):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: reads the page")
+    else:
+        await _reads(state, rng)
     answer = await _post(
         state,
         "we book a label again",
@@ -481,11 +529,11 @@ async def _visits(
         case "the merchant refunds units":
             await _the_merchant_refunds(state, rng, first)
         case "we open one again":
-            await _we_open_again(state, rng)
+            await _we_open_again(state, rng, first)
         case "we refund without a label":
-            await _we_refund_without(state, rng)
+            await _we_refund_without(state, rng, first)
         case "we book a label again":
-            await _we_book_again(state, rng)
+            await _we_book_again(state, rng, first)
         case "we take a scan back":
             await _we_take_a_scan_back(state)
 
@@ -590,7 +638,14 @@ async def _set(conn: Connection, state: _Returns) -> None:
             await _until(conn, state, row.closes_at - HOUR)
             await release(control, state.carrier, number)
             withheld = (ConsumerName.RETURN_CLOSE, ConsumerName.SHIPMENT_EVENT_APPLY)
-            await _until(conn, state, row.closes_at, withheld)
+            # `return_close` is older in `outbox_delivery`, so at `closes_at` it is
+            # claimed first; in half the runs the scan gets a one-second head start.
+            start_at = (
+                row.closes_at - timedelta(seconds=1)
+                if state.scan_first
+                else row.closes_at
+            )
+            await _until(conn, state, start_at, withheld)
         case "its scan is taken back as it closes":
             await _until(conn, state, row.closes_at - DAY)
             await release(control, state.carrier, number)
@@ -775,6 +830,10 @@ async def _one_run(seed: int) -> parallel_run.Ended:
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
     scene = rng.choice(SCENES)
+    scan_first = scene == "it is scanned as it closes" and rng.randrange(2) == 0
+    if scan_first:
+        # Advance past `closes_at` as the tasks run so `return_close` races the scan.
+        actions.insert(0, "hours pass")
     guard = rng.choice(tuple(DuplicateGuard))
     # A poll would read the scan whenever it is due, not as the return closes.
     mode = rng.choice(PUSHING)
@@ -789,7 +848,12 @@ async def _one_run(seed: int) -> parallel_run.Ended:
 
     async def answer_on_its_way(run: Run) -> None:
         before = opened.times
-        await answered(run)
+        opened.answering += 1
+        turns.tell_news(run.shared.turns)
+        try:
+            await answered(run)
+        finally:
+            opened.answering -= 1
         if opened.times > before:
             opened.beside_an_answer = True
 
@@ -820,7 +884,7 @@ async def _one_run(seed: int) -> parallel_run.Ended:
             rng=ids,
         )
         # A scene without a parcel may as well be about goods the buyer keeps.
-        keeps = scene in WITHOUT_PARCEL and rng.randrange(3) == 0
+        keeps = scene in WITHOUT_PARCEL and rng.randrange(2) == 0
         await want(setup, KeepIt() if keeps else depot())
         state = _Returns(
             run=run,
@@ -832,13 +896,17 @@ async def _one_run(seed: int) -> parallel_run.Ended:
             auth=await merchant_auth(setup),
             orders=[],
             scene=scene,
+            scan_first=scan_first,
             keys=0,
             under_way=[],
             opened=opened,
+            forms_read=0,
+            first_acted=False,
             met=set(),
         )
         await _start(state, rng.choice((1, 1, 2)))
         left = list(_FIRST[scene])
+        rng.shuffle(left)
 
         async def every_moment(conn: Connection) -> None:
             await _every_moment(state, conn)
