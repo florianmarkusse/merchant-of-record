@@ -129,6 +129,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   with what the code wrote, roll back.
 - `uv run ruff format`, then `agent_hook.py ruff`, `scan` and `project-shape`
   go before the full checks, which stop at the first finding, before pytest.
+  Run `python3 ~/Desktop/conventions/hooks/agent_hook.py structural-tests`
+  before the full checks for early feedback. The full checks reuse that
+  pass on unchanged inputs and run the remaining tests separately.
   The full checks run pytest in parallel (8 minutes on a busy machine, against
   over 15 for a plain `uv run pytest`). They leave out the browser suite, which
   can run beside them, as it has its own database.

@@ -128,6 +128,15 @@ deploy-kit = { path = "/home/florian/Desktop/conventions/deploy-kit", editable =
 postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-test-kit", editable = true }
 
 [tool.conventions]
+structural-tests = [
+    "tests/test_module_state.py",
+    "tests/test_typed_checks.py",
+    "tests/row_order",
+    "tests/test_coverage_ledger.py",
+    "tests/test_soak_targets.py",
+    "tests/db/test_schema.py",
+    "tests/web/test_accessibility.py",
+]
 candidates = [
     "css-size-token",
     "dataclass-projections",
