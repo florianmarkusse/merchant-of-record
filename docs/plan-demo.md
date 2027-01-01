@@ -35,7 +35,7 @@ end-to-end orders, and stand up live demos of all four supported ecommerce platf
 | Demo landing page (links to all 4 demos + test card instructions) | `https://demo.bordertabby.com` | Demo Shops VPS |
 | Shopify — merchant's store | `https://bordertabby-dev.myshopify.com` | Shopify (SaaS) |
 | Shopify — hosted storefront | `https://shopify-demo.sandbox.bordertabby.com` | BorderTabby VPS |
-| BigCommerce — merchant's store | `https://<store>.mybigcommerce.com` | BigCommerce (SaaS) |
+| BigCommerce — merchant's store | `https://store-9xjtaim6qy.mybigcommerce.com` | BigCommerce (SaaS) |
 | BigCommerce — hosted storefront | `https://bigcommerce-demo.sandbox.bordertabby.com` | BorderTabby VPS |
 | WooCommerce — merchant's store (with `extensions/woocommerce/`) | `https://woo.demo.bordertabby.com` | Demo Shops VPS |
 | WooCommerce — hosted storefront | `https://woo-demo.sandbox.bordertabby.com` | BorderTabby VPS |
@@ -56,7 +56,7 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: step 7** (what step 6 found for it is below).
+**Next: step 8.**
 
 Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
 `https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
@@ -133,17 +133,29 @@ links to the hosted storefront ("Buy from abroad").
 `orders@bordertabby.com` is a real mailbox now, and got no mail when order 102 was
 cancelled.
 
-For step 7:
+Step 7 is done. `https://demo.bordertabby.com` links all four shops and their storefronts,
+with the Shopify store's password and the test cards (`tests/deploy/test_demo_shops.py`
+holds the links to our domains and the cards to the fake PSP's). All four are walked from
+the storefront to a label on `/merchant/` and `/staff/shipments`, and the three that keep
+order copies have theirs. The sandbox serves the fake PSP's card form: its host fits the
+storefronts' pattern, and `mor.web.hosts` takes it first. The backup of 01-Jan-2027 restores on
+the laptop, and a failure alert can be sent from the server.
 
-- The landing page tells buyers to type test card numbers, but the demo checkouts go to the
-  fake PSP's own page with Approve and Decline buttons. It also says BigCommerce is not
-  live yet.
-- `bordertabby-dev.myshopify.com` asks visitors for a store password, which Shopify does
-  not let a development store drop. It is `bordertabby`, meant to be public: show it beside
-  the store's link on the landing page.
-- The walk's BigCommerce order also shows whether making a copy sends mail to
-  `orders@bordertabby.com`: for orders 100 to 102 the mailbox did not exist yet.
+What is as it is on the demos:
+
+- BigCommerce's own store shows visitors "coming soon" and asks for a preview code. The
+  landing page says so; its storefront with us is open.
 - The Market Tote is for sale on none of the four: its HS code gives no category.
+- Whether BigCommerce mails `orders@bordertabby.com` when a copy is made is for the user to
+  see in that mailbox: order 103, made 01-Jan-2027 13:15 UTC.
+
+For step 8:
+
+- The landing page is a plain file on VPS 2: copy `deploy/demo_shops/landing/` to
+  `/opt/demo-shops/deploy/demo_shops/landing/`, nothing to restart.
+- Walk a checkout on a custom host with the card form, typing a test card: the form comes
+  from `fake-psp.sandbox.bordertabby.com`, and a page that fails to load it still shows
+  "Continue to payment", so a paid order alone does not prove the form.
 
 How it is done, and what went wrong before:
 
@@ -277,6 +289,8 @@ Tier: light — updating landing page links, walkthrough notes and verifying all
 - Walk all 4 demos end-to-end (browse → cart → checkout → fake PSP payment → order in
   `/merchant/` and `/staff/` → fake carrier label → order copy in shop) and verify backups
   and alerts on the BorderTabby VPS.
+
+Done.
 
 ### 8. Custom merchant domains on the demos (`design-in-shop.md` §3)
 
