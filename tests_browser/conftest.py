@@ -52,6 +52,8 @@ ENV = {
     "SECRET_KEYS": DEV_SECRET_KEYS,
     "DATABASE_URL": DATABASE_URL,
     "SELF_URL": SELF_URL,
+    # Beside the storefronts, as in the sandbox (deploy/deploy.py).
+    "FAKE_PSP_BROWSER_ORIGIN": f"http://fake-psp.localhost:{PORT}",
 }
 BOUND_WITHIN_SECONDS = 30
 

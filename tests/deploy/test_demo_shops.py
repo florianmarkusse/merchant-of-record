@@ -5,6 +5,8 @@ import stat
 from pathlib import Path
 
 import deploy.demo_shops.shops
+import deploy.deploy
+from mor.dev_vendors.psp import CARD_APPROVES, CARD_ASKS_3DS, CARD_DECLINES
 
 
 SHOPS = Path(deploy.demo_shops.shops.__file__).parent
@@ -42,3 +44,19 @@ def test_nginx_and_the_certificate_cover_every_shop_name() -> None:
     for domain in deploy.demo_shops.shops.DOMAINS:
         assert f"server_name {domain};" in nginx
         assert domain in certbot
+
+
+def test_landing_page_links_every_shop_and_storefront_and_names_the_test_cards() -> (
+    None
+):
+    page = (SHOPS / "landing/index.html").read_text()
+    for domain in deploy.demo_shops.shops.DOMAINS[1:]:
+        assert f'href="https://{domain}"' in page
+    storefronts = 0
+    for domain in deploy.deploy.DOMAINS:
+        if "-demo." in domain:
+            storefronts += 1
+            assert f'href="https://{domain}"' in page
+    assert storefronts == 4
+    for number in (CARD_APPROVES, CARD_DECLINES, CARD_ASKS_3DS):
+        assert number in page.replace(" ", "")

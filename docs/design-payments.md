@@ -241,8 +241,9 @@ Xendit's card session work alike. Stripe's CSP needs `js.stripe.com` in
   script, `window.FakePsp.mount(element, secret)`) and
   `/_fake/psp/fields/{secret}` (the frame), served from a different
   origin than our pages (`FAKE_PSP_BROWSER_ORIGIN`, default
-  `http://localhost:8741` beside `127.0.0.1:8741`), so `'self'` hides no
-  CSP mistake. Test cards by number: `4242…` approves, `4000…0002`
+  `http://localhost:8741` beside `127.0.0.1:8741`; the sandbox's
+  `fake-psp.` host fits the storefronts' pattern, so `mor.web.hosts` takes it
+  first), so `'self'` hides no CSP mistake. Test cards by number: `4242…` approves, `4000…0002`
   declines, `4000…3220` asks for a 3-D Secure challenge (pass or fail).
   The frame's form posts to the PSP's top-level page, which ends at
   `return_url`.

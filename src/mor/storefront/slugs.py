@@ -14,6 +14,7 @@ RESERVED = frozenset(
         "app",
         "checkout",
         "example",
+        "fake-psp",  # the fake PSP's, in the test setup
         "help",
         "mail",
         "marketplace",

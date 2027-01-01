@@ -46,9 +46,11 @@ def _is_answered(host: MerchantHost) -> bool:
 
 def by_host(settings: Settings, open_connection: Connect, apps: HostApps) -> ASGIApp:
     self_name = urlsplit(settings.self_url).netloc.lower()
+    # The fake PSP's name may fit the storefronts' pattern, as in the sandbox.
+    fake_psp_name = urlsplit(settings.fake_psp_origin).netloc.lower()
 
     async def app_at(host: str) -> ASGIApp:
-        if host.lower() == self_name:
+        if host.lower() in (self_name, fake_psp_name):
             return apps.ours
         if slug_at(settings, host) is not None:
             return apps.storefronts

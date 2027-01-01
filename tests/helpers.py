@@ -289,7 +289,7 @@ def settings_at(
         environment=environment,
         database_url=url,
         self_url="http://mor",
-        fake_psp_origin="http://psp.mor",
+        fake_psp_origin="http://fake-psp.shops.mor",
         storefront_origin="http://{slug}.shops.mor",
         secret_keys=KEYS,
         staff_sign_in_required=staff_sign_in_required,

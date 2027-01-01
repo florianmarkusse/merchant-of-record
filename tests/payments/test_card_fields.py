@@ -24,7 +24,7 @@ from tests.payments.support import (
 
 
 # The fake PSP's browser origin in the in-process wiring (tests/helpers.py).
-PSP_ORIGIN = "http://psp.mor"
+PSP_ORIGIN = "http://fake-psp.shops.mor"
 
 
 async def _waiting_on_card(setup: Setup) -> str:
@@ -59,7 +59,10 @@ def test_the_pay_step_leaves_room_for_the_psps_form_and_keeps_its_page(
         # Without JavaScript the buyer still pays on the PSP's page.
         assert "Continue to payment" in words(page)
 
-        form = await setup.wired.control.get(f"http://mor/_fake/psp/fields/{secret}")
+        # The PSP's own host answers, though its name fits a storefront's pattern.
+        loaded = await setup.wired.control.get(f"{PSP_ORIGIN}/_fake/psp/js/fields.js")
+        assert loaded.status_code == 200
+        form = await setup.wired.control.get(f"{PSP_ORIGIN}/_fake/psp/fields/{secret}")
         assert form.status_code == 200
         assert 'target="_top"' in form.text
         unknown = await setup.wired.control.get("http://mor/_fake/psp/fields/x_secret")

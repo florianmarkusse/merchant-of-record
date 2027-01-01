@@ -38,8 +38,8 @@ def test_our_pages_carry_the_policy_with_the_fake_psps_origin(
             fake = await wired.control.get("http://mor/_fake/psp/js/fields.js")
         policy = _directives(staff.headers["content-security-policy"])
         assert policy["default-src"] == "'self'"
-        assert policy["script-src"] == "'self' http://psp.mor"
-        assert policy["frame-src"] == "http://psp.mor"
+        assert policy["script-src"] == "'self' http://fake-psp.shops.mor"
+        assert policy["frame-src"] == "http://fake-psp.shops.mor"
         assert policy["style-src"] == "'self'"
         assert policy["frame-ancestors"] == "'none'"
         assert "content-security-policy" not in fake.headers

@@ -54,6 +54,7 @@ def test_every_name_gives_one_label_of_a_host_that_is_not_ours(
         (" Linen2 ", StorefrontSlug("linen2")),
         ("checkout", None),
         ("Checkout", None),
+        ("fake-psp", None),
         ("linen house", None),
         ("linen--house", None),
         ("-linen", None),
