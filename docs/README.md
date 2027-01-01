@@ -83,6 +83,10 @@ Slices of their own, placed when needed:
   carries no reference (Stripe's descriptor "STRIPE", its trace id) with
   the first PSP that needs it, never by amount alone.
 
+- **Stripe's sandbox: a card with 3-D Secure in our checkout inside a shop's page**
+  (`design-in-shop.md` §2, Paying inside a frame). With the Stripe module, and before any shop
+  takes real payments that way: Stripe's docs do not say whether it works. If it does not,
+  cards there get the full window.
 - Whether a merchant can get a label in Shopify's mobile app (`design-storefront.md` §7):
   we may need to check it on a phone, before the app is listed at the latest, with a
   tunnel (`design-test-setup.md` §2). If nothing downloads there, the label needs a link
