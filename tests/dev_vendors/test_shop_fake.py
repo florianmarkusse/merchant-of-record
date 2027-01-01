@@ -2,6 +2,7 @@
 ends its tokens, and what it tells of products and stock."""
 
 import asyncio
+import random
 
 import httpx2
 import pytest
@@ -78,6 +79,7 @@ async def _first(shops: Shops) -> str:
 
 def test_a_rotating_refresh_token_works_until_its_successor_is_used(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         first = await _first(shops)
@@ -87,10 +89,12 @@ def test_a_rotating_refresh_token_works_until_its_successor_is_used(
         assert (await _refresh(shops, second)).status_code == 200
         assert (await _refresh(shops, first)).status_code == 401
 
-    asyncio.run(with_shops(database_url, "rotating", body))
+    asyncio.run(with_shops(database_url, "rotating", body, rng))
 
 
-def test_only_the_last_strict_refresh_token_works(database_url: str) -> None:
+def test_only_the_last_strict_refresh_token_works(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         first = await _first(shops)
         second = (await _refresh(shops, first)).json()["refresh_token"]
@@ -99,12 +103,12 @@ def test_only_the_last_strict_refresh_token_works(database_url: str) -> None:
         assert (await _refresh(shops, second)).status_code == 401
         assert (await _refresh(shops, third)).status_code == 200
 
-    asyncio.run(with_shops(database_url, "strict", body))
+    asyncio.run(with_shops(database_url, "strict", body, rng))
 
 
 @pytest.mark.parametrize("flavour", ["rotating", "strict"])
 def test_a_refresh_token_ends_with_the_install_it_was_given_for(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         first = await _first(shops)
@@ -113,10 +117,10 @@ def test_a_refresh_token_ends_with_the_install_it_was_given_for(
         await install(shops)
         assert (await _refresh(shops, first)).status_code == 401
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
-def test_a_signed_request_is_taken_once(database_url: str) -> None:
+def test_a_signed_request_is_taken_once(database_url: str, rng: random.Random) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
         signed = dev_client.sign_request(shops.app, SHOP, NOW, shops.rng)
@@ -127,11 +131,12 @@ def test_a_signed_request_is_taken_once(database_url: str) -> None:
         assert (await _ask(shops, form)).status_code == 200
         assert (await _ask(shops, form)).status_code == 401
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 def test_products_and_stock_are_read_as_they_are_now_and_told_of(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -212,10 +217,12 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         assert await count_rows(shops.url, stored + "'products/update'") == 1
         assert await count_rows(shops.url, stored + "'inventory/update'") == 2
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
-def test_a_shop_asks_for_its_deletion_only_without_our_app(database_url: str) -> None:
+def test_a_shop_asks_for_its_deletion_only_without_our_app(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         url = f"{shops.app.base_url}/{SHOP}"
         about = {"about": "customers/redact", "email": "a@b.example", "phone": "+65"}
@@ -231,4 +238,4 @@ def test_a_shop_asks_for_its_deletion_only_without_our_app(database_url: str) ->
         assert await count_rows(shops.url, told) == 1
         assert await count_rows(shops.url, "SELECT count(*) FROM shop_inbox") == 3
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))

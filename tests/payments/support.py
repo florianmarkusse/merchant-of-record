@@ -266,13 +266,13 @@ async def with_setup(
     url: str,
     wiring: Wiring,
     body: Callable[[Setup], Awaitable[None]],
+    rng: random.Random,
     price: Money = SGD_PRICE,
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
     line_count: int = 1,
     market: MarketSet | None = None,
 ) -> None:
-    rng = random.Random(1)
     clock = [NOW]
     wired = wire(url, lambda: clock[0], lambda: rng)
     async with wired.http, wired.control:

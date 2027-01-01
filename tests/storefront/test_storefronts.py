@@ -1,6 +1,8 @@
 """A merchant's storefront as its shops come and go, and as it opens it
 (docs/design-storefront.md §3, §6)."""
 
+import random
+
 from postgresql_kit.connection import transaction
 
 from mor.catalog.entering import lock_entry_by_hand
@@ -68,6 +70,7 @@ async def _open_other(shops: Shops) -> None:
 
 def test_a_shop_that_connects_gives_its_merchant_a_preview_under_its_name(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -78,10 +81,12 @@ def test_a_shop_that_connects_gives_its_merchant_a_preview_under_its_name(
         assert not made.marketplace_listed
         assert made.preview_token not in repr(made)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_second_merchant_of_the_same_name_gets_a_number(database_url: str) -> None:
+def test_a_second_merchant_of_the_same_name_gets_a_number(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         first = await open_shop(shops)
         await _open_other(shops)
@@ -91,11 +96,12 @@ def test_a_second_merchant_of_the_same_name_gets_a_number(database_url: str) -> 
             assert (await storefront(conn, first)).slug == "linen-co"
         assert slugs == {"linen-co", "linen-co-2"}
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_storefront_closes_with_the_last_shop_and_is_a_preview_when_one_returns(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -115,11 +121,12 @@ def test_a_storefront_closes_with_the_last_shop_and_is_a_preview_when_one_return
         assert (await open_app(shops)).status_code == 200
         assert await _state(shops, merchant_id) == StorefrontState.PREVIEW
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_only_an_approved_merchant_goes_live_and_in_prod_none_yet(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -139,4 +146,4 @@ def test_only_an_approved_merchant_goes_live_and_in_prod_none_yet(
             assert await _pause(shops, merchant_id) == Moved()
             assert await _state(shops, merchant_id) == StorefrontState.PAUSED
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

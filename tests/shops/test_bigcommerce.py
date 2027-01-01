@@ -100,9 +100,10 @@ def _variant(key: int, label: str) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("tracking", ["product", "variant", "none"])
-def test_store_and_catalog_use_entered_tax_and_tracking_mode(tracking: str) -> None:
+def test_store_and_catalog_use_entered_tax_and_tracking_mode(
+    tracking: str, rng: random.Random
+) -> None:
     async def run() -> None:
-        rng = random.Random(3)
 
         def answer(request: httpx2.Request) -> httpx2.Response:
             assert request.method == "GET"
@@ -220,12 +221,13 @@ def _image(key: int, sort_order: int, *, is_thumbnail: bool) -> dict[str, object
     }
 
 
-def test_pictures_have_one_order_whichever_call_brought_them() -> None:
+def test_pictures_have_one_order_whichever_call_brought_them(
+    rng: random.Random,
+) -> None:
     """As on a real store on 01-Jan-2027: the list and a product alone give the same
     pictures in another order, and a product then differed in each comparison."""
 
     async def run() -> None:
-        rng = random.Random(3)
         listed = [
             _image(7, 1, is_thumbnail=False),
             _image(6, 1, is_thumbnail=False),
@@ -287,7 +289,7 @@ def test_pictures_have_one_order_whichever_call_brought_them() -> None:
     asyncio.run(run())
 
 
-def test_unauthorized_throttled_and_unreadable_stores() -> None:
+def test_unauthorized_throttled_and_unreadable_stores(rng: random.Random) -> None:
     async def run() -> None:
         replies = iter(
             [
@@ -309,7 +311,7 @@ def test_unauthorized_throttled_and_unreadable_stores() -> None:
                     "test-token",
                     None,
                     NOW,
-                    random.Random(1),
+                    rng,
                 )
 
             assert isinstance(await page(), AccessRefused)
@@ -320,7 +322,9 @@ def test_unauthorized_throttled_and_unreadable_stores() -> None:
 
 
 @pytest.mark.parametrize("unit", ["LBS", "Ounces", "KGS", "Grams", "Tonnes"])
-def test_a_store_connects_with_each_weight_unit_it_can_be_set_to(unit: str) -> None:
+def test_a_store_connects_with_each_weight_unit_it_can_be_set_to(
+    unit: str, rng: random.Random
+) -> None:
     async def run() -> None:
         def answer(request: httpx2.Request) -> httpx2.Response:
             if request.url.path.endswith("/v2/store"):
@@ -335,7 +339,7 @@ def test_a_store_connects_with_each_weight_unit_it_can_be_set_to(unit: str) -> N
                 SHOP,
                 StaticProbeRequest("test-token"),
                 NOW,
-                random.Random(1),
+                rng,
             )
         assert isinstance(grant, AccessGranted), grant
 

@@ -8,6 +8,7 @@ they stand for pages that are not ours."""
 import ast
 import asyncio
 import pathlib
+import random
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -211,11 +212,12 @@ def _page_routes() -> set[str]:
 
 def test_every_page_has_one_h1_ordered_headings_unique_ids_and_named_controls(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     faults: list[str] = []
     opened: set[str] = set()
 
-    for page in asyncio.run(page_states(database_url)):
+    for page in asyncio.run(page_states(database_url, rng)):
         opened.add(page.route)
         for fault in structure_faults(page.html):
             faults.append(f"{page.route} ({page.state}): {fault}")

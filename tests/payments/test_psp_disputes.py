@@ -2,6 +2,7 @@
 real PSP reports, takes as an answer and settles."""
 
 import asyncio
+import random
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -165,7 +166,7 @@ async def _accept(
     ],
 )
 def test_the_notice_comes_before_after_or_without_the_debit(
-    database_url: str, debit: str, kinds: list[DisputeEventKind]
+    database_url: str, debit: str, kinds: list[DisputeEventKind], rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         # The fake counts a rupiah in hundredths, and we do not.
@@ -191,7 +192,7 @@ def test_the_notice_comes_before_after_or_without_the_debit(
             == "not_waiting"
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -204,7 +205,7 @@ def test_the_notice_comes_before_after_or_without_the_debit(
     ],
 )
 def test_the_psp_s_reason_is_ours_with_its_own_word_kept(
-    database_url: str, said: str, reason: DisputeReason
+    database_url: str, said: str, reason: DisputeReason, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
@@ -212,7 +213,7 @@ def test_the_psp_s_reason_is_ours_with_its_own_word_kept(
         event = (await _news(setup, dispute_id))[0]
         assert (event.reason, event.vendor_reason) == (reason, said)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -225,18 +226,22 @@ def test_the_psp_s_reason_is_ours_with_its_own_word_kept(
     ],
 )
 def test_a_decision_moves_the_money_and_a_later_round_turns_it_around(
-    database_url: str, outcomes: list[str], kinds: list[DisputeEventKind]
+    database_url: str,
+    outcomes: list[str],
+    kinds: list[DisputeEventKind],
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         dispute_id = await _disputed(setup, await captured(setup))
         await _bank(setup, dispute_id, *outcomes)
         assert await _kinds(setup, dispute_id) == [OPENED, TAKEN, *kinds]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_dispute_decided_before_its_debit_takes_money_only_if_lost(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
@@ -247,11 +252,12 @@ def test_a_dispute_decided_before_its_debit_takes_money_only_if_lost(
         assert await _kinds(setup, won) == [OPENED, WON]
         assert await _kinds(setup, lost) == [OPENED, LOST, TAKEN]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_inquiry_takes_no_money_until_it_becomes_a_dispute(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
@@ -283,10 +289,12 @@ def test_an_inquiry_takes_no_money_until_it_becomes_a_dispute(
         assert isinstance(again, ProviderDispute), again
         assert again.status == DisputeStatus.UNDER_REVIEW
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_disputes_together_ask_for_no_more_than_the_payment(database_url: str) -> None:
+def test_disputes_together_ask_for_no_more_than_the_payment(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await payment(setup)
         path = f"payments/{payment_id}/dispute"
@@ -308,7 +316,7 @@ def test_disputes_together_ask_for_no_more_than_the_payment(database_url: str) -
             == "amount_too_large"
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -322,7 +330,9 @@ class _Evidence:
     delivery_address: str | None
 
 
-def test_evidence_arrives_whole_once_and_is_final(database_url: str) -> None:
+def test_evidence_arrives_whole_once_and_is_final(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         dispute_id = await _disputed(setup, await captured(setup))
         answered = await _answer(setup, dispute_id)
@@ -355,10 +365,12 @@ def test_evidence_arrives_whole_once_and_is_final(database_url: str) -> None:
             )
         ]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_accepted_dispute_is_over_and_its_money_gone(database_url: str) -> None:
+def test_an_accepted_dispute_is_over_and_its_money_gone(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         dispute_id = await _disputed(setup, await captured(setup), debit="later")
         accepted = await _accept(setup, dispute_id)
@@ -376,10 +388,12 @@ def test_an_accepted_dispute_is_over_and_its_money_gone(database_url: str) -> No
             path = f"disputes/{dispute_id}/release"
             assert await _refused(setup, path, {"outcome": outcome}) == "not_waiting"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_no_answer_is_taken_from_the_deadline_on(database_url: str) -> None:
+def test_no_answer_is_taken_from_the_deadline_on(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         dispute_id = await _disputed(setup, await captured(setup))
         setup.clock[0] = (await _news(setup, dispute_id))[0].respond_by
@@ -389,7 +403,7 @@ def test_no_answer_is_taken_from_the_deadline_on(database_url: str) -> None:
         setup.clock[0] -= timedelta(microseconds=1)
         assert isinstance(await _answer(setup, dispute_id), ProviderDispute)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("operation", ["evidence", "accept"])
@@ -398,7 +412,11 @@ def test_no_answer_is_taken_from_the_deadline_on(database_url: str) -> None:
     "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE]
 )
 def test_an_answer_sent_again_after_a_lost_one_follows_the_guard(
-    database_url: str, guard: DuplicateGuard, fault: str, operation: str
+    database_url: str,
+    guard: DuplicateGuard,
+    fault: str,
+    operation: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
@@ -424,11 +442,14 @@ def test_an_answer_sent_again_after_a_lost_one_follows_the_guard(
                 assert isinstance(again, DisputeRefused), again
         assert await _kinds(setup, dispute_id) == done
 
-    asyncio.run(with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body))
+    asyncio.run(
+        with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body, rng)
+    )
 
 
 def test_no_refund_while_a_dispute_is_open_nor_of_what_one_took(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
@@ -450,12 +471,12 @@ def test_no_refund_while_a_dispute_is_open_nor_of_what_one_took(
             ProviderRefund,
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("mode", [StatusMode.PUSH_FAT, StatusMode.PUSH_THIN])
 def test_news_of_a_dispute_of_no_payment_of_ours_is_kept_once_for_a_person(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
@@ -470,7 +491,7 @@ def test_news_of_a_dispute_of_no_payment_of_ours_is_kept_once_for_a_person(
         assert await count_rows(setup.url, unmatched) == before + 4
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body, rng)
     )
 
 
@@ -511,6 +532,7 @@ async def _settled(setup: Setup) -> list[_Line]:
 
 def test_each_time_money_moved_is_settled_once_and_the_fee_is_kept(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup, sgd(90_000))
@@ -536,12 +558,12 @@ def test_each_time_money_moved_is_settled_once_and_the_fee_is_kept(
         )
         assert await _settled(setup) == [returned, taken_again, returned]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
 def test_a_line_of_a_dispute_of_no_payment_of_ours_is_kept_for_a_person(
-    database_url: str, mode: SettlementMode
+    database_url: str, mode: SettlementMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup, sgd(90_000))
@@ -566,5 +588,7 @@ def test_a_line_of_a_dispute_of_no_payment_of_ours_is_kept_for_a_person(
         assert await count_rows(setup.url, balanced) == 1
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, settlement_mode=mode), body)
+        with_setup(
+            database_url, replace(FAT_SALE_KEYED, settlement_mode=mode), body, rng
+        )
     )

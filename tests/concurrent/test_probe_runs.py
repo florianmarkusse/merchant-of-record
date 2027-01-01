@@ -144,10 +144,10 @@ def test_two_workers_finish_every_probe_once_in_any_order(
 
 
 def test_a_run_with_a_worker_paused_replays_the_same_steps_twice(
-    migrated_test_database: str,
+    migrated_test_database: str, rng: random.Random
 ) -> None:
     """Drawn turns, then the same picks twice, each run emptied before it."""
-    turns = random.Random(0)
+    turns = rng
     paused = 0
     for seed in range(10):
         picks: list[int] = []

@@ -2,6 +2,7 @@
 from the push to the row and the pages that show it."""
 
 import asyncio
+import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -45,7 +46,7 @@ from tests.shipments.support import (
     ],
 )
 def test_a_journey_ends_in_its_status_though_a_step_came_early(
-    database_url: str, prefix: str, status: TrackingStatus
+    database_url: str, prefix: str, status: TrackingStatus, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -67,7 +68,7 @@ def test_a_journey_ends_in_its_status_though_a_step_came_early(
     line1 = f"{prefix}{SG_ADDRESS['line1']}"
     asyncio.run(
         with_setup(
-            database_url, FAT_SALE_KEYED, body, buyer=SG_ADDRESS | {"line1": line1}
+            database_url, FAT_SALE_KEYED, body, rng, buyer=SG_ADDRESS | {"line1": line1}
         )
     )
 
@@ -124,6 +125,7 @@ async def _sent_milestones(setup: Setup) -> list[_SentMilestone]:
 
 def test_a_parcel_delivered_again_after_a_withdrawal_says_so_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -142,12 +144,14 @@ def test_a_parcel_delivered_again_after_a_withdrawal_says_so_again(
     line1 = f"WITHDRAW {SG_ADDRESS['line1']}"
     asyncio.run(
         with_setup(
-            database_url, FAT_SALE_KEYED, body, buyer=SG_ADDRESS | {"line1": line1}
+            database_url, FAT_SALE_KEYED, body, rng, buyer=SG_ADDRESS | {"line1": line1}
         )
     )
 
 
-def test_an_event_recorded_already_changes_nothing(database_url: str) -> None:
+def test_an_event_recorded_already_changes_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
@@ -173,10 +177,12 @@ def test_an_event_recorded_already_changes_nothing(database_url: str) -> None:
             _SentMilestone("shipment_picked_up", 1)
         ]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_two_events_applied_at_once_both_count(database_url: str) -> None:
+def test_two_events_applied_at_once_both_count(
+    database_url: str, rng: random.Random
+) -> None:
     """The later event is applied first and holds the lock; the earlier one
     waits, then sees it and leaves the status as it is."""
 
@@ -218,10 +224,12 @@ def test_two_events_applied_at_once_both_count(database_url: str) -> None:
             _SentMilestone("shipment_delivered", 1)
         ]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_staff_see_which_carrier_dates_its_events_ahead(database_url: str) -> None:
+def test_staff_see_which_carrier_dates_its_events_ahead(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -247,10 +255,12 @@ def test_staff_see_which_carrier_dates_its_events_ahead(database_url: str) -> No
             )
         assert kept, "the carrier's own date is stored as it gave it"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_the_return_window_follows_the_delivery_that_stands(database_url: str) -> None:
+def test_the_return_window_follows_the_delivery_that_stands(
+    database_url: str, rng: random.Random
+) -> None:
     """The second delivery is heard of before the withdrawal between them: the
     status never leaves `delivered`, yet the window runs from the second."""
 
@@ -293,4 +303,4 @@ def test_the_return_window_follows_the_delivery_that_stands(database_url: str) -
             after = await shipment_of_session(setup)
             assert after.return_window_ends_at == ends_at, event_id
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

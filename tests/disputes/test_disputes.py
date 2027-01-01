@@ -2,6 +2,7 @@
 PSP, and what we hold, book, refund and decide follows."""
 
 import asyncio
+import random
 from dataclasses import replace
 
 import msgspec
@@ -103,7 +104,7 @@ async def _held(setup: Setup) -> tuple[int, ...]:
 
 @pytest.mark.parametrize("mode", list(StatusMode))
 def test_a_dispute_is_heard_and_followed_in_every_wiring(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
@@ -136,11 +137,13 @@ def test_a_dispute_is_heard_and_followed_in_every_wiring(
         assert await count_rows(setup.url, events) == 4
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body, rng)
     )
 
 
-def test_news_said_again_newest_first_changes_nothing(database_url: str) -> None:
+def test_news_said_again_newest_first_changes_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
         theirs = await dispute(setup, paid, push=UNHEARD)
@@ -153,11 +156,12 @@ def test_news_said_again_newest_first_changes_nothing(database_url: str) -> None
             assert (await our_dispute(setup, theirs)).state == DisputeStatus.LOST
             assert await _held(setup) == (0, paid)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_inquiry_takes_nothing_and_leaves_room_for_a_refund(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
@@ -170,12 +174,12 @@ def test_an_inquiry_takes_nothing_and_leaves_room_for_a_refund(
         assert (await our_dispute(setup, theirs)).state == DisputeStatus.CLOSED
         assert await _held(setup) == (0, 0)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("wrong", ["currency", "payment", "amount"])
 def test_news_that_does_not_fit_its_payment_is_kept_for_a_person(
-    database_url: str, wrong: str
+    database_url: str, wrong: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
@@ -207,13 +211,15 @@ def test_news_that_does_not_fit_its_payment_is_kept_for_a_person(
         assert (await our_dispute(setup, theirs)).state == DisputeStatus.NEEDS_RESPONSE
         assert await _held(setup) == (paid, 0)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- a loss, and who bears it ---------------------------------------------------------
 
 
-def test_a_loss_is_ours_until_a_person_says_otherwise(database_url: str) -> None:
+def test_a_loss_is_ours_until_a_person_says_otherwise(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
         await start_reading(setup)
@@ -261,10 +267,12 @@ def test_a_loss_is_ours_until_a_person_says_otherwise(database_url: str) -> None
         assert await balance_of(setup, "merchant_payable") == owed
         assert await balance_of(setup, "psp_fee_variance") == fee
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_late_win_takes_the_loss_and_its_decision_back(database_url: str) -> None:
+def test_a_late_win_takes_the_loss_and_its_decision_back(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
         await start_reading(setup)
@@ -296,10 +304,12 @@ def test_a_late_win_takes_the_loss_and_its_decision_back(database_url: str) -> N
         assert isinstance(again_theirs, DisputeDecided), again_theirs
         assert await balance_of(setup, "merchant_payable") == owed + paid + FEE
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_the_conversion_fee_is_never_the_merchants(database_url: str) -> None:
+def test_the_conversion_fee_is_never_the_merchants(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
         await start_reading(setup)
@@ -330,6 +340,7 @@ def test_the_conversion_fee_is_never_the_merchants(database_url: str) -> None:
             database_url,
             FAT_SALE_KEYED,
             body,
+            rng,
             price=VND_PRICE,
             market=quote_market({"fees": CONVERTED}),
         )
@@ -341,7 +352,7 @@ def test_the_conversion_fee_is_never_the_merchants(database_url: str) -> None:
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
 def test_a_line_books_the_fee_once_its_money_moved(
-    database_url: str, mode: SettlementMode
+    database_url: str, mode: SettlementMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
@@ -365,12 +376,15 @@ def test_a_line_books_the_fee_once_its_money_moved(
         assert await count_rows(setup.url, unbalanced) == 0
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, settlement_mode=mode), body)
+        with_setup(
+            database_url, replace(FAT_SALE_KEYED, settlement_mode=mode), body, rng
+        )
     )
 
 
 def test_a_line_that_comes_first_asks_for_the_dispute_s_news(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
@@ -382,7 +396,7 @@ def test_a_line_that_comes_first_asks_for_the_dispute_s_news(
         assert await dispute_lines(setup) == [DisputeLine("dispute", "booked", None)]
         assert await _held(setup) == (paid, 0)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- refunds beside a dispute -------------------------------------------------------
@@ -390,6 +404,7 @@ def test_a_line_that_comes_first_asks_for_the_dispute_s_news(
 
 def test_nothing_is_refunded_while_one_is_open_nor_what_one_took(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
@@ -402,10 +417,12 @@ def test_nothing_is_refunded_while_one_is_open_nor_what_one_took(
         await bank(setup, theirs, "won")
         assert isinstance(await ask(setup, order_id, 1), RefundMade)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_refund_is_not_tried_again_while_one_is_open(database_url: str) -> None:
+def test_a_refund_is_not_tried_again_while_one_is_open(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         paid = await _paid(setup)
         order_id = await only_order(setup)
@@ -421,13 +438,13 @@ def test_a_refund_is_not_tried_again_while_one_is_open(database_url: str) -> Non
         assert isinstance(await again(setup, made.refund_id), TriedAgain)
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, refunds="pending"), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, refunds="pending"), body, rng)
     )
 
 
 @pytest.mark.parametrize(("outcome", "refunds"), [("won", 1), ("lost", 0)])
 def test_a_cancelled_order_is_refunded_once_its_dispute_is_won(
-    database_url: str, outcome: str, refunds: int
+    database_url: str, outcome: str, refunds: int, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -446,11 +463,12 @@ def test_a_cancelled_order_is_refunded_once_its_dispute_is_won(
         await bank(setup, theirs, "lost" if outcome == "won" else "won")
         assert await count_rows(setup.url, counted) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_return_that_came_back_meanwhile_is_refunded_after(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await asked(setup, sold)
@@ -463,11 +481,12 @@ def test_a_return_that_came_back_meanwhile_is_refunded_after(
         (refunded,) = await paid_back(setup)
         assert refunded.return_id == return_id
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_refund_beside_a_dispute_s_opening_waits_and_is_refused(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Pinned: both hold the attempt, so a refund asked while the dispute is being made
     sees it."""
@@ -489,4 +508,4 @@ def test_a_refund_beside_a_dispute_s_opening_waits_and_is_refused(
         await second_waits(setup.url, opens, refunds)
         assert answers == [NotRefundable("disputed")]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

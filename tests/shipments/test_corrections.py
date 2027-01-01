@@ -3,6 +3,7 @@ Corrections), through the staff page: what it shows first, what it writes, and
 what the carrier's next event does to it."""
 
 import asyncio
+import random
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -142,6 +143,7 @@ async def _event_id(setup: Setup, kind: ShipmentEventKind) -> CarrierEventId:
 
 def test_a_stated_delivery_opens_the_return_window_from_its_date(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -175,11 +177,12 @@ def test_a_stated_delivery_opens_the_return_window_from_its_date(
         )
         assert await _facts_of_people(setup) == ["shipment_delivered"]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_disregarded_delivery_is_withdrawn_and_the_next_one_counts(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -236,11 +239,12 @@ def test_a_disregarded_delivery_is_withdrawn_and_the_next_one_counts(
         assert await shipment_of_session(setup) == again
         assert await _milestones(setup) == reached
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_return_corrected_away_shows_the_delivery_again_and_is_polled(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """`returned` ends the polling for good, unless a person says it was wrong."""
 
@@ -300,11 +304,12 @@ def test_a_return_corrected_away_shows_the_delivery_again_and_is_polled(
         assert (await shipment_of_session(setup)).polling_state == PollingState.OVER
 
     buyer = SG_ADDRESS | {"line1": f"RETURN {SG_ADDRESS['line1']}"}
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, buyer=buyer))
 
 
 def test_a_stopped_parcel_stated_as_delivered_long_ago_is_polled_to_its_end(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The payout waits for `over`: left `stopped`, its money never came free."""
 
@@ -327,11 +332,12 @@ def test_a_stopped_parcel_stated_as_delivered_long_ago_is_polled_to_its_end(
         await drain(setup)
         assert (await shipment_of_session(setup)).polling_state == PollingState.OVER
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_correction_does_not_wait_for_a_step_that_holds_the_order(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """A step that changes both takes the order first, then the shipment, so one that
     holds the shipment may never wait for the order. It did: the correction updates its
@@ -358,11 +364,12 @@ def test_a_correction_does_not_wait_for_a_step_that_holds_the_order(
         assert corrected.tracking_status == TrackingStatus.DELIVERED
         assert corrected.polling_state == PollingState.POLLING
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_form_sent_twice_or_after_other_news_corrects_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -384,10 +391,12 @@ def test_a_form_sent_twice_or_after_other_news_corrects_nothing(
         rows = await count_rows(setup.url, "SELECT count(*) FROM shipment_correction")
         assert rows == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_what_cannot_be_corrected_is_refused_with_its_reason(database_url: str) -> None:
+def test_what_cannot_be_corrected_is_refused_with_its_reason(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -457,11 +466,12 @@ def test_what_cannot_be_corrected_is_refused_with_its_reason(database_url: str) 
         )
         assert "disregarded already" in again.headers["location"].replace("+", " ")
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_page_shows_each_event_with_the_bytes_it_came_from(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -490,11 +500,12 @@ def test_the_page_shows_each_event_with_the_bytes_it_came_from(
         )
         assert unknown.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_correction_made_as_another_is_waits_and_is_refused(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Both were shown the same shipment; the second waits on the lock and then
     sees that it is not as shown."""
@@ -540,4 +551,4 @@ def test_a_correction_made_as_another_is_waits_and_is_refused(
             after = await read_shipment(conn, shipment.id)
         assert after.tracking_status == TrackingStatus.DELIVERED
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

@@ -1,6 +1,7 @@
 """A checkout session from a cart, and paying it (docs/design-storefront.md §6): what
 its lines say, what is refused, and what a shop's changes at that moment do."""
 
+import random
 from dataclasses import replace
 
 import pytest
@@ -89,7 +90,9 @@ async def _uninstalls(conn: Connection, shops: Shops) -> None:
     )
 
 
-def test_a_session_from_a_cart_says_what_our_catalog_has(database_url: str) -> None:
+def test_a_session_from_a_cart_says_what_our_catalog_has(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         started = await check_out(
@@ -118,11 +121,12 @@ def test_a_session_from_a_cart_says_what_our_catalog_has(database_url: str) -> N
         assert second.customs.origin_country == "VN"
         assert second.customs.weight_g == 210
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_what_cannot_be_sold_is_named_line_by_line_and_starts_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT, SCARF)
@@ -147,11 +151,12 @@ def test_what_cannot_be_sold_is_named_line_by_line_and_starts_nothing(
             (TooFew(small, 1), NotSellable(medium, (Need.STOCK,)), Gone(scarf))
         )
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_an_empty_cart_and_one_too_heavy_for_every_box_start_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, None))
@@ -160,11 +165,12 @@ def test_an_empty_cart_and_one_too_heavy_for_every_box_start_nothing(
         heavy = await cart_with(shops, merchant_id, {S: 5})
         assert await check_out(shops, heavy) == TooHeavy(1050)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_paused_storefront_starts_no_checkout_and_open_ones_can_still_be_paid(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -176,11 +182,12 @@ def test_a_paused_storefront_starts_no_checkout_and_open_ones_can_still_be_paid(
         assert await check_out(shops, cart_id) == NotSelling()
         assert await _pay(shops, session_id) == "a checkout can be paid"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_checkout_of_a_shop_that_left_cannot_be_paid_also_once_it_is_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -195,12 +202,12 @@ def test_a_checkout_of_a_shop_that_left_cannot_be_paid_also_once_it_is_back(
         assert (await open_app(shops)).status_code == 200
         assert await _pay(shops, session_id) == closed
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("step", ["checkout", "pay"])
 def test_a_buyers_step_waits_for_a_shop_that_is_leaving_and_is_refused(
-    database_url: str, step: str
+    database_url: str, step: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -227,12 +234,12 @@ def test_a_buyers_step_waits_for_a_shop_that_is_leaving_and_is_refused(
         else:
             assert ended == [NotPayable("storefront_closed")]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("change", ["its category", "its shop's tax setting"])
 def test_what_bears_on_a_sale_waits_for_a_checkout_that_is_being_made(
-    database_url: str, change: str
+    database_url: str, change: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -254,7 +261,7 @@ def test_what_bears_on_a_sale_waits_for_a_checkout_that_is_being_made(
 
         await second_waits(shops.url, buys, changes)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- one good in several listings ----------------------------------------------------
@@ -262,6 +269,7 @@ def test_what_bears_on_a_sale_waits_for_a_checkout_that_is_being_made(
 
 def test_the_last_one_of_a_good_is_sold_once_whichever_listing_a_buyer_took(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(
@@ -289,11 +297,12 @@ def test_the_last_one_of_a_good_is_sold_once_whichever_listing_a_buyer_took(
             assert await pay_for(conn, first, now, rng) == "a checkout can be paid"
             assert await pay_for(conn, second, now, rng) == "no payment: sold out"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_good_is_not_sold_while_its_listings_have_different_codes(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(
@@ -313,4 +322,4 @@ def test_a_good_is_not_sold_while_its_listings_have_different_codes(
         assert isinstance(line, NotSellable)
         assert line.needs == (Need.CLASSIFICATION,)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

@@ -2,6 +2,7 @@
 them, and what a merchant enters there."""
 
 import asyncio
+import random
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -64,7 +65,9 @@ WEAVER = {
 }
 
 
-def _run(url: str, body: Callable[[Shops], Awaitable[None]]) -> None:
+def _run(
+    url: str, body: Callable[[Shops], Awaitable[None]], rng: random.Random
+) -> None:
     """In a shop that opened our app and whose one product we have read."""
 
     async def opened(shops: Shops) -> None:
@@ -77,7 +80,7 @@ def _run(url: str, body: Callable[[Shops], Awaitable[None]]) -> None:
         await work(shops)
         await body(shops)
 
-    asyncio.run(with_shops(url, "signed", opened))
+    asyncio.run(with_shops(url, "signed", opened, rng))
 
 
 async def _product_path(shops: Shops) -> str:
@@ -100,6 +103,7 @@ def _directive(answer: httpx2.Response, name: str) -> str:
 
 def test_only_the_shell_may_be_framed_and_it_holds_nothing_of_the_merchant(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         shell = await shops.wired.control.get(
@@ -119,19 +123,19 @@ def test_only_the_shell_may_be_framed_and_it_holds_nothing_of_the_merchant(
         assert _directive(page, "frame-ancestors") == "'none'"
         assert page.headers["cache-control"] == "no-store"
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize("query", ["", "?shop=", "?shop=a.example%20*", "?shop=%2A"])
 def test_an_address_that_names_no_shop_gives_no_page_to_frame(
-    database_url: str, query: str
+    database_url: str, query: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         shell = await shops.wired.control.get(f"http://mor/shops/{shops.app.id}{query}")
         assert shell.status_code == 400
         assert _directive(shell, "frame-ancestors") == "'none'"
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 def test_shopifys_admin_and_that_shop_alone_may_frame_us() -> None:
@@ -159,6 +163,7 @@ def test_shopifys_admin_and_that_shop_alone_may_frame_us() -> None:
 
 def test_a_request_without_a_session_in_force_is_refused_and_may_ask_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         old = await session_token(shops)
@@ -183,11 +188,12 @@ def test_a_request_without_a_session_in_force_is_refused_and_may_ask_again(
         assert opening.headers[retry.name] == retry.value
         assert await count_rows(shops.url, "SELECT count(*) FROM merchant_box") == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_shop_that_is_not_connected_is_told_to_open_the_app_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops, OTHER_SHOP)
@@ -207,11 +213,12 @@ def test_a_shop_that_is_not_connected_is_told_to_open_the_app_again(
             assert "Open the app again" in answer.text
         assert await count_rows(shops.url, "SELECT count(*) FROM merchant_box") == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_form_sent_as_the_shop_removes_our_app_is_saved_or_refused(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """It stops after each number of statements until the shop counts as uninstalled, or
     waits for it."""
@@ -258,12 +265,13 @@ def test_a_form_sent_as_the_shop_removes_our_app_is_saved_or_refused(
             seen.append(status)
             assert await count_rows(shops.url, boxes) == (1 if status == 303 else 0)
 
-        _run(database_url, body)
+        _run(database_url, body, rng)
     assert set(seen) == {303, 409}, seen
 
 
 def test_a_merchant_neither_sees_nor_changes_anothers_product(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         path = await _product_path(shops)
@@ -291,13 +299,15 @@ def test_a_merchant_neither_sees_nor_changes_anothers_product(
         page = await enter(shops, "defaults", {"maker": str(maker_id)}, OTHER_SHOP)
         assert "that maker is not there any more" in page
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 # --- what is entered -----------------------------------------------------------------
 
 
-def test_what_the_merchant_enters_is_no_longer_asked_of_it(database_url: str) -> None:
+def test_what_the_merchant_enters_is_no_longer_asked_of_it(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         before = (await fetch(shops, "products")).text
         assert "a box that takes it, who makes it" in before
@@ -317,10 +327,12 @@ def test_what_the_merchant_enters_is_no_longer_asked_of_it(database_url: str) ->
         assert actor == f"{SHOP}/person-1"
         assert defaults.maker_id == maker
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
-def test_a_box_is_changed_and_removed_by_its_name(database_url: str) -> None:
+def test_a_box_is_changed_and_removed_by_its_name(
+    database_url: str, rng: random.Random
+) -> None:
     async def in_force(shops: Shops) -> list[Box]:
         connection = await the_connection(shops)
         async with await connect(shops.url) as conn:
@@ -341,10 +353,12 @@ def test_a_box_is_changed_and_removed_by_its_name(database_url: str) -> None:
         assert refused.status_code == 422
         assert "20 boxes at most" in refused.text
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
-def test_a_form_without_a_value_goes_back_to_the_default(database_url: str) -> None:
+def test_a_form_without_a_value_goes_back_to_the_default(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         path = await _product_path(shops)
         await enter(shops, "defaults", {"origin": "TH"})
@@ -369,7 +383,7 @@ def test_a_form_without_a_value_goes_back_to_the_default(database_url: str) -> N
         assert defaults.origin_country == CountryCode("TH")
         assert defaults.type_weights == {}
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize(
@@ -393,7 +407,7 @@ def test_a_form_without_a_value_goes_back_to_the_default(database_url: str) -> N
     ],
 )
 def test_a_form_we_cannot_read_writes_nothing(
-    database_url: str, path: str, form: dict[str, str]
+    database_url: str, path: str, form: dict[str, str], rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         refused = await send(shops, path, form)
@@ -414,7 +428,7 @@ def test_a_form_we_cannot_read_writes_nothing(
             )
         assert written == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 # --- prices --------------------------------------------------------------------------
@@ -422,6 +436,7 @@ def test_a_form_we_cannot_read_writes_nothing(
 
 def test_every_page_asks_how_to_read_prices_with_tax_until_it_is_answered(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     asks = "How should we read your prices?"
 
@@ -461,11 +476,12 @@ def test_every_page_asks_how_to_read_prices_with_tax_until_it_is_answered(
         assert asks in late
         assert await answer_in_force(shops) is None
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_asking_for_a_price_abroad_needs_what_a_price_needs(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         path = await _product_path(shops)
@@ -480,7 +496,7 @@ def test_asking_for_a_price_abroad_needs_what_a_price_needs(
         asks = "SELECT count(*) FROM merchant_vendor_asks"
         assert await count_rows(shops.url, asks) == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 # --- in the shop ---------------------------------------------------------------------
@@ -488,6 +504,7 @@ def test_asking_for_a_price_abroad_needs_what_a_price_needs(
 
 def test_a_sku_given_twice_leads_to_each_product_in_the_shop(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, goods("p-2", "LIN-S"))
@@ -501,10 +518,12 @@ def test_a_sku_given_twice_leads_to_each_product_in_the_shop(
             assert there.status_code == 200
             assert "Linen shirt" in there.text
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
-def test_a_product_page_shows_the_stock_its_variants_share(database_url: str) -> None:
+def test_a_product_page_shows_the_stock_its_variants_share(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         mugs = replace(sharing(goods("p-3", "MUG-A", "MUG-B"), 7), title="Mugs")
         await put(shops, mugs)
@@ -534,11 +553,12 @@ def test_a_product_page_shows_the_stock_its_variants_share(database_url: str) ->
         numbers = (await fetch(shops, "quantities")).text
         assert "stock: 7, shared with 1" in numbers
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_the_fakes_admin_frames_our_shell_while_the_app_is_installed(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         admin = f"{shops.app.base_url}/{SHOP}/admin"
@@ -549,4 +569,4 @@ def test_the_fakes_admin_frames_our_shell_while_the_app_is_installed(
         await uninstall(shops)
         assert (await shops.wired.control.get(admin)).status_code == 409
 
-    _run(database_url, body)
+    _run(database_url, body, rng)

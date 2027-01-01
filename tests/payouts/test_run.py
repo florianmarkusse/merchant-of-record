@@ -1,6 +1,7 @@
 """The monthly payout run over real orders (docs/design-payouts.md §3 to §5): what it
 pays, holds back, carries over and waits for, and that a month is paid once."""
 
+import random
 from dataclasses import dataclass
 from datetime import timedelta
 from fractions import Fraction
@@ -60,6 +61,7 @@ async def _reserve(setup: Setup) -> list[int]:
 
 def test_a_payout_takes_the_released_order_once_and_holds_back_the_reserve(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await set_up(setup, sgd(1000), reserve_bps=1000)
@@ -97,10 +99,12 @@ def test_a_payout_takes_the_released_order_once_and_holds_back_the_reserve(
         assert (await runs(setup))[0].state == RunState.CARRIED_OVER
         assert await balance_of(setup, "merchant_payable") == -300
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_debt_beyond_the_reserve_stays_a_debt(database_url: str) -> None:
+def test_a_debt_beyond_the_reserve_stays_a_debt(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await set_up(setup, sgd(1000), reserve_bps=1000)
         await next_month(setup)
@@ -109,11 +113,12 @@ def test_a_debt_beyond_the_reserve_stays_a_debt(database_url: str) -> None:
         assert await _reserve(setup) == []
         assert await balance_of(setup, "merchant_payable") == 300
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_too_little_is_carried_over_three_months_then_paid_less_the_fee(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         await set_up(setup, sgd(PRICE + 1))
@@ -131,11 +136,12 @@ def test_too_little_is_carried_over_three_months_then_paid_less_the_fee(
         )
         assert await balance_of(setup, "transfer_fee_collected") == -100
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_payout_in_another_currency_waits_for_a_young_rate(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         await set_up(setup, IN_VND, reserve_bps=500)
@@ -165,11 +171,12 @@ def test_a_payout_in_another_currency_waits_for_a_young_rate(
         assert in_transit == -expected
         assert await _reserve(setup) == [250]
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_month_is_stopped_without_terms_or_our_approval_and_the_next_still_comes(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         await set_up(setup, sgd(1000), reserve_bps=None)
@@ -191,10 +198,12 @@ def test_a_month_is_stopped_without_terms_or_our_approval_and_the_next_still_com
             )
         assert (await next_month(setup)).paid_minor == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_two_runs_of_one_month_at_once_pay_it_once(database_url: str) -> None:
+def test_two_runs_of_one_month_at_once_pay_it_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         await set_up(setup, sgd(1000))
         month = next_first(setup.clock[0]).date()
@@ -211,7 +220,7 @@ def test_two_runs_of_one_month_at_once_pay_it_once(database_url: str) -> None:
         # The first month's, which nobody delivered here, and one for the month after.
         assert await count_rows(setup.url, due) == 2
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -238,6 +247,7 @@ async def _post(setup: Setup, form: str, data: dict[str, str]) -> str:
 
 def test_staff_set_the_reserve_and_the_account_each_once_per_page_shown(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -298,4 +308,4 @@ def test_staff_set_the_reserve_and_the_account_each_once_per_page_shown(
             )
         assert chains == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)

@@ -4,6 +4,7 @@ credit note, staff try one again, and the sandbox page ends one at the PSP. Ever
 merchant, buyer and address here is made up."""
 
 import asyncio
+import random
 from dataclasses import dataclass, replace
 
 import httpx2
@@ -70,6 +71,7 @@ async def _ask(
 
 def test_a_merchant_refunds_units_once_per_key_and_reads_what_became_of_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -109,7 +111,7 @@ def test_a_merchant_refunds_units_once_per_key_and_reads_what_became_of_it(
         given = refund["amount"]["amount_minor"] + rest.json()["amount"]["amount_minor"]
         assert given == attempt.amount.amount_minor
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -122,6 +124,7 @@ class _Refused:
 
 def test_a_refund_refused_writes_nothing_and_leaves_its_key_free(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -176,11 +179,12 @@ def test_a_refund_refused_writes_nothing_and_leaves_its_key_free(
         assert keyless.json()["error"]["code"] == "idempotency_key_missing"
         assert (await _ask(setup, auth, _body(order_id, 1), "k-1")).status_code == 201
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_part_is_refused_where_the_psp_gives_back_only_the_whole(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -191,11 +195,12 @@ def test_a_part_is_refused_where_the_psp_gives_back_only_the_whole(
         assert (await _ask(setup, auth, _body(order_id, 2), "k-1")).status_code == 201
 
     whole_only = replace(FAT_SALE_KEYED, partial_refunds=False)
-    asyncio.run(with_setup(database_url, whole_only, body))
+    asyncio.run(with_setup(database_url, whole_only, body, rng))
 
 
 def test_another_merchants_order_and_refund_do_not_exist_for_you(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -212,7 +217,7 @@ def test_another_merchants_order_and_refund_do_not_exist_for_you(
         nonsense = await setup.wired.control.get(f"{REFUNDS}/ref_1", headers=stranger)
         assert nonsense.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the buyer's pages ------------------------------------------------------------
@@ -220,6 +225,7 @@ def test_another_merchants_order_and_refund_do_not_exist_for_you(
 
 def test_the_buyer_reads_where_the_refund_stands_and_its_credit_note(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -270,7 +276,7 @@ def test_the_buyer_reads_where_the_refund_stands_and_its_credit_note(
             assert missing.status_code == 404
             assert missing.headers["referrer-policy"] == "no-referrer"
 
-    asyncio.run(with_setup(database_url, PENDING, body))
+    asyncio.run(with_setup(database_url, PENDING, body, rng))
 
 
 # --- the staff pages --------------------------------------------------------------
@@ -278,6 +284,7 @@ def test_the_buyer_reads_where_the_refund_stands_and_its_credit_note(
 
 def test_staff_see_what_waits_first_and_try_a_lost_refund_again_once(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         api = setup.wired.control
@@ -329,11 +336,12 @@ def test_staff_see_what_waits_first_and_try_a_lost_refund_again_once(
             )
             assert gone.status_code == 404
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
 def test_staff_see_a_second_capture_s_refund_without_an_order(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -350,7 +358,7 @@ def test_staff_see_a_second_capture_s_refund_without_an_order(
         page = words((await setup.wired.control.get(f"{STAFF}/ref_{hex_id}")).text)
         assert "The whole payment, which made no order." in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the sandbox page -------------------------------------------------------------
@@ -358,6 +366,7 @@ def test_staff_see_a_second_capture_s_refund_without_an_order(
 
 def test_the_sandbox_page_ends_a_refund_as_the_buyers_bank_would(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         api = setup.wired.control
@@ -389,4 +398,4 @@ def test_the_sandbox_page_ends_a_refund_as_the_buyers_bank_would(
             await drain(setup)
             assert (await tries_seen(setup))[0].state == state
 
-    asyncio.run(with_setup(database_url, PENDING, body))
+    asyncio.run(with_setup(database_url, PENDING, body, rng))

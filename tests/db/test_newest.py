@@ -246,6 +246,7 @@ def test_the_price_held_is_the_last_one_asked_whatever_its_id(
 
 def test_a_session_ends_its_payment_by_the_last_attempt_whatever_its_id(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The second attempt's id sorts before the first's, and the first one's
     end is met again: the payment open now goes on."""
@@ -290,7 +291,7 @@ def test_a_session_ends_its_payment_by_the_last_attempt_whatever_its_id(
             FIRST_ID,
         ]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_of_two_codes_set_at_once_the_second_is_in_force(

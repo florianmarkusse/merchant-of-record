@@ -60,8 +60,9 @@ class Desk:
     account_id: CarrierAccountId
 
 
-async def with_desk(url: str, body: Callable[[Desk], Awaitable[None]]) -> None:
-    rng = random.Random(1)
+async def with_desk(
+    url: str, body: Callable[[Desk], Awaitable[None]], rng: random.Random
+) -> None:
     clock = [NOW]
     wired = wire(url, lambda: clock[0], lambda: rng)
     async with wired.http, wired.control:

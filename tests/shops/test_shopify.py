@@ -159,12 +159,14 @@ def test_a_session_someone_else_signed_is_refused() -> None:
     assert isinstance(shopify.read_session(APP, "no.token", NOW), SessionRefused)
 
 
-def _ask_access(answer: Answer) -> AccessResult:
-    signed = shopify.sign_request(APP, SHOP, NOW, random.Random(1))
+def _ask_access(answer: Answer, rng: random.Random) -> AccessResult:
+    signed = shopify.sign_request(APP, SHOP, NOW, rng)
     return _call(answer, lambda http: shopify.ask_access(http, APP, SHOP, signed))
 
 
-def test_a_token_is_asked_for_with_our_own_signature_and_no_secret() -> None:
+def test_a_token_is_asked_for_with_our_own_signature_and_no_secret(
+    rng: random.Random,
+) -> None:
     asked: list[httpx2.Request] = []
 
     def answer(request: httpx2.Request) -> httpx2.Response:
@@ -174,7 +176,7 @@ def test_a_token_is_asked_for_with_our_own_signature_and_no_secret() -> None:
     granted = AccessGranted(
         token="t-1", lasts=timedelta(seconds=3599), refresh_token=None
     )
-    assert _ask_access(answer) == granted
+    assert _ask_access(answer, rng) == granted
     url = f"https://{SHOP}/admin/oauth/access_token"
     assert (asked[0].method, str(asked[0].url)) == ("POST", url)
     form = parse_qs(asked[0].content.decode())
@@ -199,20 +201,23 @@ def test_a_token_is_asked_for_with_our_own_signature_and_no_secret() -> None:
 
 
 @pytest.mark.parametrize("status", [400, 401, 403])
-def test_only_a_shop_without_our_app_refuses_a_token(status: int) -> None:
+def test_only_a_shop_without_our_app_refuses_a_token(
+    status: int, rng: random.Random
+) -> None:
     """A wrong key of ours must not disconnect every shop."""
 
     def answers(error: str) -> Answer:
         return lambda _: httpx2.Response(status, json={"error": error})
 
-    assert isinstance(_ask_access(answers("app_not_installed")), AccessRefused)
-    assert isinstance(_ask_access(answers("invalid_client")), UndecodableBody)
+    assert isinstance(_ask_access(answers("app_not_installed"), rng), AccessRefused)
+    assert isinstance(_ask_access(answers("invalid_client"), rng), UndecodableBody)
     assert isinstance(
-        _ask_access(lambda _: httpx2.Response(status, text="<html>")), UndecodableBody
+        _ask_access(lambda _: httpx2.Response(status, text="<html>"), rng),
+        UndecodableBody,
     )
 
 
-def test_a_shop_that_removed_our_app_is_told_apart() -> None:
+def test_a_shop_that_removed_our_app_is_told_apart(rng: random.Random) -> None:
     """As a real store answers (seen 27-Dec-2026): in HTML unless JSON is asked for."""
 
     def answers(request: httpx2.Request) -> httpx2.Response:
@@ -221,7 +226,7 @@ def test_a_shop_that_removed_our_app_is_told_apart() -> None:
             return httpx2.Response(400, html=page)
         return httpx2.Response(400, json={"error": "app_not_installed"})
 
-    assert isinstance(_ask_access(answers), AccessRefused)
+    assert isinstance(_ask_access(answers, rng), AccessRefused)
 
 
 CUSTOM_APP = ShopApp(

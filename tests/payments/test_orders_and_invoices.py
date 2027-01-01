@@ -5,6 +5,7 @@ and the API's answer out. Every merchant, buyer and address here is made
 up."""
 
 import asyncio
+import random
 import uuid
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -60,6 +61,7 @@ class _InvoiceTotals:
 
 def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -118,11 +120,12 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         paid_minor = attempt.amount.amount_minor
         assert totals == _InvoiceTotals(total_minor=paid_minor, lines_minor=paid_minor)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -168,11 +171,12 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
         assert numbers == ["INV-2043-000001", "INV-2043-000002"]
         assert next_number == 3
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_checkout_link_leads_to_the_order_page_only_while_the_session_lives(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -191,11 +195,12 @@ def test_the_checkout_link_leads_to_the_order_page_only_while_the_session_lives(
         kept = await setup.wired.control.get(await order_url(setup))
         assert kept.status_code == 200
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_merchant_page_sends_the_paid_buyer_to_return_url_with_the_session_id(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         # Not yet paid: the checkout page as usual.
@@ -213,12 +218,15 @@ def test_merchant_page_sends_the_paid_buyer_to_return_url_with_the_session_id(
             database_url,
             FAT_SALE_KEYED,
             body,
+            rng,
             after_payment=AfterPayment.MERCHANT_PAGE,
         )
     )
 
 
-def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> None:
+def test_a_merchant_without_approved_kyb_takes_no_payment(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         for state in (KybState.PENDING, KybState.SUSPENDED):
             async with await connect(setup.url) as conn, transaction(conn):
@@ -257,11 +265,12 @@ def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> 
         states = changes
         assert states == ["approved", "pending", "suspended"]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         auth = await merchant_auth(setup)
@@ -306,11 +315,12 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
         assert unknown.status_code == 404
         assert (await api.get(f"http://mor/v1/orders/{order_id}")).status_code == 401
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         auth = await merchant_auth(setup)
@@ -354,17 +364,19 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
             )
             assert actor_kind == ActorKind.MERCHANT_API_KEY.value
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_unknown_order_link_is_not_found(database_url: str) -> None:
+def test_an_unknown_order_link_is_not_found(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         for path in ("", "/events", "/invoice", "/invoice.pdf"):
             answer = await setup.wired.control.get(f"http://mor/o/no-such{path}")
             assert answer.status_code == 404
             assert answer.headers["referrer-policy"] == "no-referrer"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 class _CrashBeforeCommit(Exception):
@@ -373,6 +385,7 @@ class _CrashBeforeCommit(Exception):
 
 def test_a_crash_while_issuing_gives_the_invoice_number_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -406,4 +419,4 @@ def test_a_crash_while_issuing_gives_the_invoice_number_back(
             )
             assert number_text == "INV-2043-000001"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

@@ -2,6 +2,7 @@
 our app in its shop, and staff as they approve it (docs/design-storefront.md §6, §8)."""
 
 import asyncio
+import random
 from dataclasses import dataclass
 
 import httpx2
@@ -88,6 +89,7 @@ async def _post_staff(
 
 def test_a_merchant_names_its_storefront_until_we_approve_it_once(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -103,7 +105,7 @@ def test_a_merchant_names_its_storefront_until_we_approve_it_once(
             assert "only we can change it" in said, state
             assert (await _now(shops, merchant_id)).seller.display_name == "Linen House"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize(
@@ -120,7 +122,7 @@ def test_a_merchant_names_its_storefront_until_we_approve_it_once(
     ],
 )
 def test_a_setting_we_cannot_read_is_refused(
-    database_url: str, path: str, form: dict[str, str]
+    database_url: str, path: str, form: dict[str, str], rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -128,11 +130,12 @@ def test_a_setting_we_cannot_read_is_refused(
         assert (await send(shops, f"storefront/{path}", form)).status_code == 422
         assert await _now(shops, merchant_id) == before
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_merchant_sets_and_clears_its_email_and_the_marketplace(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -148,11 +151,12 @@ def test_a_merchant_sets_and_clears_its_email_and_the_marketplace(
         seller, where = now.seller, now.where
         assert (seller.support_email, where.marketplace_listed) == (None, False)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_merchant_takes_its_storefront_live_once_approved_and_pauses_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -173,11 +177,12 @@ def test_a_merchant_takes_its_storefront_live_once_approved_and_pauses_it(
         assert "Your storefront is paused" in said
         assert (await _now(shops, merchant_id)).where.state == StorefrontState.PAUSED
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_in_prod_the_page_says_that_no_storefront_goes_live_yet(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -206,11 +211,12 @@ def test_in_prod_the_page_says_that_no_storefront_goes_live_yet(
             assert "Your storefront is not live" in moved.text
         assert (await _now(shops, merchant_id)).where.state == StorefrontState.PREVIEW
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_the_links_to_share_lead_to_the_storefront_and_what_it_sells(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -232,9 +238,9 @@ def test_the_links_to_share_lead_to_the_storefront_and_what_it_sells(
                 led = await visitor.get(path, follow_redirects=True)
                 assert led.status_code == 200, path
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
     asyncio.run(empty_tables(database_url))
-    run_shops(database_url, live)
+    run_shops(database_url, live, rng)
 
 
 # --- staff ---------------------------------------------------------------------------
@@ -242,6 +248,7 @@ def test_the_links_to_share_lead_to_the_storefront_and_what_it_sells(
 
 def test_staff_approve_a_merchant_under_the_names_and_address_they_give(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -268,11 +275,12 @@ def test_staff_approve_a_merchant_under_the_names_and_address_they_give(
         changes = "SELECT count(*) FROM merchant_kyb_change"
         assert await count_rows(shops.url, changes) == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_merchant_that_renamed_itself_since_is_not_approved_by_that_page(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -284,12 +292,12 @@ def test_a_merchant_that_renamed_itself_since_is_not_approved_by_that_page(
         assert 'value="A Famous Brand"' in refused.text
         assert (await _now(shops, merchant_id)).seller.kyb_state == KybState.PENDING
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("typed", ["checkout", "linen house", "taken", "Example"])
 def test_an_address_kept_or_taken_is_refused_and_nothing_is_saved(
-    database_url: str, typed: str
+    database_url: str, typed: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -306,11 +314,12 @@ def test_an_address_kept_or_taken_is_refused_and_nothing_is_saved(
         assert f'value="{typed}"' in refused.text, "what was typed stays"
         assert await _now(shops, merchant_id) == before
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_staff_pages_refuse_another_site_and_an_unknown_merchant(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -322,7 +331,7 @@ def test_staff_pages_refuse_another_site_and_an_unknown_merchant(
         nobody = MerchantId((await _now(shops, merchant_id)).where.id)
         assert (await _post_staff(shops, nobody, form)).status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- at once -------------------------------------------------------------------------
@@ -338,6 +347,7 @@ async def _new_merchant(conn: Connection, shops: Shops, name: str) -> MerchantId
 
 def test_an_approval_waits_for_a_merchant_that_is_renaming_itself(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
@@ -363,11 +373,12 @@ def test_an_approval_waits_for_a_merchant_that_is_renaming_itself(
         await second_waits(shops.url, first, second)
         assert ended == [ChangedSince()]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_new_shop_looking_for_an_address_never_deadlocks_with_a_change_of_one(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """One leaves `linen` for `linen-2` as another of its name takes the first free."""
     slugs: set[StorefrontSlug] = set()
@@ -415,5 +426,5 @@ def test_a_new_shop_looking_for_an_address_never_deadlocks_with_a_change_of_one(
         async def body(shops: Shops, stop: int = stop) -> None:
             await at_once(shops, stop)
 
-        run_shops(database_url, body)
+        run_shops(database_url, body, rng)
     assert len(slugs) > 1, slugs

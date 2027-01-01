@@ -142,10 +142,10 @@ async def with_shops(
     url: str,
     flavour: Flavour,
     body: Callable[[Shops], Awaitable[None]],
+    rng: random.Random,
     copies: OrderCopies | None = None,
 ) -> None:
     """Our app is registered at the platform; no shop has it yet."""
-    rng = random.Random(1)
     clock = [NOW]
     wired = wire(url, lambda: clock[0], lambda: rng)
     async with wired.http, wired.control:
@@ -155,9 +155,10 @@ async def with_shops(
 def run_shops(
     database_url: str,
     body: Callable[[Shops], Awaitable[None]],
+    rng: random.Random,
     copies: OrderCopies | None = None,
 ) -> None:
-    asyncio.run(with_shops(database_url, "signed", body, copies))
+    asyncio.run(with_shops(database_url, "signed", body, rng, copies))
 
 
 async def register_app(

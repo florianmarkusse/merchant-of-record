@@ -1,5 +1,6 @@
 """A storefront looks as its merchant's shop does (docs/design-storefront.md §6)."""
 
+import random
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -56,7 +57,9 @@ async def _look(shops: Shops, merchant_id: MerchantId) -> ShopBrand:
         return await brand_of(conn, merchant_id)
 
 
-def test_a_storefront_shows_the_shops_logo_and_color(database_url: str) -> None:
+def test_a_storefront_shows_the_shops_logo_and_color(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
         await set_brand(shops, ShopBrand(LOGO, BrandColor("#1D5FD1")))
@@ -76,10 +79,12 @@ def test_a_storefront_shows_the_shops_logo_and_color(database_url: str) -> None:
             for wrong in ("red", "1d5fd1;", "12345"):
                 assert (await visitor.get(f"/brand/{wrong}.css")).status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_without_a_brand_the_name_stands_as_text(database_url: str) -> None:
+def test_without_a_brand_the_name_stands_as_text(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await load_a_market(shops)
         merchant_id = await live_shop(shops, SHIRT)
@@ -90,11 +95,12 @@ def test_without_a_brand_the_name_stands_as_text(database_url: str) -> None:
         assert 'class="name">Linen &amp; Co</a>' in page
         assert "/brand/" not in page
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_changed_brand_is_read_the_next_night_or_when_a_person_asks(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops, SHIRT)
@@ -106,10 +112,12 @@ def test_a_changed_brand_is_read_the_next_night_or_when_a_person_asks(
         await compare_now(shops)
         assert await _look(shops, merchant_id) == ShopBrand(None, BLUE)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_failed_read_of_the_brand_holds_up_no_product(database_url: str) -> None:
+def test_a_failed_read_of_the_brand_holds_up_no_product(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
         await set_brand(shops, ShopBrand(LOGO, None))
@@ -121,12 +129,12 @@ def test_a_failed_read_of_the_brand_holds_up_no_product(database_url: str) -> No
         await work_after(shops, timedelta(minutes=10))
         assert await _look(shops, merchant_id) == ShopBrand(LOGO, None)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("redacted", [False, True])
 def test_a_shop_that_left_lends_its_brand_no_more_and_it_goes_with_its_data(
-    database_url: str, redacted: bool
+    database_url: str, redacted: bool, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -146,10 +154,12 @@ def test_a_shop_that_left_lends_its_brand_no_more_and_it_goes_with_its_data(
             )
         assert kept != redacted
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_of_two_shops_the_first_gives_the_whole_look(database_url: str) -> None:
+def test_of_two_shops_the_first_gives_the_whole_look(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await new_merchant(shops)
         for shop in (SHOP, OTHER):
@@ -167,7 +177,7 @@ def test_of_two_shops_the_first_gives_the_whole_look(database_url: str) -> None:
         await work(shops)
         assert await _look(shops, merchant_id) == ShopBrand(LOGO, BrandColor("#ffcc00"))
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @dataclass(frozen=True)
@@ -205,6 +215,7 @@ async def _answered(shops: Shops, asked: _Asked, brand: ShopBrand) -> StepResult
 
 def test_an_answer_after_the_shop_was_deleted_brings_nothing_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops, SHIRT)
@@ -216,11 +227,12 @@ def test_an_answer_after_the_shop_was_deleted_brings_nothing_back(
         assert late == Done(Stale())
         assert await _look(shops, merchant_id) == NO_BRAND
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_an_older_comparisons_answer_does_not_replace_a_newer_ones(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops, SHIRT)
@@ -231,4 +243,4 @@ def test_an_older_comparisons_answer_does_not_replace_a_newer_ones(
         assert late == Done(Stale())
         assert await _look(shops, merchant_id) == ShopBrand(LOGO, BLUE)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

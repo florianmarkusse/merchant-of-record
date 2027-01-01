@@ -3,6 +3,7 @@ API and the sandbox's buttons, on a real database against the fake PSP. Every me
 buyer and address here is made up."""
 
 import asyncio
+import random
 import re
 from typing import Any
 
@@ -96,6 +97,7 @@ def _path(sent: httpx2.Response) -> str:
 
 def test_evidence_is_drafted_from_what_we_know_and_sent_as_changed(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await made_refund(setup, sold.order_id, 1)
@@ -131,11 +133,12 @@ def test_evidence_is_drafted_from_what_we_know_and_sent_as_changed(
         assert "the buyer's bank decides" in shown
         assert await count_rows(setup.url, ANSWERS) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_dispute_is_accepted_only_by_who_says_they_are_sure(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
@@ -148,7 +151,7 @@ def test_a_dispute_is_accepted_only_by_who_says_they_are_sure(
         await drain(setup)
         assert (await our_dispute(setup, theirs)).state == DisputeStatus.ACCEPTED
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -161,7 +164,7 @@ def test_a_dispute_is_accepted_only_by_who_says_they_are_sure(
     ],
 )
 def test_a_form_we_cannot_read_sends_nothing(
-    database_url: str, form: dict[str, str]
+    database_url: str, form: dict[str, str], rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
@@ -169,10 +172,12 @@ def test_a_form_we_cannot_read_sends_nothing(
         assert sent.status_code == 400
         assert await count_rows(setup.url, ANSWERS) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_who_bears_a_loss_is_decided_on_its_page(database_url: str) -> None:
+def test_who_bears_a_loss_is_decided_on_its_page(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await start_reading(setup)
         await paid_order(setup)
@@ -201,10 +206,12 @@ def test_who_bears_a_loss_is_decided_on_its_page(database_url: str) -> None:
         assert "decided: we bear it" in await _said(setup, url, again)
         assert "ours until a person" not in words(await _get(setup, LIST))
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_the_list_shows_what_to_answer_by_its_deadline(database_url: str) -> None:
+def test_the_list_shows_what_to_answer_by_its_deadline(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         assert "No disputes yet." in await _get(setup, LIST)
         theirs = await _disputed(setup)
@@ -214,11 +221,12 @@ def test_the_list_shows_what_to_answer_by_its_deadline(database_url: str) -> Non
         page = words(await _get(setup, await _address(setup, theirs)))
         assert "The time to answer is over." in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_cancelled_order_a_lost_dispute_left_no_room_for_is_listed(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -237,10 +245,12 @@ def test_a_cancelled_order_a_lost_dispute_left_no_room_for_is_listed(
         await bank(setup, theirs, "won")
         assert heading not in await _get(setup, LIST)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_return_a_lost_dispute_left_no_room_for_is_listed(database_url: str) -> None:
+def test_a_return_a_lost_dispute_left_no_room_for_is_listed(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         theirs = await _dispute_it(setup)
         name = str(return_public_id(await asked(setup, sold)))
@@ -250,10 +260,12 @@ def test_a_return_a_lost_dispute_left_no_room_for_is_listed(database_url: str) -
         await bank(setup, theirs, "won")
         assert name not in await _get(setup, LIST)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_settled_line_the_psp_never_told_of_is_listed(database_url: str) -> None:
+def test_a_settled_line_the_psp_never_told_of_is_listed(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await start_reading(setup)
         await paid_order(setup)
@@ -273,7 +285,7 @@ def test_a_settled_line_the_psp_never_told_of_is_listed(database_url: str) -> No
         shown = words(await _get(setup, LIST))
         assert heading in shown and str(theirs) in shown
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the merchant's API -------------------------------------------------------------
@@ -296,6 +308,7 @@ async def _dispute_url(setup: Setup, theirs: PspDisputeId) -> str:
 
 def test_a_merchant_reads_its_disputes_and_tells_us_what_it_knows(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
@@ -330,10 +343,12 @@ def test_a_merchant_reads_its_disputes_and_tells_us_what_it_knows(
         assert lost.json()["decision"] == decision
         assert "for us only" not in lost.text
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_nothing_is_told_once_we_answered(database_url: str) -> None:
+def test_nothing_is_told_once_we_answered(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         mine = await merchant_auth(setup)
@@ -356,10 +371,12 @@ def test_nothing_is_told_once_we_answered(database_url: str) -> None:
         assert over.json()["error"]["code"] == "dispute_over"
         assert await count_rows(setup.url, STATEMENTS) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_nothing_is_told_after_the_deadline(database_url: str) -> None:
+def test_nothing_is_told_after_the_deadline(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         setup.clock[0] = (await our_dispute(setup, theirs)).respond_by
@@ -371,10 +388,12 @@ def test_nothing_is_told_after_the_deadline(database_url: str) -> None:
         )
         assert late.json()["error"]["code"] == "answer_time_over"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_another_merchant_finds_no_dispute(database_url: str) -> None:
+def test_another_merchant_finds_no_dispute(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         url = await _dispute_url(setup, theirs)
@@ -385,10 +404,12 @@ def test_another_merchant_finds_no_dispute(database_url: str) -> None:
         assert listed.json() == {"object": "list", "data": [], "has_more": False}
         assert (await setup.wired.control.get(url)).status_code == 401
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_the_list_of_disputes_is_filtered_and_paged(database_url: str) -> None:
+def test_the_list_of_disputes_is_filtered_and_paged(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await paid_order(setup)
         await drain(setup)
@@ -419,13 +440,15 @@ def test_the_list_of_disputes_is_filtered_and_paged(database_url: str) -> None:
             )
             assert refused.status_code == 400, query
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the sandbox --------------------------------------------------------------------
 
 
-def test_the_sandbox_plays_the_buyers_bank(database_url: str) -> None:
+def test_the_sandbox_plays_the_buyers_bank(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await paid_order(setup)
         await drain(setup)
@@ -451,4 +474,4 @@ def test_the_sandbox_plays_the_buyers_bank(database_url: str) -> None:
             count = f"SELECT count(*) FROM dispute WHERE state = '{state.value}'"
             assert await count_rows(setup.url, count) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

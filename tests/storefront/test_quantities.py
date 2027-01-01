@@ -1,6 +1,7 @@
 """How many a storefront sells, and what a payment takes of it
 (docs/design-storefront.md §7)."""
 
+import random
 import uuid
 from dataclasses import replace
 from datetime import timedelta
@@ -82,7 +83,7 @@ async def _say(shops: Shops, sku: MerchantSku | None, quantity: int | None) -> N
 
 @pytest.mark.parametrize("by", ["stock", "a number", "pool"])
 def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
-    database_url: str, by: str
+    database_url: str, by: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         shirt = sharing(SHIRT, 1) if by == "pool" else with_stock(SHIRT, 1)
@@ -109,12 +110,12 @@ def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
         assert ended[1] == NotPayable("sold_out")
         assert await left(shops, S) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("outcome", ["declined", "expired"])
 def test_a_payment_that_fails_gives_back_what_it_took(
-    database_url: str, outcome: str
+    database_url: str, outcome: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
@@ -127,11 +128,12 @@ def test_a_payment_that_fails_gives_back_what_it_took(
         await psp_says(shops, "paid")
         assert await _pay(shops, first) == SOLD_OUT
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_payment_its_buyer_left_open_gives_back_what_it_took_after_half_an_hour(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
@@ -144,11 +146,12 @@ def test_a_payment_its_buyer_left_open_gives_back_what_it_took_after_half_an_hou
         assert await left(shops, S) == 1
         assert await _pay(shops, await quoted_checkout(shops, merchant_id)) == CAN
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_sold_out_checkout_says_so_and_leads_back_to_the_cart(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
@@ -168,11 +171,12 @@ def test_a_sold_out_checkout_says_so_and_leads_back_to_the_cart(
         assert "enough left of something in this order" in shown.text
         assert f'href="{CART_URL}"' in shown.text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_what_our_buyers_took_of_the_stock_is_no_more_offered(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -186,11 +190,12 @@ def test_what_our_buyers_took_of_the_stock_is_no_more_offered(
         refused = LinesRefused((NotSellable(small, (Need.STOCK,)),))
         assert await check_out(shops, one) == refused
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_number_holds_whatever_the_shops_stock_says_until_it_is_taken_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 0))
@@ -206,10 +211,12 @@ def test_a_number_holds_whatever_the_shops_stock_says_until_it_is_taken_back(
         await _say(shops, S, None)
         assert await left(shops, S) == 7
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_variants_own_number_goes_before_its_shops(database_url: str) -> None:
+def test_a_variants_own_number_goes_before_its_shops(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         await _say(shops, None, 3)
@@ -221,11 +228,12 @@ def test_a_variants_own_number_goes_before_its_shops(database_url: str) -> None:
         await _say(shops, S, None)
         assert await left(shops, S) == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_number_is_refused_once_a_buyer_took_some_since_it_was_shown(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -262,12 +270,12 @@ def test_a_number_is_refused_once_a_buyer_took_some_since_it_was_shown(
             await work(shops)
             assert await send(small, of_small) == NoSuchVariant()
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("payment_first", [True, False])
 def test_a_number_and_a_payment_wait_for_each_other(
-    database_url: str, *, payment_first: bool
+    database_url: str, *, payment_first: bool, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -302,11 +310,12 @@ def test_a_number_and_a_payment_wait_for_each_other(
             await second_waits(shops.url, says_none, pays)
             assert ended == [QuantitySet(), NotPayable("sold_out")]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_variant_its_shop_brings_back_is_the_same_one_with_what_was_sold_of_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -321,11 +330,12 @@ def test_a_variant_its_shop_brings_back_is_the_same_one_with_what_was_sold_of_it
         assert await left(shops, S) == 1
         assert await _pay(shops, waiting) == CAN
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_deleted_shops_numbers_go_and_what_was_sold_of_them_stays(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -354,11 +364,12 @@ def test_a_deleted_shops_numbers_go_and_what_was_sold_of_them_stays(
             await answer_payments(conn, shops.wired.control, shops.rng)
         await work(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_mixed_cart_draws_from_one_pool_except_for_reserved_units(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, sharing(SHIRT, 2))
@@ -372,11 +383,12 @@ def test_mixed_cart_draws_from_one_pool_except_for_reserved_units(
         assert await left(shops, M) == 1
         assert await left(shops, S) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_variant_that_is_gone_goes_on_counting_against_the_pool_it_drew_on(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         shirt = sharing(SHIRT, 2)
@@ -390,11 +402,12 @@ def test_a_variant_that_is_gone_goes_on_counting_against_the_pool_it_drew_on(
         )
         assert await left(shops, M) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_shop_that_counts_otherwise_frees_nothing_still_being_paid_for(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         alone = with_stock(SHIRT, 1)
@@ -407,11 +420,12 @@ def test_a_shop_that_counts_otherwise_frees_nothing_still_being_paid_for(
             assert await left(shops, S) == 0
             assert await _pay(shops, waiting) == SOLD_OUT
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_variant_that_leaves_a_pool_leaves_what_it_took_to_the_others(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         shirt = sharing(SHIRT, 3)
@@ -423,10 +437,12 @@ def test_a_variant_that_leaves_a_pool_leaves_what_it_took_to_the_others(
         assert await left(shops, S) == 4
         assert await left(shops, M) == 2
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_variants_of_one_product_with_one_sku_are_each_sold(database_url: str) -> None:
+def test_variants_of_one_product_with_one_sku_are_each_sold(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         small, medium = SHIRT.sizes[0], replace(SHIRT.sizes[1], sku=S)
         merchant_id = await live_shop(shops, replace(SHIRT, sizes=(small, medium)))
@@ -447,4 +463,4 @@ def test_variants_of_one_product_with_one_sku_are_each_sold(database_url: str) -
                 names.extend(line.name for line in started.lines)
         assert names == ["Linen shirt (0)", "Linen shirt (1)"]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

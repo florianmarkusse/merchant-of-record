@@ -39,6 +39,7 @@
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
 # - properties (25-Dec-2026): ~31 ms for each example of all its tests (~52m)
 # - replay targets (01-Dec-2026): 50 examples took 26-54 s (~3m per target at 100x2)
+# - example-tests (01-Jan-2027, alone): 17m34s (2,055 tests, SOAK_EXAMPLES=1; ~35m beside others, guard 75m)
 #
 # A flow fuzzer with milestones runs `examples`, then rounds of a quarter
 # as many until each milestone was reached 100 times or `most_examples` have run;
@@ -399,3 +400,7 @@ name = "payout-replay"
 examples = 100
 guard_minutes = 20
 paths = ["tests/flow/test_payout_flow_fuzz.py"]
+
+[example_tests]
+guard_minutes = 75
+paths = ["tests"]

@@ -1,6 +1,7 @@
 """A buyer's details go 7 days after its checkout ended (docs/design-in-shop.md §2)."""
 
 import asyncio
+import random
 from dataclasses import replace
 from datetime import timedelta
 
@@ -67,6 +68,7 @@ ALL = ["Second Name", "Tan Mei Ling", "Typed Buyer"]
 
 def test_details_go_seven_days_after_an_unpaid_checkout_ended(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _typed_in_the_shop(setup)
@@ -92,10 +94,12 @@ def test_details_go_seven_days_after_an_unpaid_checkout_ended(
         )
         assert seen.status_code == 200 and '"SG"' in seen.text, seen.text
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_orders_address_is_kept_and_the_others_go(database_url: str) -> None:
+def test_an_orders_address_is_kept_and_the_others_go(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _typed_in_the_shop(setup)
         await approve_at_the_psp(setup)
@@ -109,10 +113,12 @@ def test_an_orders_address_is_kept_and_the_others_go(database_url: str) -> None:
         assert order.status_code == 200 and "Second Name" in order.text
         assert (await setup.wired.control.get(setup.page)).status_code == 200
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_details_stay_while_a_payment_is_not_final(database_url: str) -> None:
+def test_details_stay_while_a_payment_is_not_final(
+    database_url: str, rng: random.Random
+) -> None:
     """Its session has not ended, and a fact that says it is time changes nothing."""
 
     async def body(setup: Setup) -> None:
@@ -124,11 +130,12 @@ def test_details_stay_while_a_payment_is_not_final(database_url: str) -> None:
             await erase_details(conn, session, setup.clock[0] + KEPT * 2)
         assert await _names(setup) == ALL
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_checkout_that_ended_as_its_payment_did_keeps_its_details_from_then(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -144,10 +151,12 @@ def test_a_checkout_that_ended_as_its_payment_did_keeps_its_details_from_then(
         await drain(setup)
         assert await _names(setup) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_the_fact_twice_and_late_erases_once(database_url: str) -> None:
+def test_the_fact_twice_and_late_erases_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         setup.clock[0] += SESSION_LIFETIME
         await drain(setup)
@@ -169,7 +178,7 @@ def test_the_fact_twice_and_late_erases_once(database_url: str) -> None:
         waiting = "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL"
         assert await count_rows(setup.url, waiting) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -182,17 +191,21 @@ def test_the_fact_twice_and_late_erases_once(database_url: str) -> None:
         "DELETE FROM checkout_address",
     ],
 )
-def test_the_database_allows_no_other_change(change: str, database_url: str) -> None:
+def test_the_database_allows_no_other_change(
+    change: str, database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             with pytest.raises(psycopg.Error, match="checkout_address"):
                 async with transaction(conn):
                     await conn.execute(change.encode())
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_the_database_keeps_an_orders_address(database_url: str) -> None:
+def test_the_database_keeps_an_orders_address(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
@@ -208,4 +221,4 @@ def test_the_database_keeps_an_orders_address(database_url: str) -> None:
                         """
                     )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

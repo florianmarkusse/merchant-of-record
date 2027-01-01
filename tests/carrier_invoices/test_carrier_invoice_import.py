@@ -93,6 +93,7 @@ async def _line_facts(desk: Desk) -> int:
 
 def test_an_uploaded_invoice_is_stored_whole_and_booked_as_owed(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(desk: Desk) -> None:
         await book_label(desk)
@@ -130,10 +131,12 @@ def test_an_uploaded_invoice_is_stored_whole_and_booked_as_owed(
         assert customs_bill.vendor_invoice_no in text
         assert "1,642,000 VND 1,642,000 VND on 2 agrees" in text
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_an_invoice_that_comes_again_adds_nothing(database_url: str) -> None:
+def test_an_invoice_that_comes_again_adds_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         first = fake_invoice("IN1", fake_line("FK1", fake_charge("FF", 5_000)))
         second = fake_invoice("IN2", fake_line("FK2", fake_charge("FF", 7_000)))
@@ -148,7 +151,7 @@ def test_an_invoice_that_comes_again_adds_nothing(database_url: str) -> None:
         assert await _line_facts(desk) == 2
         assert await _conflicts(desk) == 0
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
 BILL = fake_invoice(
@@ -193,7 +196,7 @@ def _fuel(**changes: str | int) -> FakeInvoice:
     ],
 )
 def test_an_old_number_with_other_content_is_shown_and_books_nothing(
-    database_url: str, changed: FakeInvoice, differs: str
+    database_url: str, changed: FakeInvoice, differs: str, rng: random.Random
 ) -> None:
     async def body(desk: Desk) -> None:
         await take(desk, invoice_file(BILL))
@@ -205,7 +208,7 @@ def test_an_old_number_with_other_content_is_shown_and_books_nothing(
         assert await _conflicts(desk) == 1
         assert f"IN1 {differs} 05-Jan-2027" in await _page(desk)
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
 def test_a_file_read_again_records_its_conflict_once(
@@ -222,10 +225,12 @@ def test_a_file_read_again_records_its_conflict_once(
         assert await _conflicts(desk) == 1
         assert await _entries(desk) == await _invoices(desk) == 1
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_a_total_that_is_not_the_sum_of_its_lines_is_shown(database_url: str) -> None:
+def test_a_total_that_is_not_the_sum_of_its_lines_is_shown(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         await book_label(desk, "dap")
         (file,) = await cut(desk, "wrong_total")
@@ -234,18 +239,20 @@ def test_a_total_that_is_not_the_sum_of_its_lines_is_shown(database_url: str) ->
         assert await owed(desk) == 605_000
         assert "605,000 VND 605,000 VND on 1 off by 100 VND" in await _page(desk)
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_a_gap_finer_than_our_unit_is_shown_exactly(database_url: str) -> None:
+def test_a_gap_finer_than_our_unit_is_shown_exactly(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         await take(desk, invoice_file(replace(BILL, total_hundredths=129_050)))
         assert "off by -1/2 VND minor" in await _page(desk)
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_a_gap_beyond_a_bigint_is_shown(database_url: str) -> None:
+def test_a_gap_beyond_a_bigint_is_shown(database_url: str, rng: random.Random) -> None:
     """The total and the lines each fit; their difference does not."""
 
     async def body(desk: Desk) -> None:
@@ -258,10 +265,12 @@ def test_a_gap_beyond_a_bigint_is_shown(database_url: str) -> None:
         await take(desk, invoice_file(bill))
         assert "off by -9299999999999999907 SGD minor" in await _page(desk)
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_a_credit_note_takes_back_what_we_owed(database_url: str) -> None:
+def test_a_credit_note_takes_back_what_we_owed(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         await book_label(desk, "dap")
         (first,) = await cut(desk)
@@ -275,11 +284,12 @@ def test_a_credit_note_takes_back_what_we_owed(database_url: str) -> None:
         assert await _stored(desk, bill.vendor_invoice_no) == bill
         assert "-605,000 VND -605,000 VND on 1 agrees" in await _page(desk)
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
 def test_an_invoice_that_comes_to_nothing_is_kept_and_books_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(desk: Desk) -> None:
         bill = fake_invoice(
@@ -293,10 +303,12 @@ def test_an_invoice_that_comes_to_nothing_is_kept_and_books_nothing(
         assert await _entries(desk) == 0
         assert await _stored(desk, "IN1") == _decoded(invoice_file(bill))
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_an_exact_amount_beyond_a_bigint_is_kept(database_url: str) -> None:
+def test_an_exact_amount_beyond_a_bigint_is_kept(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         bill = fake_invoice("IN1", fake_line("FK1", fake_charge("FF", 10**16)))
         amount = b"100000000000000.00"
@@ -308,10 +320,12 @@ def test_an_exact_amount_beyond_a_bigint_is_kept(database_url: str) -> None:
         assert await _stored(desk, "IN1") == _decoded(file)
         assert await owed(desk) == 10**14
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_invoices_in_two_currencies_are_owed_apart(database_url: str) -> None:
+def test_invoices_in_two_currencies_are_owed_apart(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         in_dong = fake_invoice("IN1", fake_line("FK1", fake_charge("FF", 5_000)))
         in_dollars = replace(
@@ -322,11 +336,12 @@ def test_invoices_in_two_currencies_are_owed_apart(database_url: str) -> None:
         assert await owed(desk) == 50
         assert await owed(desk, Currency.SGD) == 700
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
 def test_a_file_we_cannot_read_is_refused_and_nothing_is_stored(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(desk: Desk) -> None:
         good = invoice_file(BILL)
@@ -340,10 +355,12 @@ def test_a_file_we_cannot_read_is_refused_and_nothing_is_stored(
             == 0
         )
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
-def test_an_upload_that_is_not_one_is_refused(database_url: str) -> None:
+def test_an_upload_that_is_not_one_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(desk: Desk) -> None:
         post = desk.wired.control.post
         account = {"account": str(desk.account_id)}
@@ -381,11 +398,12 @@ def test_an_upload_that_is_not_one_is_refused(database_url: str) -> None:
             == 0
         )
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
 def test_a_stored_file_we_can_no_longer_read_fails_its_delivery(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(desk: Desk) -> None:
         async with await connect(desk.url) as conn, transaction(conn):
@@ -400,7 +418,7 @@ def test_a_stored_file_we_can_no_longer_read_fails_its_delivery(
         )
         assert await rows_written(desk.url, decoder) == 0
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))
 
 
 async def _decode(
@@ -451,4 +469,4 @@ def test_two_files_with_the_same_invoices_read_at_once_book_each_once(
         assert await _conflicts(desk) == 0
         assert waited > 0, "the two never met"
 
-    asyncio.run(with_desk(database_url, body))
+    asyncio.run(with_desk(database_url, body, rng))

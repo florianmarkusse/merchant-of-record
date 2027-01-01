@@ -62,8 +62,9 @@ class Setup:
     rng: random.Random
 
 
-async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
-    rng = random.Random(1)
+async def _with_setup(
+    url: str, body: Callable[[Setup], Awaitable[None]], rng: random.Random
+) -> None:
     network = RefusingTransport(
         httpx2.ASGITransport(
             app=make_app(
@@ -138,7 +139,9 @@ async def _load_market(url: str, rng: random.Random) -> None:
         await load_market(conn, market, "test", ACTOR, NOW, rng)
 
 
-def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> None:
+def test_a_combination_is_asked_once_and_its_rates_stored(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         first = await _ask(setup)
         again = await _ask(setup)
@@ -162,10 +165,12 @@ def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> 
             "duty_rate_found",
         ]
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_an_answer_that_differs_from_our_row_is_recorded(database_url: str) -> None:
+def test_an_answer_that_differs_from_our_row_is_recorded(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _load_market(setup.url, setup.rng)
         await _vendor_rate(setup, HsCode("6109"), "25%", "7%")
@@ -189,11 +194,12 @@ def test_an_answer_that_differs_from_our_row_is_recorded(database_url: str) -> N
         # Our rows hold no VAT per HS code: nothing to compare.
         assert vat_row.charge == Charge.IMPORT_TAX and vat_row.own_none == 1
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_a_lost_answer_is_asked_again_and_every_call_counted(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _ask(setup)
@@ -214,7 +220,7 @@ def test_a_lost_answer_is_asked_again_and_every_call_counted(
         assert lookup.calls == 3
         assert await _vendor_calls(setup) == 2
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -225,7 +231,7 @@ def test_a_lost_answer_is_asked_again_and_every_call_counted(
     ],
 )
 def test_an_unknown_code_or_an_unreadable_answer_ends_the_lookup(
-    database_url: str, fault: str, state: LookupState
+    database_url: str, fault: str, state: LookupState, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         lookup_id = await _ask(setup)
@@ -236,10 +242,12 @@ def test_an_unknown_code_or_an_unreadable_answer_ends_the_lookup(
         facts = await fact_types(setup.url, lookup_id)
         assert facts[-1] == f"duty_rate_{state.value}"
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_rate_by_weight_is_stored_as_the_vendor_wrote_it(database_url: str) -> None:
+def test_a_rate_by_weight_is_stored_as_the_vendor_wrote_it(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _ask(setup)
         await _fault(setup, "specific_duty")
@@ -248,10 +256,12 @@ def test_a_rate_by_weight_is_stored_as_the_vendor_wrote_it(database_url: str) ->
         duty = _answer(lookup, Charge.DUTY)
         assert duty.formula == "2.00 USD/kg" and duty.rate is None
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_vendor_without_an_account_here_cannot_be_asked(database_url: str) -> None:
+def test_a_vendor_without_an_account_here_cannot_be_asked(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             asked = await request_duty_rate(
@@ -259,10 +269,12 @@ def test_a_vendor_without_an_account_here_cannot_be_asked(database_url: str) -> 
             )
         assert asked == NoVendorAccount(DutyVendorName("other"))
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_the_fake_vendor_is_refused_in_prod(database_url: str) -> None:
+def test_the_fake_vendor_is_refused_in_prod(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             account = await vendor_account(conn, DutyVendorName("acme"))
@@ -270,4 +282,4 @@ def test_the_fake_vendor_is_refused_in_prod(database_url: str) -> None:
         with pytest.raises(AccountNotAllowed):
             await registry.ask_rates(setup.http, Environment.PROD, account, T_SHIRT)
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))

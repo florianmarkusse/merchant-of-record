@@ -165,6 +165,7 @@ async def _page(shops: Shops) -> str:
 
 def test_a_shop_with_tax_in_its_prices_has_none_of_ours_until_its_merchant_answers(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -181,11 +182,12 @@ def test_a_shop_with_tax_in_its_prices_has_none_of_ours_until_its_merchant_answe
         assert "taken as listed" in await _page(shops)
         assert await count_rows(shops.url, ANSWERS) == 2
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_shop_without_tax_in_its_prices_has_nothing_to_answer(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -194,11 +196,12 @@ def test_a_shop_without_tax_in_its_prices_has_nothing_to_answer(
         assert await _answer(shops, shown, TEN_PERCENT) == SettingChanged()
         assert await count_rows(shops.url, ANSWERS) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_changed_setting_is_found_at_night_and_an_answer_holds_for_one_setting(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -219,11 +222,12 @@ def test_a_changed_setting_is_found_at_night_and_an_answer_holds_for_one_setting
         assert await _price(shops) is None, "asked anew"
         assert await _answer(shops, shown, TEN_PERCENT) == SettingChanged()
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_the_setting_of_a_shop_staff_linked_is_read_with_its_products(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -236,11 +240,12 @@ def test_the_setting_of_a_shop_staff_linked_is_read_with_its_products(
         await work(shops)
         assert (await _prices(shops)).include_tax is True
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_the_answer_goes_with_the_shop_and_is_asked_anew_if_it_returns(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -257,7 +262,7 @@ def test_the_answer_goes_with_the_shop_and_is_asked_anew_if_it_returns(
         await work(shops)
         assert await _price(shops) is None
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- what else a merchant enters -----------------------------------------------------
@@ -271,6 +276,7 @@ class _Own:
 
 def test_a_products_own_values_go_before_the_shops_and_outlive_a_read(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         bare = replace(SHIRT, sizes=(replace(SHIRT.sizes[0], stock=1),))
@@ -311,7 +317,7 @@ def test_a_products_own_values_go_before_the_shops_and_outlive_a_read(
         )
         assert facts.maker_id is None
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_maker_or_product_of_another_merchant_is_refused(
@@ -346,11 +352,12 @@ def test_a_maker_or_product_of_another_merchant_is_refused(
                 NoSuchProduct()
             )
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_nothing_is_entered_from_a_shop_that_removed_our_app(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -360,10 +367,12 @@ def test_nothing_is_entered_from_a_shop_that_removed_our_app(
         async with await connect(shops.url) as conn, transaction(conn):
             assert await lock_entry(conn, connection_id) == ShopLeft()
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_two_people_who_set_the_boxes_at_once_are_numbered(database_url: str) -> None:
+def test_two_people_who_set_the_boxes_at_once_are_numbered(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
         connection = await the_connection(shops)
@@ -380,4 +389,4 @@ def test_two_people_who_set_the_boxes_at_once_are_numbered(database_url: str) ->
         sets = "SELECT count(*) FROM merchant_box_set"
         assert await count_rows(shops.url, sets) == 2
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

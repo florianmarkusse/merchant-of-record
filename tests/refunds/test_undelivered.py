@@ -2,6 +2,7 @@
 (docs/design-refunds.md §8)."""
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -51,7 +52,10 @@ from tests.shipments.support import (
 
 
 def _with_parcel(
-    url: str, prefix: str, body: Callable[[Setup], Awaitable[None]]
+    url: str,
+    prefix: str,
+    body: Callable[[Setup], Awaitable[None]],
+    rng: random.Random,
 ) -> None:
     """Its whole journey told and taken in, then `body`."""
 
@@ -64,7 +68,7 @@ def _with_parcel(
         await body(setup)
 
     buyer = SG_ADDRESS | {"line1": f"{prefix} {SG_ADDRESS['line1']}"}
-    asyncio.run(with_setup(url, FAT_SALE_KEYED, told, buyer=buyer))
+    asyncio.run(with_setup(url, FAT_SALE_KEYED, told, rng, buyer=buyer))
 
 
 async def _confirm(
@@ -138,6 +142,7 @@ def test_a_parcel_that_never_arrived_is_refunded_once_a_person_confirms(
     status: TrackingStatus,
     reason: UndeliveredReason,
     bearer: RefundBearer,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         assert await _refunds(setup) == []
@@ -155,10 +160,12 @@ def test_a_parcel_that_never_arrived_is_refunded_once_a_person_confirms(
         await drain(setup)
         assert len(await _refunds(setup)) == 1
 
-    _with_parcel(database_url, prefix, body)
+    _with_parcel(database_url, prefix, body, rng)
 
 
-def test_what_was_refunded_before_is_not_refunded_again(database_url: str) -> None:
+def test_what_was_refunded_before_is_not_refunded_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         before = await made_refund(setup, await only_order(setup), 1)
         (waiting,) = await _listed(setup)
@@ -170,21 +177,22 @@ def test_what_was_refunded_before_is_not_refunded_again(database_url: str) -> No
         assert [refund.whole for refund in refunds] == [False, False]
         assert await _listed(setup) == []
 
-    _with_parcel(database_url, "LOST", body)
+    _with_parcel(database_url, "LOST", body, rng)
 
 
-def test_a_loss_is_never_the_merchant_s(database_url: str) -> None:
+def test_a_loss_is_never_the_merchant_s(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         assert await _confirm(
             setup, TrackingStatus.LOST, RefundReason.UNDELIVERABLE
         ) == NotUndelivered(TrackingStatus.LOST)
         assert await _refunds(setup) == []
 
-    _with_parcel(database_url, "LOST", body)
+    _with_parcel(database_url, "LOST", body, rng)
 
 
 def test_a_parcel_that_arrived_is_not_refunded_as_one_that_did_not(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         for seen in (TrackingStatus.DELIVERED, TrackingStatus.LOST):
@@ -194,10 +202,12 @@ def test_a_parcel_that_arrived_is_not_refunded_as_one_that_did_not(
         assert await _refunds(setup) == []
         assert await _listed(setup) == []
 
-    _with_parcel(database_url, "", body)
+    _with_parcel(database_url, "", body, rng)
 
 
-def test_a_person_who_saw_another_status_looks_again(database_url: str) -> None:
+def test_a_person_who_saw_another_status_looks_again(
+    database_url: str, rng: random.Random
+) -> None:
     """It turned up while the page was open, or was destroyed after all."""
 
     async def body(setup: Setup) -> None:
@@ -207,11 +217,12 @@ def test_a_person_who_saw_another_status_looks_again(database_url: str) -> None:
         ) == NotUndelivered(TrackingStatus.DESTROYED)
         assert await _refunds(setup) == []
 
-    _with_parcel(database_url, "LOST", body)
+    _with_parcel(database_url, "LOST", body, rng)
 
 
 def test_a_cancelled_order_is_refunded_by_its_cancelling_alone(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -226,7 +237,7 @@ def test_a_cancelled_order_is_refunded_by_its_cancelling_alone(
         assert isinstance(refused, NotUndelivered)
         assert await _listed(setup) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _state_on_cancelled(setup: Setup) -> None:
@@ -240,6 +251,7 @@ async def _state_on_cancelled(setup: Setup) -> None:
 
 def test_a_lost_parcel_that_turns_up_after_its_refund_is_shown(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _confirm(setup, TrackingStatus.LOST, RefundReason.LOST)
@@ -257,10 +269,12 @@ def test_a_lost_parcel_that_turns_up_after_its_refund_is_shown(
         assert "Refund the buyer</button>" not in page.text
         assert len(await _refunds(setup)) == 1
 
-    _with_parcel(database_url, "LOST", body)
+    _with_parcel(database_url, "LOST", body, rng)
 
 
-def test_staff_confirm_it_on_the_shipment_s_page(database_url: str) -> None:
+def test_staff_confirm_it_on_the_shipment_s_page(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         api = setup.wired.control
         shipment = await shipment_of_session(setup)
@@ -297,13 +311,15 @@ def test_staff_confirm_it_on_the_shipment_s_page(database_url: str) -> None:
         assert "Refund the buyer</button>" not in page.text
         assert len(await _refunds(setup)) == 1
 
-    _with_parcel(database_url, "DESTROY", body)
+    _with_parcel(database_url, "DESTROY", body, rng)
 
 
 # --- at once ---------------------------------------------------------------------
 
 
-def test_a_parcel_turning_up_beside_the_refund_is_seen(database_url: str) -> None:
+def test_a_parcel_turning_up_beside_the_refund_is_seen(
+    database_url: str, rng: random.Random
+) -> None:
     """The refund waits for the step that takes the delivery in, and sees it."""
 
     async def body(setup: Setup) -> None:
@@ -337,10 +353,12 @@ def test_a_parcel_turning_up_beside_the_refund_is_seen(database_url: str) -> Non
         assert answers == [NotUndelivered(TrackingStatus.DELIVERED)]
         assert await _refunds(setup) == []
 
-    _with_parcel(database_url, "LOST", body)
+    _with_parcel(database_url, "LOST", body, rng)
 
 
-def test_two_people_confirming_at_once_refund_it_once(database_url: str) -> None:
+def test_two_people_confirming_at_once_refund_it_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         shipment = await shipment_of_session(setup)
         answers: list[object] = []
@@ -363,4 +381,4 @@ def test_two_people_confirming_at_once_refund_it_once(database_url: str) -> None
         assert answers[1] == NothingLeft()
         assert len(await _refunds(setup)) == 1
 
-    _with_parcel(database_url, "LOST", body)
+    _with_parcel(database_url, "LOST", body, rng)

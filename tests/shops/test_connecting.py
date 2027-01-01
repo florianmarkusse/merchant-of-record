@@ -75,7 +75,7 @@ every_flavour = pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 
 @every_flavour
 def test_a_shop_that_opens_our_app_becomes_a_new_merchant_awaiting_kyb(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -92,12 +92,12 @@ def test_a_shop_that_opens_our_app_becomes_a_new_merchant_awaiting_kyb(
         assert connection.merchant_id == seller.id
         assert await token_works(shops, connection)
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_tokens_and_keys_are_stored_encrypted(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -126,11 +126,12 @@ def test_tokens_and_keys_are_stored_encrypted(
                 assert in_the_open == 0
         assert connection.access.token not in repr(connection)
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 def test_a_shop_staff_linked_opens_as_that_merchant_and_the_newest_link_holds(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         wrong = await new_merchant(shops)
@@ -142,11 +143,12 @@ def test_a_shop_staff_linked_opens_as_that_merchant_and_the_newest_link_holds(
         assert opened.json() == {"merchant": merchant_public_id(right)}
         assert len(await sellers(shops)) == 2
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 def test_a_connected_shop_cannot_be_linked_to_another_merchant(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -155,12 +157,12 @@ def test_a_connected_shop_cannot_be_linked_to_another_merchant(
         refused = await link(shops, await new_merchant(shops))
         assert refused == ShopHasMerchant(owner.id)
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 @every_flavour
 def test_opening_again_keeps_the_merchant_and_takes_a_new_token(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -173,12 +175,12 @@ def test_opening_again_keeps_the_merchant_and_takes_a_new_token(
         assert await token_works(shops, connection)
         assert await states(shops) == [CONNECTED]
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_session_that_is_not_the_platforms_opens_nothing(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -200,12 +202,12 @@ def test_a_session_that_is_not_the_platforms_opens_nothing(
         assert unknown.status_code == 404
         assert await sellers(shops) == []
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_shop_that_removed_our_app_meanwhile_is_not_connected(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -218,14 +220,14 @@ def test_a_shop_that_removed_our_app_meanwhile_is_not_connected(
         )
         assert await sellers(shops) == []
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 @pytest.mark.parametrize("operation", ["token", "shop"])
 @pytest.mark.parametrize("kind", ["fail_500", "timeout_after_work"])
 def test_no_answer_at_the_first_opening_leaves_nothing_and_the_next_one_works(
-    database_url: str, flavour: Flavour, operation: str, kind: str
+    database_url: str, flavour: Flavour, operation: str, kind: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -235,12 +237,12 @@ def test_no_answer_at_the_first_opening_leaves_nothing_and_the_next_one_works(
         assert (await open_app(shops)).status_code == 200
         assert len(await sellers(shops)) == 1
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_connected_shop_opens_while_the_platform_gives_no_answer(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -250,12 +252,12 @@ def test_a_connected_shop_opens_while_the_platform_gives_no_answer(
         assert (again.status_code, again.json()) == (200, first.json())
         assert await token_works(shops, await the_connection(shops))
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_token_is_renewed_before_it_ends_time_after_time(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -269,12 +271,12 @@ def test_a_token_is_renewed_before_it_ends_time_after_time(
             assert await token_works(shops, connection)
         assert await states(shops) == [CONNECTED]
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_renewal_of_a_token_no_longer_in_force_asks_nothing(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -287,7 +289,7 @@ def test_a_renewal_of_a_token_no_longer_in_force_asks_nothing(
         await work_after(shops, timedelta(minutes=1))
         assert (await the_connection(shops)).access_number == 3
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 def test_a_token_that_lasts_shortly_is_renewed_halfway() -> None:
@@ -297,7 +299,7 @@ def test_a_token_that_lasts_shortly_is_renewed_halfway() -> None:
 
 @pytest.mark.parametrize("flavour", ["signed", "rotating"])
 def test_a_lost_answer_to_a_renewal_costs_nothing_where_the_platform_allows(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -314,11 +316,12 @@ def test_a_lost_answer_to_a_renewal_costs_nothing_where_the_platform_allows(
         await work_after(shops, UNTIL_DUE)
         assert (await the_connection(shops)).access_number == 3
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 def test_a_refresh_token_lost_at_its_only_use_asks_the_merchant_to_open_the_app(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -336,12 +339,12 @@ def test_a_refresh_token_lost_at_its_only_use_asks_the_merchant_to_open_the_app(
         assert await token_works(shops, connection)
         assert await states(shops) == [CONNECTED, NEEDS_RECONNECT, CONNECTED]
 
-    asyncio.run(with_shops(database_url, "strict", body))
+    asyncio.run(with_shops(database_url, "strict", body, rng))
 
 
 @every_flavour
 def test_a_shop_that_says_it_removed_our_app_is_asked_and_then_uninstalled(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -360,12 +363,12 @@ def test_a_shop_that_says_it_removed_our_app_is_asked_and_then_uninstalled(
         assert len(await sellers(shops)) == 1
         assert await states(shops) == [CONNECTED, UNINSTALLED, CONNECTED]
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_lost_uninstalled_webhook_shows_at_the_next_renewal(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -379,12 +382,12 @@ def test_a_lost_uninstalled_webhook_shows_at_the_next_renewal(
         await work(shops)
         assert await states(shops) == [CONNECTED, NEEDS_RECONNECT, UNINSTALLED]
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_an_uninstalled_webhook_that_comes_late_disconnects_nobody(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -400,12 +403,12 @@ def test_an_uninstalled_webhook_that_comes_late_disconnects_nobody(
         assert await token_works(shops, connection)
         assert await states(shops) == [CONNECTED]
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
 def test_a_webhook_of_a_shop_not_connected_yet_is_kept_and_matched_once_it_is(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -422,11 +425,12 @@ def test_a_webhook_of_a_shop_not_connected_yet_is_kept_and_matched_once_it_is(
         connection = await the_connection(shops)
         assert (connection.state, connection.access_number) == (CONNECTED, 2)
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 def test_a_webhook_sent_twice_is_stored_once_and_a_badly_signed_one_never(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         stored = "SELECT count(*) FROM shop_inbox"
@@ -440,7 +444,7 @@ def test_a_webhook_sent_twice_is_stored_once_and_a_badly_signed_one_never(
         await uninstall(shops, "twice")
         assert await count_rows(shops.url, stored) == 2
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 def test_the_connections_lock_is_the_one_the_worker_takes(rng: random.Random) -> None:
@@ -455,7 +459,9 @@ def test_the_connections_lock_is_the_one_the_worker_takes(rng: random.Random) ->
     assert connection_lock(ShopConnectionId(connection_id)) == lock_name(candidate)
 
 
-def test_an_opening_reaches_the_platform_by_our_own_client(database_url: str) -> None:
+def test_an_opening_reaches_the_platform_by_our_own_client(
+    database_url: str, rng: random.Random
+) -> None:
     """And not by the one the fakes send their webhooks with."""
 
     async def body(shops: Shops) -> None:
@@ -465,10 +471,12 @@ def test_an_opening_reaches_the_platform_by_our_own_client(database_url: str) ->
         assert (refused.status_code, refused.json()) == (503, {"error": "no_answer"})
         assert shops.wired.network.refuse_next == 0
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
-def test_an_unmatched_notice_decoded_again_is_kept_once(database_url: str) -> None:
+def test_an_unmatched_notice_decoded_again_is_kept_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
         await uninstall(shops)
@@ -486,7 +494,7 @@ def test_an_unmatched_notice_decoded_again_is_kept_once(database_url: str) -> No
         )
         assert await count_rows(shops.url, told) == 1
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 # --- two at once ----------------------------------------------------------------------
@@ -556,7 +564,7 @@ def test_opening_and_renewing_at_once_leave_the_newest_token(
         assert waited > 0, "the two never met"
         assert await states(shops) == [CONNECTED]
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 @every_flavour
@@ -582,7 +590,7 @@ def test_two_first_openings_at_once_make_one_merchant(
         assert connection.access_number == 2
         assert await token_works(shops, connection)
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))
 
 
 async def _notified(shops: Shops, racing: Wired, race: Race) -> None:
@@ -624,7 +632,7 @@ def test_a_notice_read_while_its_shop_connects_is_never_left_unmatched(
             assert connection.state == CONNECTED
             assert connection.access_number >= 2, "nobody asked the shop"
 
-        asyncio.run(with_shops(database_url, "signed", body))
+        asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 async def _opening_or_not(shops: Shops, racing: Wired, token: str) -> None:
@@ -638,7 +646,7 @@ async def _opening_or_not(shops: Shops, racing: Wired, token: str) -> None:
 
 @pytest.mark.parametrize("stop", range(30))
 def test_a_redaction_read_while_its_shop_connects_never_waits_for_a_later_uninstall(
-    database_url: str, stop: int
+    database_url: str, stop: int, rng: random.Random
 ) -> None:
     """The shop has our app again. Left open, it would delete the shop's data the next
     time our app is removed, though nobody asked for it then."""
@@ -664,12 +672,12 @@ def test_a_redaction_read_while_its_shop_connects_never_waits_for_a_later_uninst
         left = "SELECT count(*) FROM shop_redaction WHERE ended IS NULL"
         assert await count_rows(shops.url, left) == 0
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 @pytest.mark.parametrize("flavour", ["rotating", "strict"])
 def test_a_session_that_expires_before_token_exchange_asks_for_a_new_one(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     """When our check passes (leeway or waiting on a lock) and the platform then
     refuses the expired ID token, we answer 401 with its retry header, not 409."""
@@ -697,4 +705,4 @@ def test_a_session_that_expires_before_token_exchange_asks_for_a_new_one(
         )
         assert answer.headers.get("shop-retry-session") == "1"
 
-    asyncio.run(with_shops(database_url, flavour, body))
+    asyncio.run(with_shops(database_url, flavour, body, rng))

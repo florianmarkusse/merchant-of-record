@@ -2,6 +2,7 @@
 over real orders: each is held until its story is over and its money in our bank."""
 
 import asyncio
+import random
 import uuid
 
 import psycopg
@@ -76,6 +77,7 @@ def _sgd(owed: int, held: int) -> CurrencyBalance:
 
 def test_an_order_is_held_until_it_is_settled_banked_and_past_its_window(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         account = await open_bank(setup)
@@ -96,10 +98,12 @@ def test_an_order_is_held_until_it_is_settled_banked_and_past_its_window(
         looked = await _look(setup)
         assert looked.orders[0].order_id == sold.order_id
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_polled_delivery_is_held_until_its_last_look(database_url: str) -> None:
+def test_a_polled_delivery_is_held_until_its_last_look(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await banked(setup, await open_bank(setup))
         setup.clock[0] += LATER
@@ -107,21 +111,24 @@ def test_a_polled_delivery_is_held_until_its_last_look(database_url: str) -> Non
         await drain(setup)
         assert await _reasons(setup) == ()
 
-    with_sold(database_url, None, body, mode=CarrierTrackingMode.POLL)
+    with_sold(database_url, None, body, rng, mode=CarrierTrackingMode.POLL)
 
 
-def test_a_parcel_not_sent_or_on_its_way_holds_its_order(database_url: str) -> None:
+def test_a_parcel_not_sent_or_on_its_way_holds_its_order(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await banked(setup, await open_bank(setup))
         assert await _reasons(setup) == ("not_sent",)
         await scan(setup, sold.carrier, await shipment_of_session(setup), whole=False)
         assert await _reasons(setup) == ("on_its_way",)
 
-    with_sold(database_url, None, body, arrives=False)
+    with_sold(database_url, None, body, rng, arrives=False)
 
 
 def test_a_return_holds_the_order_until_its_buyer_is_refunded(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await banked(setup, await open_bank(setup))
@@ -136,10 +143,12 @@ def test_a_return_holds_the_order_until_its_buyer_is_refunded(
         assert 0 < left.owed_minor < PRICE
         assert left.held_minor == 0
 
-    with_sold(database_url, KeepIt(), body)
+    with_sold(database_url, KeepIt(), body, rng)
 
 
-def test_a_refund_of_a_held_order_comes_off_what_it_holds(database_url: str) -> None:
+def test_a_refund_of_a_held_order_comes_off_what_it_holds(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await banked(setup, await open_bank(setup))
         await asked(setup, sold)
@@ -147,11 +156,12 @@ def test_a_refund_of_a_held_order_comes_off_what_it_holds(database_url: str) -> 
         left = await _sums(setup)
         assert left.held_minor == left.owed_minor < PRICE
 
-    with_sold(database_url, KeepIt(), body)
+    with_sold(database_url, KeepIt(), body, rng)
 
 
 def test_a_dispute_holds_the_order_until_it_is_decided_who_bears_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await banked(setup, await open_bank(setup))
@@ -174,11 +184,12 @@ def test_a_dispute_holds_the_order_until_it_is_decided_who_bears_it(
         await bank(setup, theirs, "lost")
         assert await _reasons(setup) == ("loss_undecided",)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_lost_parcel_is_payable_in_full_once_its_buyer_is_refunded(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await banked(setup, await open_bank(setup))
@@ -200,10 +211,12 @@ def test_a_lost_parcel_is_payable_in_full_once_its_buyer_is_refunded(
         assert await _sums(setup) == _sgd(PRICE, 0)
 
     buyer = SG_ADDRESS | {"line1": f"LOST {SG_ADDRESS['line1']}"}
-    with_sold(database_url, None, body, buyer=buyer)
+    with_sold(database_url, None, body, rng, buyer=buyer)
 
 
-def test_a_cancelled_orders_debt_is_not_held(database_url: str) -> None:
+def test_a_cancelled_orders_debt_is_not_held(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -217,11 +230,12 @@ def test_a_cancelled_orders_debt_is_not_held(database_url: str) -> None:
         left = await _sums(setup)
         assert left.payable_minor == left.owed_minor < 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_database_refuses_a_merchants_line_without_an_order(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         entry_id = uuid.UUID(int=9)
@@ -249,10 +263,12 @@ def test_the_database_refuses_a_merchants_line_without_an_order(
                 )
         assert await _sums(setup) == _sgd(PRICE, PRICE)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_the_staff_page_says_why_an_order_is_held(database_url: str) -> None:
+def test_the_staff_page_says_why_an_order_is_held(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         listing = await setup.wired.control.get("http://mor/staff/payouts")
         assert listing.status_code == 200
@@ -266,4 +282,4 @@ def test_the_staff_page_says_why_an_order_is_held(database_url: str) -> None:
             )
             assert missing.status_code == 404, unknown
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)

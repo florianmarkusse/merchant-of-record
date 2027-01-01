@@ -5,6 +5,7 @@ buyer and address here is made up."""
 
 import asyncio
 import json
+import random
 from datetime import timedelta
 
 import pytest
@@ -66,7 +67,7 @@ async def _the_day(setup: Setup, bank: BankAccount, *bank_faults: str) -> None:
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
 def test_a_payout_matched_to_its_credit_moves_from_transit_to_the_bank(
-    database_url: str, mode: SettlementMode
+    database_url: str, mode: SettlementMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -86,11 +87,12 @@ def test_a_payout_matched_to_its_credit_moves_from_transit_to_the_bank(
         assert await count_rows(setup.url, "SELECT count(*) FROM bank_entry") == 1
         assert await _matches(setup) == 1
 
-    asyncio.run(with_setup(database_url, _wiring(mode), body))
+    asyncio.run(with_setup(database_url, _wiring(mode), body, rng))
 
 
 def test_a_credit_read_before_its_payout_waits_in_suspense_then_matches(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup, read_settlement=False)
@@ -110,12 +112,12 @@ def test_a_credit_read_before_its_payout_waits_in_suspense_then_matches(
         assert await amount_in(setup, BankSuspense(bank.id)) == 0
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 @pytest.mark.parametrize("fault", ["no_reference", "reference_cut"])
 def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
-    database_url: str, fault: str
+    database_url: str, fault: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -128,11 +130,12 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
         assert await amount_in(setup, BankSuspense(bank.id)) == -net
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == net
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 def test_a_short_credit_is_matched_and_the_charge_stays_in_transit(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -148,11 +151,12 @@ def test_a_short_credit_is_matched_and_the_charge_stays_in_transit(
             == CHARGE_MINOR
         )
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 def test_a_credit_that_never_arrives_leaves_the_payout_in_transit(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -164,10 +168,12 @@ def test_a_credit_that_never_arrives_leaves_the_payout_in_transit(
             setup, PayoutInTransit(setup.shop.account.id)
         ) == await _net(setup)
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
-def test_a_transaction_listed_twice_is_booked_once(database_url: str) -> None:
+def test_a_transaction_listed_twice_is_booked_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
         await paid(setup)
@@ -177,7 +183,7 @@ def test_a_transaction_listed_twice_is_booked_once(database_url: str) -> None:
         assert await _matches(setup) == 1
         assert await amount_in(setup, Bank(bank.id)) == await bank_says(setup, bank)
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 @pytest.mark.parametrize(
@@ -185,7 +191,7 @@ def test_a_transaction_listed_twice_is_booked_once(database_url: str) -> None:
     [("unannounced", UNANNOUNCED_MINOR), ("unexpected_debit", -DEBIT_MINOR)],
 )
 def test_an_entry_no_payout_explains_is_booked_and_left_in_suspense(
-    database_url: str, fault: str, stray: int
+    database_url: str, fault: str, stray: int, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -199,10 +205,12 @@ def test_an_entry_no_payout_explains_is_booked_and_left_in_suspense(
         assert await amount_in(setup, BankSuspense(bank.id)) == -stray
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
-def test_a_bank_that_fails_a_read_is_read_again_later(database_url: str) -> None:
+def test_a_bank_that_fails_a_read_is_read_again_later(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
         await paid(setup)
@@ -221,7 +229,7 @@ def test_a_bank_that_fails_a_read_is_read_again_later(database_url: str) -> None
         assert await _matches(setup) == 1
         assert await amount_in(setup, Bank(bank.id)) == await bank_says(setup, bank)
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 def _transaction(transaction_id: BankTransactionId, amount: str) -> dict[str, object]:
@@ -238,6 +246,7 @@ def _transaction(transaction_id: BankTransactionId, amount: str) -> dict[str, ob
 
 def test_the_balance_shown_is_of_the_page_read_last_whatever_the_clock_said(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -264,11 +273,12 @@ def test_the_balance_shown_is_of_the_page_read_last_whatever_the_clock_said(
         assert summary is not None
         assert summary.bank_balance_minor == 2000 == summary.ledger_minor
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 def test_an_undecodable_bank_page_fails_its_delivery_and_books_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -294,4 +304,4 @@ def test_an_undecodable_bank_page_fails_its_delivery_and_books_nothing(
         assert await rows_written(setup.url, decoder) == 0
         assert await amount_in(setup, Bank(bank.id)) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))

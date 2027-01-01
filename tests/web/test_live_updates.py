@@ -133,7 +133,7 @@ async def _no_sleep(seconds: float) -> None:
     return None
 
 
-def test_live_bridge_shutdown_replays(database_url: str) -> None:
+def test_live_bridge_shutdown_replays(database_url: str, rng: random.Random) -> None:
     async def exercise(seed: int) -> list[str]:
         turn = seed
 
@@ -177,7 +177,7 @@ def test_live_bridge_shutdown_replays(database_url: str) -> None:
             settings_at(database_url),
             None,
             lambda: RUN_START,
-            lambda: random.Random(0),
+            lambda: rng,
             postgresql_kit.connection.connect,
             httpx2.AsyncClient(),
             into_mailbox([]),
@@ -220,6 +220,7 @@ def test_live_bridge_shutdown_replays(database_url: str) -> None:
 
 def test_checkout_and_invoice_transitions_notify_a_separate_session(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         noticed: list[str] = []
@@ -245,11 +246,12 @@ def test_checkout_and_invoice_transitions_notify_a_separate_session(
                         break
         assert wanted <= set(noticed)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_checkout_events_morphs_then_reloads_and_closes_on_shutdown(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -349,11 +351,12 @@ def test_checkout_events_morphs_then_reloads_and_closes_on_shutdown(
             stale = await _collect_stream(app2, tasks, path, query, stop_after_events=1)
         assert stale.events == [_SseEvent("reload", "{}")]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_order_events_send_private_headers_and_reload_when_stale(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -392,10 +395,10 @@ def test_order_events_send_private_headers_and_reload_when_stale(
         assert result.headers[b"cache-control"] == b"no-store"
         assert result.events == [_SseEvent("reload", "{}")]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_sync_js_is_served(database_url: str) -> None:
+def test_sync_js_is_served(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         await empty_tables(database_url)
         runtime = Live(
@@ -407,7 +410,7 @@ def test_sync_js_is_served(database_url: str) -> None:
             settings_at(database_url),
             None,
             lambda: RUN_START,
-            lambda: random.Random(0),
+            lambda: rng,
             postgresql_kit.connection.connect,
             httpx2.AsyncClient(),
             into_mailbox([]),

@@ -4,6 +4,7 @@ a capture). It checks that the locks do what the serial fuzzer assumes; the
 probes are in `tests/concurrent/test_probe_runs.py`."""
 
 import asyncio
+import random
 
 from messaging_kit.outcome import Done, Failed, Ran, RunResult
 from messaging_kit.postgresql import (
@@ -54,7 +55,9 @@ WORKERS = 6
 INVOICED_ORDERS = 24
 
 
-def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
+def test_many_workers_number_invoices_without_a_gap(
+    database_url: str, rng: random.Random
+) -> None:
     """Paid orders waiting for their invoices, issued by workers at once:
     the series row's lock hands out 1…n, each once."""
 
@@ -104,11 +107,12 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
         assert next_number == INVOICED_ORDERS + 1
         assert await advisory_locks_held(setup.url) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_webhook_is_applied_while_the_capture_call_is_out(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """A local consumer does not wait for an effect's advisory lock
     (design-messaging.md §6): the PSP's `captured` webhook is applied
@@ -201,4 +205,4 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
             assert due == []
         assert await advisory_locks_held(setup.url) == 0
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))

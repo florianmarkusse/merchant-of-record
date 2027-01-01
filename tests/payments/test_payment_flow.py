@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import html
 import json
+import random
 import uuid
 from dataclasses import replace
 from datetime import timedelta
@@ -84,6 +85,7 @@ async def _payments(setup: Setup) -> int:
 
 def test_card_payment_completes_the_session_with_one_order_and_its_entry(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         quoted = words((await setup.wired.control.get(setup.page)).text)
@@ -170,11 +172,12 @@ def test_card_payment_completes_the_session_with_one_order_and_its_entry(
         assert "Payment attempts, newest first" in staff
         assert f"card {money_text(attempt.amount)} captured" in staff
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_poll_account_captures_once_after_the_buyer_approves(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     wiring = replace(
         FAT_SALE_KEYED,
@@ -208,11 +211,12 @@ def test_poll_account_captures_once_after_the_buyer_approves(
             == 0
         )
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_qr_payment_on_thin_webhooks_shows_the_code_and_completes(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     wiring = replace(FAT_SALE_KEYED, status_mode=StatusMode.PUSH_THIN)
 
@@ -228,11 +232,12 @@ def test_qr_payment_on_thin_webhooks_shows_the_code_and_completes(
         await drain(setup)
         assert await session_state(setup) == "completed"
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """A session's first attempt ended and the buyer is paying again; that
     first end, appended once more (a producer retrying), must not set the
@@ -268,10 +273,10 @@ def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
         await drain(setup)
         assert await session_state(setup) == "completed"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_double_pay_makes_one_attempt(database_url: str) -> None:
+def test_a_double_pay_makes_one_attempt(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         waited = 0
         for _ in range(DOUBLE_PAYS):
@@ -303,10 +308,12 @@ def test_a_double_pay_makes_one_attempt(database_url: str) -> None:
                 waited += 1
         assert waited > 0, "no press waited for the other"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_pay_on_a_lapsed_quote_makes_no_attempt(database_url: str) -> None:
+def test_pay_on_a_lapsed_quote_makes_no_attempt(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         setup.clock[0] = NOW + QUOTE_VALID_FOR
         response = await pay_on_page(setup)
@@ -316,10 +323,10 @@ def test_pay_on_a_lapsed_quote_makes_no_attempt(database_url: str) -> None:
         assert "This price is no longer held." in page
         assert "Pay with" not in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_cross_site_pay_is_refused(database_url: str) -> None:
+def test_a_cross_site_pay_is_refused(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         response = await setup.wired.control.post(
             f"{setup.page}/pay",
@@ -329,10 +336,12 @@ def test_a_cross_site_pay_is_refused(database_url: str) -> None:
         assert response.status_code == 403
         assert await attempts_of(setup) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_paying_another_way_cancels_at_the_psp_first(database_url: str) -> None:
+def test_paying_another_way_cancels_at_the_psp_first(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup, "qr")
         await drain(setup)
@@ -351,10 +360,12 @@ def test_paying_another_way_cancels_at_the_psp_first(database_url: str) -> None:
         await pay_on_page(setup)
         assert len(await attempts_of(setup)) == 2
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_capture_after_paying_another_way_is_honoured(database_url: str) -> None:
+def test_a_capture_after_paying_another_way_is_honoured(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup, "qr")
         await drain(setup)
@@ -369,14 +380,14 @@ def test_a_capture_after_paying_another_way_is_honoured(database_url: str) -> No
         assert attempt.state == AttemptState.CAPTURED
         assert await session_state(setup) == "completed"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
     "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE]
 )
 def test_a_lost_create_answer_makes_one_payment(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await script(setup, "create", "fail_500_after_work")
@@ -387,11 +398,14 @@ def test_a_lost_create_answer_makes_one_payment(
         # Keyed: the key was replayed. Unkeyed: looked up instead of resent.
         assert await _payments(setup) == 1
 
-    asyncio.run(with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body))
+    asyncio.run(
+        with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body, rng)
+    )
 
 
 def test_a_create_that_may_have_arrived_stays_sent_after_a_resend_that_never_left(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await script(setup, "create", "timeout_after_work")
@@ -403,11 +417,12 @@ def test_a_create_that_may_have_arrived_stays_sent_after_a_resend_that_never_lef
         (attempt,) = await attempts_of(setup)
         assert attempt.state == AttemptState.ACTION_REQUIRED
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_lost_create_the_psp_never_shows_goes_to_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     wiring = replace(FAT_SALE_KEYED, guard=DuplicateGuard.NONE)
 
@@ -423,11 +438,12 @@ def test_a_lost_create_the_psp_never_shows_goes_to_a_person(
         page = words((await setup.wired.control.get(setup.page)).text)
         assert "You won't be charged twice" in page
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_a_session_being_paid_does_not_expire_until_the_payment_ends(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         # Paid for just before the session ends.
@@ -447,11 +463,12 @@ def test_a_session_being_paid_does_not_expire_until_the_payment_ends(
         await drain(setup)
         assert await session_state(setup) == "expired"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_payment_left_open_is_cancelled_at_the_psp_after_half_an_hour(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -474,12 +491,12 @@ def test_a_payment_left_open_is_cancelled_at_the_psp_after_half_an_hour(
         )
         assert await session_state(setup) != "paying"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("capture_mode", list(CaptureMode))
 def test_a_payment_made_before_its_time_ran_out_counts_though_we_heard_nothing(
-    database_url: str, capture_mode: CaptureMode
+    database_url: str, capture_mode: CaptureMode, rng: random.Random
 ) -> None:
     """Its webhook never came. One the buyer approved and we capture ourselves would
     have been undone by a cancel."""
@@ -500,11 +517,12 @@ def test_a_payment_made_before_its_time_ran_out_counts_though_we_heard_nothing(
         assert attempt.state == AttemptState.CAPTURED
         assert await session_state(setup) == "completed"
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_goods_priced_in_another_currency_convert_through_fx_position(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -526,11 +544,13 @@ def test_goods_priced_in_another_currency_convert_through_fx_position(
         assert sgd_side.amount_minor < 0  # the buyer's money held for it
 
     asyncio.run(
-        with_setup(database_url, FAT_SALE_KEYED, body, Money(1800, Currency.USD))
+        with_setup(database_url, FAT_SALE_KEYED, body, rng, Money(1800, Currency.USD))
     )
 
 
-def test_the_waiting_sync_url_changes_when_the_page_would(database_url: str) -> None:
+def test_the_waiting_sync_url_changes_when_the_page_would(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
         waiting = (await setup.wired.control.get(setup.page)).text
@@ -541,10 +561,12 @@ def test_the_waiting_sync_url_changes_when_the_page_would(database_url: str) -> 
         assert waiting != after
         assert "data-sync-url=" in after
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_card_declined_at_once_lets_the_buyer_pay_again(database_url: str) -> None:
+def test_a_card_declined_at_once_lets_the_buyer_pay_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await script(setup, "create", "decline")
         await pay_on_page(setup)
@@ -553,11 +575,12 @@ def test_a_card_declined_at_once_lets_the_buyer_pay_again(database_url: str) -> 
         assert attempt.state == AttemptState.DECLINED
         assert await session_state(setup) == "quoted"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_lost_capture_answer_on_a_keyed_account_captures_once(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     wiring = replace(FAT_SALE_KEYED, capture_mode=CaptureMode.AUTHORISE_CAPTURE)
 
@@ -573,11 +596,12 @@ def test_a_lost_capture_answer_on_a_keyed_account_captures_once(
         assert await _charges(setup) == 1
         assert await count_rows(setup.url, "SELECT count(*) FROM order_") == 1
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_a_lost_capture_answer_on_an_unkeyed_account_goes_to_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     wiring = replace(
         FAT_SALE_KEYED,
@@ -601,11 +625,12 @@ def test_a_lost_capture_answer_on_an_unkeyed_account_goes_to_a_person(
         assert await _charges(setup) == 0
         assert await session_state(setup) == "paying"
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_webhooks_twice_late_or_badly_signed_change_nothing_more(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -635,17 +660,19 @@ def test_webhooks_twice_late_or_badly_signed_change_nothing_more(
         assert await count_rows(setup.url, "SELECT count(*) FROM order_") == 1
         assert await count_rows(setup.url, "SELECT count(*) FROM journal_entry") == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_webhook_for_an_unknown_account_is_refused(database_url: str) -> None:
+def test_a_webhook_for_an_unknown_account_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         response = await setup.wired.control.post(
             f"http://mor/webhooks/psp/{uuid.UUID(int=1)}", content=b"{}"
         )
         assert response.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def _event_item(
@@ -674,6 +701,7 @@ def _events_body(*items: dict[str, object]) -> bytes:
 
 def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         account = setup.shop.account
@@ -716,7 +744,7 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
         )
         assert "EV-STRAY" in page.text
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def _event(attempt: Attempt, payment_id: PspPaymentId, kind: str) -> bytes:
@@ -734,6 +762,7 @@ def _event(attempt: Attempt, payment_id: PspPaymentId, kind: str) -> bytes:
 
 def test_an_event_of_another_payment_at_the_psp_goes_to_a_person_and_moves_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -762,11 +791,12 @@ def test_an_event_of_another_payment_at_the_psp_goes_to_a_person_and_moves_nothi
         )
         assert "EV-OTHER" in page.text
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_answer_about_another_payment_than_its_event_named_goes_to_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -811,7 +841,7 @@ def test_an_answer_about_another_payment_than_its_event_named_goes_to_a_person(
         assert attempt.ended_reason is not None
         assert "PAY-OTHER" in attempt.ended_reason
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # A good event, then one whose currency we do not know.
@@ -830,7 +860,11 @@ _HALF_READABLE = _events_body(
     ],
 )
 def test_an_undecodable_psp_body_fails_its_delivery_and_writes_nothing(
-    database_url: str, mode: InboundMode, stored_body: bytes, kind: UndecodableKind
+    database_url: str,
+    mode: InboundMode,
+    stored_body: bytes,
+    kind: UndecodableKind,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -843,4 +877,4 @@ def test_an_undecodable_psp_body_fails_its_delivery_and_writes_nothing(
         await assert_failed_undecodable(setup.url, decoder, kind, stored.inbox_id)
         assert await rows_written(setup.url, decoder) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

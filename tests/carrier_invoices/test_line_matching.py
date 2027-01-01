@@ -3,6 +3,7 @@
 and the ledger, the clearings and the open cases come out."""
 
 import asyncio
+import random
 import uuid
 from dataclasses import dataclass
 from fractions import Fraction
@@ -128,6 +129,7 @@ async def _matched_facts(desk: Desk) -> int:
 
 def test_a_bill_in_another_currency_clears_what_the_buyer_paid(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
@@ -175,11 +177,12 @@ def test_a_bill_in_another_currency_clears_what_the_buyer_paid(
         )
         assert await _matches(desk) == await _matched_facts(desk) == 2
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=DUTIABLE))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=DUTIABLE))
 
 
 def test_a_bill_in_the_buyers_currency_clears_without_an_exchange(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
@@ -195,10 +198,12 @@ def test_a_bill_in_the_buyers_currency_clears_without_an_exchange(
         assert await _cases(desk) == []
         assert await _clearings(desk) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=DUTIABLE))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=DUTIABLE))
 
 
-def test_only_the_first_positive_bill_for_a_group_clears_it(database_url: str) -> None:
+def test_only_the_first_positive_bill_for_a_group_clears_it(
+    database_url: str, rng: random.Random
+) -> None:
     """A credit first, then a line that bills nothing, the bill, and a second
     one: weeks later and for the same parcel."""
 
@@ -245,10 +250,12 @@ def test_only_the_first_positive_bill_for_a_group_clears_it(database_url: str) -
         after = await balances(desk)
         assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_charge_we_do_not_know_and_a_line_that_is_nobodys(database_url: str) -> None:
+def test_a_charge_we_do_not_know_and_a_line_that_is_nobodys(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
@@ -273,11 +280,12 @@ def test_a_charge_we_do_not_know_and_a_line_that_is_nobodys(database_url: str) -
         assert after[At(AccountKind.CARRIER_SUSPENSE, Currency.VND)] == 3_000
         assert after[At(AccountKind.CARRIER_VARIANCE, Currency.VND)] == 7_000
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_bill_in_a_currency_the_quote_has_no_rate_for_waits_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
@@ -292,14 +300,14 @@ def test_a_bill_in_a_currency_the_quote_has_no_rate_for_waits_for_a_person(
         await take(desk, invoice_file(fake_invoice("IN2", line)))
         assert await _matches(desk) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
     "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.COMPENSABLE]
 )
 def test_a_bill_read_before_its_label_is_ours_is_matched_once_it_is(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     """The answer to the booking is lost, and the carrier bills the label it
     made. Sent again, that label is ours, or one of two and the one we cancel:
@@ -338,11 +346,12 @@ def test_a_bill_read_before_its_label_is_ours_is_matched_once_it_is(
         after = await balances(desk)
         assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_bill_as_the_carrier_priced_it_leaves_no_carriage_difference(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The buyer paid in Singapore dollars, each part rounded up to a cent."""
 
@@ -380,7 +389,7 @@ def test_a_bill_as_the_carrier_priced_it_leaves_no_carriage_difference(
         assert ChargeGroup.CARRIAGE not in groups
         assert await _clearings(desk) == 3
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _worker(setup: Setup, race: Race, results: list[RunResult]) -> None:
@@ -391,6 +400,7 @@ async def _worker(setup: Setup, race: Race, results: list[RunResult]) -> None:
 
 def test_two_workers_matching_one_shipments_lines_clear_it_once(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
@@ -419,7 +429,7 @@ def test_two_workers_matching_one_shipments_lines_clear_it_once(
         after = await balances(desk)
         assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- a label cancelled ----------------------------------------------------------
@@ -441,7 +451,7 @@ def _nothing_held(after: dict[At, int]) -> bool:
 
 @pytest.mark.parametrize("cancelled_first", [True, False])
 def test_the_bill_of_a_cancelled_label_clears_nothing_and_is_ours_to_dispute(
-    database_url: str, cancelled_first: bool
+    database_url: str, cancelled_first: bool, rng: random.Random
 ) -> None:
     """Billed before it was cancelled, what the line cleared is held again, for the
     buyer, and becomes a case beside the difference's."""
@@ -481,12 +491,12 @@ def test_the_bill_of_a_cancelled_label_clears_nothing_and_is_ours_to_dispute(
         }
         assert await _clearings(desk) == (0 if cancelled_first else 2)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=DUTIABLE))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=DUTIABLE))
 
 
 @pytest.mark.parametrize("in_time", [True, False])
 def test_a_line_waits_until_the_carrier_answers_the_cancelling(
-    database_url: str, in_time: bool
+    database_url: str, in_time: bool, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
@@ -523,4 +533,4 @@ def test_a_line_waits_until_the_carrier_answers_the_cancelling(
         assert await _matches(desk) == 1
         assert await _clearings(desk) == (0 if in_time else 1)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

@@ -2,6 +2,7 @@
 (docs/design-storefront.md §7, §9)."""
 
 import asyncio
+import random
 import re
 from dataclasses import dataclass
 
@@ -80,6 +81,7 @@ async def _pays(shops: Shops, session_id: CheckoutSessionId) -> None:
 
 def test_a_merchant_sees_what_is_left_bought_and_being_paid_of_its_number(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 9))
@@ -110,11 +112,12 @@ def test_a_merchant_sees_what_is_left_bought_and_being_paid_of_its_number(
         assert "stock: 9" in _row(page, small).source
         assert not _row(page, small).can_take_back
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_form_shown_before_a_buyer_paid_is_refused_and_asks_to_count_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -132,11 +135,12 @@ def test_a_form_shown_before_a_buyer_paid_is_refused_and_asks_to_count_again(
             assert _row(page, small).being_paid == "1"
         assert await count_rows(shops.url, SAID) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_one_number_holds_for_every_variant_without_its_own(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -159,12 +163,12 @@ def test_one_number_holds_for_every_variant_without_its_own(
         assert "You set none" in shown
         assert (await left(shops, S), await left(shops, M)) == (0, 5)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("quantity", ["", "-1", "1.5", "1000000", "007", "many"])
 def test_a_number_we_cannot_read_changes_nothing(
-    database_url: str, quantity: str
+    database_url: str, quantity: str, rng: random.Random
 ) -> None:
     """An empty one neither: only its own button takes a number back."""
 
@@ -177,11 +181,12 @@ def test_a_number_we_cannot_read_changes_nothing(
         assert (await send(shops, PATH, {"quantity": "3"})).status_code == 422
         assert await count_rows(shops.url, SAID) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_number_for_a_variant_the_shop_does_not_have_is_refused(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -206,11 +211,12 @@ def test_a_number_for_a_variant_the_shop_does_not_have_is_refused(
         assert "Your shop has no variants yet." in page
         assert await count_rows(shops.url, SAID) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_page_read_as_a_buyer_pays_never_hides_the_payment_from_its_form(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """It stops after each number of statements until the payment is done: either it
     shows the payment, or its form is refused."""
@@ -258,6 +264,6 @@ def test_a_page_read_as_a_buyer_pays_never_hides_the_payment_from_its_form(
             shown = "shown" if row.being_paid == "1" else "not shown"
             ended.add(f"{shown}, {'saved' if saved else 'refused'}")
 
-        run_shops(database_url, body)
+        run_shops(database_url, body, rng)
     # One that shows it may be refused all the same.
     assert ended == {"shown, saved", "not shown, refused", "shown, refused"}, ended

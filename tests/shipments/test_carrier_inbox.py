@@ -5,6 +5,7 @@ events out. Every merchant, buyer and address here is made up."""
 import asyncio
 import hashlib
 import hmac
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -129,6 +130,7 @@ async def _post_carrier(
 
 def test_fat_pushes_become_one_fact_per_event_for_the_shipment(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -158,10 +160,12 @@ def test_fat_pushes_become_one_fact_per_event_for_the_shipment(
             == 0
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_push_sent_twice_is_stored_once(database_url: str) -> None:
+def test_a_push_sent_twice_is_stored_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -171,11 +175,12 @@ def test_a_push_sent_twice_is_stored_once(database_url: str) -> None:
         assert await count_rows(setup.url, "SELECT count(*) FROM carrier_inbox") == 1
         assert len(await _received(setup)) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_badly_signed_push_is_refused_and_redelivered_later(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -191,10 +196,12 @@ def test_a_badly_signed_push_is_refused_and_redelivered_later(
         await drain(setup)
         assert len(await _received(setup)) == 6
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_thin_push_fetches_the_shipments_events(database_url: str) -> None:
+def test_a_thin_push_fetches_the_shipments_events(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_THIN)
         shipment = await labelled_shipment(setup)
@@ -207,11 +214,12 @@ def test_a_thin_push_fetches_the_shipments_events(database_url: str) -> None:
         assert len(received) == 1
         assert received[0].kind == ShipmentEventKind.PICKED_UP
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -245,7 +253,7 @@ def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
         assert received[0].shipment_id == labelled.id
         assert received[0].kind == ShipmentEventKind.PICKED_UP
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
@@ -254,7 +262,9 @@ async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
         await run_only(worker, setup.wired.http, (consumer,), setup.clock[0], setup.rng)
 
 
-def test_an_event_waits_while_extra_labels_are_sorted_out(database_url: str) -> None:
+def test_an_event_waits_while_extra_labels_are_sorted_out(
+    database_url: str, rng: random.Random
+) -> None:
     """The shipment has the number it means to keep already, but only a
     labelled one is sure to keep it: a person may still book another."""
 
@@ -286,7 +296,7 @@ def test_an_event_waits_while_extra_labels_are_sorted_out(database_url: str) -> 
         assert await _matched_by_the_match(setup) == 1
         assert labelled.tracking_status == TrackingStatus.PICKED_UP
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _matched_by_the_match(setup: Setup) -> int:
@@ -300,6 +310,7 @@ async def _matched_by_the_match(setup: Setup) -> int:
 
 def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The order the bank pattern exists for: the decoder looks before the
     label's tracking number commits and stores the event after, so the
@@ -359,11 +370,12 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
         assert received.shipment_id == labelled.id
         assert received.kind == ShipmentEventKind.PICKED_UP
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_event_for_a_label_never_ours_is_kept_once_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -386,10 +398,12 @@ def test_an_event_for_a_label_never_ours_is_kept_once_for_a_person(
         )
         assert await _received(setup) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_unknown_carrier_code_is_kept_as_other(database_url: str) -> None:
+def test_an_unknown_carrier_code_is_kept_as_other(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -403,11 +417,12 @@ def test_an_unknown_carrier_code_is_kept_as_other(database_url: str) -> None:
         assert received.kind == ShipmentEventKind.OTHER
         assert received.carrier_code == "weather_delay"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         unknown = await setup.wired.control.post(
@@ -436,7 +451,7 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
         assert wrong == 401
         assert await count_rows(setup.url, "SELECT count(*) FROM carrier_inbox") == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -447,7 +462,10 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
     ],
 )
 def test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly(
-    database_url: str, mode: CarrierTrackingMode, kind: UndecodableKind
+    database_url: str,
+    mode: CarrierTrackingMode,
+    kind: UndecodableKind,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, mode)
@@ -459,11 +477,12 @@ def test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly(
         await assert_failed_undecodable(setup.url, decoder, kind, CarrierInboxId(kept))
         assert await rows_written(setup.url, decoder) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Two events wait for their label, and the decoder no longer reads the
     second one's bytes: the first, already sent on by then, rolls back."""
@@ -517,4 +536,4 @@ def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
         )
         assert await _matched_by_the_match(setup) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

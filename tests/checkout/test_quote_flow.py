@@ -124,11 +124,11 @@ class Setup:
 async def _with_setup(
     url: str,
     body: Callable[[Setup], Awaitable[None]],
+    rng: random.Random,
     market: MarketSet | None = None,
     hs_code: HsCode = KNITTED_SHIRT,
 ) -> None:
     clock = [NOW]
-    rng = random.Random(1)
     wired = wire(url, lambda: clock[0], lambda: rng)
     async with await connect(url) as conn, transaction(conn):
         await load_market(conn, market or quote_market(), "test", ACTOR, NOW, rng)
@@ -191,6 +191,7 @@ async def _drain(setup: Setup) -> None:
 
 def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         form = await setup.wired.control.get(setup.page)
@@ -267,10 +268,12 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
         assert session_json["quote"]["valid_until"] == "2026-11-18T10:00:00Z"
         assert "line1" not in api.text  # the address itself is not returned
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_delivery_of_one_day_is_not_said_to_take_days(database_url: str) -> None:
+def test_a_delivery_of_one_day_is_not_said_to_take_days(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _post(setup, "/address", SG_ADDRESS)
         page = words((await setup.wired.control.get(setup.page)).text)
@@ -279,11 +282,12 @@ def test_a_delivery_of_one_day_is_not_said_to_take_days(database_url: str) -> No
 
     transit = "exp,SG,1,1,verified,,,,\neco,SG,5,8,verified,,,,\n"
     market = quote_market({"transit": transit})
-    asyncio.run(_with_setup(database_url, body, market))
+    asyncio.run(_with_setup(database_url, body, rng, market))
 
 
 def test_a_bad_address_is_shown_back_with_its_errors_and_nothing_stored(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bad = SG_ADDRESS | {addresses.POSTCODE: "12", addresses.EMAIL: ""}
@@ -295,11 +299,12 @@ def test_a_bad_address_is_shown_back_with_its_errors_and_nothing_stored(
         assert 'value="Tan Mei Ling"' in response.text  # kept for the buyer
         assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_an_address_in_digits_or_text_we_cannot_store_is_shown_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         for wrong, says in (
@@ -311,10 +316,10 @@ def test_an_address_in_digits_or_text_we_cannot_store_is_shown_back(
             assert says in words(response.text)
         assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_cross_site_post_is_refused(database_url: str) -> None:
+def test_a_cross_site_post_is_refused(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         response = await setup.wired.control.post(
             f"{setup.page}/address",
@@ -324,10 +329,12 @@ def test_a_cross_site_post_is_refused(database_url: str) -> None:
         assert response.status_code == 403
         assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_refused_quote_says_why_in_buyer_words(database_url: str) -> None:
+def test_a_refused_quote_says_why_in_buyer_words(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         response = await _post(setup, "/address", TH_ADDRESS)
         assert response.status_code == 303
@@ -342,11 +349,12 @@ def test_a_refused_quote_says_why_in_buyer_words(database_url: str) -> None:
         )
 
     # TH has a duty rate for chapter 61 only; a woven shirt has none.
-    asyncio.run(_with_setup(database_url, body, None, HsCode("620520")))
+    asyncio.run(_with_setup(database_url, body, rng, None, HsCode("620520")))
 
 
 def test_the_page_waits_while_the_carriers_price_is_fetched(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         response = await _post(setup, "/address", SG_ADDRESS)
@@ -372,10 +380,12 @@ def test_the_page_waits_while_the_carriers_price_is_fetched(
         page = (await setup.wired.control.get(setup.page)).text
         assert 'http-equiv="refresh"' not in page
 
-    asyncio.run(_with_setup(database_url, body, live_market()))
+    asyncio.run(_with_setup(database_url, body, rng, live_market()))
 
 
-def test_a_lapsed_quote_can_be_priced_again(database_url: str) -> None:
+def test_a_lapsed_quote_can_be_priced_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _post(setup, "/address", SG_ADDRESS)
         refused = await _post(setup, "/refresh", {})
@@ -391,10 +401,12 @@ def test_a_lapsed_quote_can_be_priced_again(database_url: str) -> None:
         held = words((await setup.wired.control.get(setup.page)).text)
         assert "This price is held until 18-Nov-2026 10:30 UTC" in held
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_session_takes_at_most_its_number_of_addresses(database_url: str) -> None:
+def test_a_session_takes_at_most_its_number_of_addresses(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         for _ in range(MAX_ADDRESSES):
             response = await _post(setup, "/address", SG_ADDRESS)
@@ -405,11 +417,12 @@ def test_a_session_takes_at_most_its_number_of_addresses(database_url: str) -> N
         count = await count_rows(setup.url, "SELECT count(*) FROM checkout_address")
         assert count == MAX_ADDRESSES
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_an_expired_session_sends_the_buyer_back_to_the_shop(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         setup.clock[0] = NOW + SESSION_LIFETIME
@@ -425,10 +438,12 @@ def test_an_expired_session_sends_the_buyer_back_to_the_shop(
             session = await session_by_id(conn, setup.session_id)
         assert session.state.value == "expired"
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_the_staff_page_lists_the_session_and_its_quote(database_url: str) -> None:
+def test_the_staff_page_lists_the_session_and_its_quote(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _post(setup, "/address", SG_ADDRESS)
         listing = words(
@@ -442,4 +457,4 @@ def test_the_staff_page_lists_the_session_and_its_quote(database_url: str) -> No
         assert "for SG" in said and "Made 18-Nov-2026 09:30 UTC" in said
         assert "Tan Mei Ling" not in said  # the address is not shown
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))

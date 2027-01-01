@@ -4,6 +4,7 @@ request in, the page and the rows out. Every merchant, buyer and address
 here is made up."""
 
 import asyncio
+import random
 import uuid
 
 from postgresql_kit.connection import transaction
@@ -37,6 +38,7 @@ def _said(response_location: str) -> str:
 
 def test_a_person_links_a_credit_no_rule_matched_on_the_bank_page(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -84,11 +86,12 @@ def test_a_person_links_a_credit_no_rule_matched_on_the_bank_page(
         page = await setup.wired.control.get(page_url)
         assert "(dev)" in words(page.text)
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
 def test_an_entry_no_payout_explains_takes_one_note_and_books_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -127,11 +130,12 @@ def test_an_entry_no_payout_explains_takes_one_note_and_books_nothing(
             == entries_before
         )
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
 def test_a_payout_whose_credit_arrived_short_is_flagged_and_takes_a_note(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
@@ -160,11 +164,12 @@ def test_a_payout_whose_credit_arrived_short_is_flagged_and_takes_a_note(
         text = words((await setup.wired.control.get(page_url)).text)
         assert "correspondent bank charge" in text and "flagged:" not in text
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
 def test_bank_accounts_are_listed_by_name_whatever_the_case(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -185,10 +190,10 @@ def test_bank_accounts_are_listed_by_name_whatever_the_case(
             text = words((await setup.wired.control.get(url)).text)
             assert text.index("Älfa") < text.index("alpha") < text.index("Beta"), url
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
-def test_the_sandbox_books_the_banks_day(database_url: str) -> None:
+def test_the_sandbox_books_the_banks_day(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         bank = await open_bank(setup)
         await paid(setup)
@@ -205,4 +210,4 @@ def test_the_sandbox_books_the_banks_day(database_url: str) -> None:
         await look_again(setup)
         assert await count_rows(setup.url, "SELECT count(*) FROM bank_match") == 1
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))

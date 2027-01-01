@@ -3,6 +3,7 @@ order page, the merchant's API and the staff pages, on a real database against t
 carrier and PSP. Every merchant, buyer and address here is made up."""
 
 import asyncio
+import random
 from dataclasses import replace
 from typing import Any
 
@@ -96,6 +97,7 @@ CLAIM = {
 
 def test_a_buyer_withdraws_in_two_steps_and_sends_the_goods_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         url = await order_url(setup)
@@ -150,10 +152,12 @@ def test_a_buyer_withdraws_in_two_steps_and_sends_the_goods_back(
         assert "The goods arrived back." in page
         assert "We refunded" in page
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_a_label_is_only_of_its_orders_own_open_return(database_url: str) -> None:
+def test_a_label_is_only_of_its_orders_own_open_return(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         url = await order_url(setup)
         await asked(setup, sold)
@@ -175,10 +179,12 @@ def test_a_label_is_only_of_its_orders_own_open_return(database_url: str) -> Non
         assert "This return is closed." in page
         assert "Contact us if you sent them" in page
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_a_buyer_who_keeps_the_goods_reads_so(database_url: str) -> None:
+def test_a_buyer_who_keeps_the_goods_reads_so(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
         url = await order_url(setup)
@@ -193,10 +199,12 @@ def test_a_buyer_who_keeps_the_goods_reads_so(database_url: str) -> None:
         again = await setup.wired.control.get(f"{url}/withdraw")
         assert again.status_code == 303
 
-    with_sold(database_url, KeepIt(), body)
+    with_sold(database_url, KeepIt(), body, rng)
 
 
-def test_a_buyer_claims_and_reads_the_answer(database_url: str) -> None:
+def test_a_buyer_claims_and_reads_the_answer(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         url = await order_url(setup)
         assert "Report a problem with the goods" in await _page(setup, url)
@@ -215,7 +223,7 @@ def test_a_buyer_claims_and_reads_the_answer(database_url: str) -> None:
         assert "Your request was not accepted." in page
         assert "The reason given: it was <cut>" in page
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 @pytest.mark.parametrize(
@@ -233,7 +241,7 @@ def test_a_buyer_claims_and_reads_the_answer(database_url: str) -> None:
     ],
 )
 def test_a_form_that_is_refused_comes_back_filled_in(
-    database_url: str, way: str, changed: dict[str, str], said: str
+    database_url: str, way: str, changed: dict[str, str], said: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
@@ -248,14 +256,14 @@ def test_a_form_that_is_refused_comes_back_filled_in(
             assert "a seam is open" in page
         assert await count_rows(setup.url, RETURNS) == 0
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 @pytest.mark.parametrize(
     "bad", [{"number": "x"}, {"explanation": "a\x00b"}, {"explanation": "x" * 2001}]
 )
 def test_what_is_no_form_of_ours_is_refused(
-    database_url: str, bad: dict[str, str]
+    database_url: str, bad: dict[str, str], rng: random.Random
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
@@ -268,10 +276,12 @@ def test_what_is_no_form_of_ours_is_refused(
         gone = await setup.wired.control.get("http://mor/o/nobodys/claim")
         assert gone.status_code == 404
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_line_breaks_count_as_a_browser_counts_them(database_url: str) -> None:
+def test_line_breaks_count_as_a_browser_counts_them(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         url = await order_url(setup)
         long = "a\r\n" * 999 + "ab"  # 2,000 characters in the browser
@@ -280,10 +290,12 @@ def test_line_breaks_count_as_a_browser_counts_them(database_url: str) -> None:
         (made,) = await returns_of(setup, sold)
         assert made.explanation == long.replace("\r\n", "\n")
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_another_form_beside_the_first_is_not_taken_for_it(database_url: str) -> None:
+def test_another_form_beside_the_first_is_not_taken_for_it(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         url = await order_url(setup)
         first = await _send(setup, f"{url}/withdraw", {"number": "1", "units-0": "1"})
@@ -298,11 +310,12 @@ def test_another_form_beside_the_first_is_not_taken_for_it(database_url: str) ->
         assert again.status_code == 303
         assert len(await returns_of(setup, sold)) == 2
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_buyer_after_the_window_reads_so_and_may_still_claim(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
@@ -319,11 +332,12 @@ def test_a_buyer_after_the_window_reads_so_and_may_still_claim(
         assert "Confirm withdrawal" not in late.text
         assert (await _send(setup, f"{url}/claim", CLAIM)).status_code == 303
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_payment_that_gives_no_parts_back_takes_everything_and_says_why(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         url = await order_url(setup)
@@ -336,10 +350,12 @@ def test_a_payment_that_gives_no_parts_back_takes_everything_and_says_why(
         assert whole.status_code == 303
         assert len(await returns_of(setup, sold)) == 1
 
-    with_sold(database_url, depot(), body, wiring=WHOLE_ONLY)
+    with_sold(database_url, depot(), body, rng, wiring=WHOLE_ONLY)
 
 
-def test_too_late_to_cancel_leads_to_the_withdrawal(database_url: str) -> None:
+def test_too_late_to_cancel_leads_to_the_withdrawal(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -370,7 +386,7 @@ def test_too_late_to_cancel_leads_to_the_withdrawal(database_url: str) -> None:
         soon = await _send(setup, f"{url}/claim", CLAIM)
         assert "not delivered yet" in words(soon.text)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the merchant's API -----------------------------------------------------------
@@ -397,7 +413,9 @@ def _code(answer: httpx2.Response) -> str:
     return answer.json()["error"]["code"]
 
 
-def test_a_merchant_reads_and_approves_a_claim_once_per_key(database_url: str) -> None:
+def test_a_merchant_reads_and_approves_a_claim_once_per_key(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         requested_at = setup.clock[0]
         return_id = await claimed(setup, sold)
@@ -455,10 +473,12 @@ def test_a_merchant_reads_and_approves_a_claim_once_per_key(database_url: str) -
         assert ended["send_by"] is not None
         assert ended["refund_id"].startswith("ref_")
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_a_merchant_rejects_with_a_reason_and_only_its_own(database_url: str) -> None:
+def test_a_merchant_rejects_with_a_reason_and_only_its_own(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await claimed(setup, sold)
         auth = await merchant_auth(setup)
@@ -483,10 +503,12 @@ def test_a_merchant_rejects_with_a_reason_and_only_its_own(database_url: str) ->
         shown = rejected.json()
         assert (shown["state"], shown["rejected_because"]) == ("rejected", "worn")
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_a_merchant_too_late_or_refunded_since_is_told_so(database_url: str) -> None:
+def test_a_merchant_too_late_or_refunded_since_is_told_so(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         auth = await merchant_auth(setup)
         return_id = await claimed(setup, sold, quantity=2)
@@ -498,11 +520,12 @@ def test_a_merchant_too_late_or_refunded_since_is_told_so(database_url: str) -> 
         late = await _decide(setup, auth, return_id, "reject", "k-1", {"reason": "x"})
         assert (late.status_code, _code(late)) == (409, "answer_time_over")
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_merchant_pages_through_its_returns_the_newest_first(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         auth = await merchant_auth(setup)
@@ -537,7 +560,7 @@ def test_a_merchant_pages_through_its_returns_the_newest_first(
             )
         assert [return_public_id(seen.id) for seen in one] == [newer]
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_page_of_returns_says_whether_there_are_more() -> None:
@@ -570,7 +593,9 @@ async def _waiting(setup: Setup) -> list[ReturnRequestId]:
     return ids
 
 
-def test_staff_judge_a_claim_the_merchant_let_pass(database_url: str) -> None:
+def test_staff_judge_a_claim_the_merchant_let_pass(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         assert "No returns yet." in await _page(setup, STAFF)
         return_id = await claimed(setup, sold)
@@ -598,11 +623,12 @@ def test_staff_judge_a_claim_the_merchant_let_pass(database_url: str) -> None:
         assert (await api.get(unknown)).status_code == 404
         assert (await _send(setup, unknown, {"step": "approve"})).status_code == 404
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_staff_reject_a_claim_whose_units_were_refunded_since(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await claimed(setup, sold, quantity=2)
@@ -616,10 +642,12 @@ def test_staff_reject_a_claim_whose_units_were_refunded_since(
         form = {"step": "reject", "because": "you have your money"}
         assert "the claim is rejected" in await _staff_step(setup, return_id, form)
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
-def test_staff_refund_a_buyer_whose_label_cannot_be_booked(database_url: str) -> None:
+def test_staff_refund_a_buyer_whose_label_cannot_be_booked(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await carrier_leaves(setup)
         return_id = await asked(setup, sold)
@@ -650,7 +678,7 @@ def test_staff_refund_a_buyer_whose_label_cannot_be_booked(database_url: str) ->
         said = await _staff_step(setup, return_id, {"step": "refund"})
         assert "its buyer was refunded already" in said
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 async def _listed_shipments(setup: Setup) -> list[ShipmentId]:
@@ -662,7 +690,9 @@ async def _listed_shipments(setup: Setup) -> list[ShipmentId]:
     return ids
 
 
-def test_staff_open_a_return_again_that_was_sent_too_late(database_url: str) -> None:
+def test_staff_open_a_return_again_that_was_sent_too_late(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await asked(setup, sold)
         said = await _staff_step(setup, return_id, {"step": "reopen"})
@@ -682,11 +712,12 @@ def test_staff_open_a_return_again_that_was_sent_too_late(database_url: str) -> 
         assert len(await paid_back(setup)) == 1
         assert await _waiting(setup) == []
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_return_sent_too_late_waits_for_nobody_once_its_units_are_refunded(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await asked(setup, sold, quantity=2)
@@ -703,11 +734,12 @@ def test_a_return_sent_too_late_waits_for_nobody_once_its_units_are_refunded(
         said = await _staff_step(setup, return_id, {"step": "reopen"})
         assert "refunded since" in said
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_staff_see_a_return_the_carrier_lost_after_those_that_wait(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         lost = await asked(setup, sold)
@@ -730,4 +762,4 @@ def test_staff_see_a_return_the_carrier_lost_after_those_that_wait(
         assert "Cancelling the order" not in page
         assert return_public_id(lost) in page
 
-    with_sold(database_url, depot("LOST 9 Depot Lane"), body)
+    with_sold(database_url, depot("LOST 9 Depot Lane"), body, rng)

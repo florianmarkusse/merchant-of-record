@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,7 +74,7 @@ async def _styles(against: str | None) -> list[Styles]:
 
 async def _select(route: str, state: str | None) -> list[PageState]:
     await recreate_test_database()
-    pages = await page_states(TEST_URL)
+    pages = await page_states(TEST_URL, random.Random(0))
     on_route = [page for page in pages if page.route == route]
     if not on_route:
         routes = "\n".join(sorted({page.route for page in pages}))
@@ -108,7 +109,9 @@ async def _invoice_samples() -> list[InvoiceSample]:
 
     for goods_lines in (1, 100):
         await empty_tables(TEST_URL)
-        await with_setup(TEST_URL, WIRING, collect, line_count=goods_lines)
+        await with_setup(
+            TEST_URL, WIRING, collect, random.Random(0), line_count=goods_lines
+        )
         assert samples[-1].goods_lines == goods_lines
     return samples
 

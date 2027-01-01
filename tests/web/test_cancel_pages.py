@@ -3,6 +3,7 @@ API, the buyer's order page and the staff pages, on a real database against the 
 carrier. Every merchant, buyer and address here is made up."""
 
 import asyncio
+import random
 from dataclasses import dataclass
 from typing import Any
 
@@ -85,6 +86,7 @@ def _refused(answer: httpx2.Response) -> _Refused:
 
 def test_a_merchant_cancels_once_per_key_and_reads_how_it_ended(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -129,11 +131,13 @@ def test_a_merchant_cancels_once_per_key_and_reads_how_it_ended(
         parcel = read["shipment"]
         assert (parcel["booking"], parcel["label_url"]) == ("cancelled", None)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("known", [True, False])
-def test_a_merchant_too_late_is_told_so(database_url: str, known: bool) -> None:
+def test_a_merchant_too_late_is_told_so(
+    database_url: str, known: bool, rng: random.Random
+) -> None:
     """`known`: we heard of the scan before the merchant asked."""
 
     async def body(setup: Setup) -> None:
@@ -156,10 +160,12 @@ def test_a_merchant_too_late_is_told_so(database_url: str, known: bool) -> None:
         else:
             assert cancellation["state"] == "too_late"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_order_without_its_shipment_yet_asks_to_come_back(database_url: str) -> None:
+def test_an_order_without_its_shipment_yet_asks_to_come_back(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         await approve_at_the_psp(setup)
@@ -182,13 +188,15 @@ def test_an_order_without_its_shipment_yet_asks_to_come_back(database_url: str) 
             await setup.wired.control.post(send, headers=headers)
         ).status_code == 200
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the buyer's page ---------------------------------------------------------
 
 
-def test_the_buyer_confirms_and_reads_how_it_goes(database_url: str) -> None:
+def test_the_buyer_confirms_and_reads_how_it_goes(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         await labelled_shipment(setup)
@@ -227,10 +235,12 @@ def test_the_buyer_confirms_and_reads_how_it_goes(database_url: str) -> None:
             )
             assert unknown.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_buyer_too_late_is_told_whom_to_ask(database_url: str) -> None:
+def test_a_buyer_too_late_is_told_whom_to_ask(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -247,11 +257,12 @@ def test_a_buyer_too_late_is_told_whom_to_ask(database_url: str) -> None:
         assert "You can still withdraw from the contract, below." in page
         assert "Withdraw from contract here" in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_merchants_try_that_came_too_late_is_not_the_buyers_to_read(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -263,13 +274,15 @@ def test_a_merchants_try_that_came_too_late_is_not_the_buyers_to_read(
         assert "The carrier has your parcel." in page
         assert "too late" not in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the staff pages ----------------------------------------------------------
 
 
-def test_staff_cancel_and_say_what_the_carrier_answered(database_url: str) -> None:
+def test_staff_cancel_and_say_what_the_carrier_answered(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
             setup, CarrierTrackingMode.PUSH_FAT, DuplicateGuard.NONE
@@ -315,11 +328,12 @@ def test_staff_cancel_and_say_what_the_carrier_answered(database_url: str) -> No
         gone = await api.post(unknown, data=ask, headers=SAME_SITE)
         assert gone.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_staff_hear_that_the_carrier_has_it_and_cannot_ask_once_scanned(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
@@ -339,11 +353,12 @@ def test_staff_hear_that_the_carrier_has_it_and_cannot_ask_once_scanned(
         page = words((await api.get(address)).text)
         assert "Not cancelled: the carrier has the parcel" in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_staff_are_not_offered_to_cancel_a_parcel_on_its_way(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -360,4 +375,4 @@ def test_staff_are_not_offered_to_cancel_a_parcel_on_its_way(
         )
         assert "not+cancelled" in late.headers["location"]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

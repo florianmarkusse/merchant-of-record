@@ -1,6 +1,7 @@
 """A payout approved, sent through the fake rail and ended (docs/design-payouts.md §6 to
 §9): under each guard, by push and by poll, with every fault the fake has."""
 
+import random
 import uuid
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -153,7 +154,7 @@ class _AtTheRail:
 @BOTH_GUARDS
 @BOTH_MODES
 def test_an_approved_payout_is_sent_once_and_paid(
-    database_url: str, mode: RailStatusMode, guard: DuplicateGuard
+    database_url: str, mode: RailStatusMode, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, guard, mode)
@@ -186,12 +187,12 @@ def test_an_approved_payout_is_sent_once_and_paid(
         assert "123456789" not in shown
         assert "Approve " not in shown
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 @BOTH_MODES
 def test_a_failed_transfer_gives_the_money_back_and_the_next_month_pays_it(
-    database_url: str, mode: RailStatusMode
+    database_url: str, mode: RailStatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, mode=mode)
@@ -208,12 +209,12 @@ def test_a_failed_transfer_gives_the_money_back_and_the_next_month_pays_it(
             0,  # they stay with the payout that released them
         )
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 @BOTH_MODES
 def test_money_sent_back_days_after_it_was_paid_is_owed_again(
-    database_url: str, mode: RailStatusMode
+    database_url: str, mode: RailStatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, mode=mode)
@@ -226,11 +227,12 @@ def test_money_sent_back_days_after_it_was_paid_is_owed_again(
         assert await _in_transit(setup) == 0
         assert await _owed(setup) == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_polled_rail_is_asked_for_thirty_days_after_it_paid(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, mode=POLL)
@@ -244,10 +246,12 @@ def test_a_polled_rail_is_asked_for_thirty_days_after_it_paid(
             await _later(setup)
         assert await count_rows(setup.url, polls) == looked
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_an_event_twice_forged_or_out_of_order_counts_once(database_url: str) -> None:
+def test_an_event_twice_forged_or_out_of_order_counts_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await approve_payout(setup, payout_id)
@@ -266,10 +270,12 @@ def test_an_event_twice_forged_or_out_of_order_counts_once(database_url: str) ->
         assert len(history.events) == 2
         assert await _owed(setup) == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_an_event_of_no_transfer_of_ours_is_shown_to_staff(database_url: str) -> None:
+def test_an_event_of_no_transfer_of_ours_is_shown_to_staff(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         theirs = await send_unasked(setup, "not-ours", Money(100, Currency.SGD))
@@ -279,7 +285,7 @@ def test_an_event_of_no_transfer_of_ours_is_shown_to_staff(database_url: str) ->
         assert "not-ours" in listed
         assert await _payout_state(setup, payout_id) == PayoutState.AWAITING_APPROVAL
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- answers that are lost -----------------------------------------------------------
@@ -288,7 +294,7 @@ def test_an_event_of_no_transfer_of_ours_is_shown_to_staff(database_url: str) ->
 @BOTH_GUARDS
 @pytest.mark.parametrize("fault", ["timeout_after_work", "fail_500_after_work"])
 def test_an_answer_lost_after_the_work_never_pays_twice(
-    database_url: str, guard: DuplicateGuard, fault: str
+    database_url: str, guard: DuplicateGuard, fault: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, guard)
@@ -299,10 +305,12 @@ def test_an_answer_lost_after_the_work_never_pays_twice(
         await _release(setup, payout_id, "paid")
         assert await _payout_state(setup, payout_id) == PayoutState.PAID
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_rail_with_keys_is_sent_a_lost_transfer_again(database_url: str) -> None:
+def test_a_rail_with_keys_is_sent_a_lost_transfer_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, KEYED)
         await rail_fault(setup, "fail_500")
@@ -312,11 +320,12 @@ def test_a_rail_with_keys_is_sent_a_lost_transfer_again(database_url: str) -> No
         assert history.instructions[0].sends == 2
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_transfer_that_never_left_is_sent_again_whatever_the_guard(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, UNKEYED)
@@ -328,11 +337,12 @@ def test_a_transfer_that_never_left_is_sent_again_whatever_the_guard(
         assert await _states(setup, payout_id) == [TransferState.PENDING]
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_rail_without_keys_that_shows_nothing_waits_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, UNKEYED)
@@ -358,11 +368,12 @@ def test_a_rail_without_keys_that_shows_nothing_waits_for_a_person(
         assert "needs nobody any more" in again
         assert await _owed(setup) == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_person_may_look_again_at_a_transfer_until_it_ended(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
@@ -385,10 +396,12 @@ def test_a_person_may_look_again_at_a_transfer_until_it_ended(
         after = await press(setup, payout_id, "look-again", form)
         assert "needs nobody any more" in after
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_looking_again_finds_what_the_rail_never_told_us(database_url: str) -> None:
+def test_looking_again_finds_what_the_rail_never_told_us(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await approve_payout(setup, payout_id)
@@ -405,10 +418,12 @@ def test_looking_again_finds_what_the_rail_never_told_us(database_url: str) -> N
             assert await _payout_state(setup, payout_id) == state
         assert await _owed(setup) == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_paid_transfer_the_rail_no_longer_shows_stays_paid(database_url: str) -> None:
+def test_a_paid_transfer_the_rail_no_longer_shows_stays_paid(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await approve_payout(setup, payout_id)
@@ -424,7 +439,7 @@ def test_a_paid_transfer_the_rail_no_longer_shows_stays_paid(database_url: str) 
         assert "does not show the transfer" in await show_payout(setup, payout_id)
         assert await _owed(setup) == 0
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- what staff are told ------------------------------------------------------------
@@ -440,7 +455,7 @@ async def _listed(setup: Setup) -> str:
     ("method", "days"), [(PayoutMethod.LOCAL_TRANSFER, 3), (PayoutMethod.SWIFT, 7)]
 )
 def test_a_payout_not_paid_in_time_is_listed_as_late(
-    database_url: str, method: PayoutMethod, days: int
+    database_url: str, method: PayoutMethod, days: int, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         account = await make_rail(setup)
@@ -460,10 +475,12 @@ def test_a_payout_not_paid_in_time_is_listed_as_late(
         await _release(setup, payout_id, "paid")
         assert "Late" not in await _listed(setup)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_payout_without_its_money_is_late_too(database_url: str) -> None:
+def test_a_payout_without_its_money_is_late_too(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         account = await make_rail(setup)
         await set_up(setup, sgd(1000), rail=PayoutRail(account.id, None))
@@ -474,12 +491,12 @@ def test_a_payout_without_its_money_is_late_too(database_url: str) -> None:
         setup.clock[0] += timedelta(days=4)
         assert "Late" in await _listed(setup)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 @pytest.mark.parametrize("outcomes", [("failed",), ("paid", "returned")])
 def test_a_transfer_that_did_not_arrive_is_listed_until_its_money_is_paid_again(
-    database_url: str, outcomes: tuple[str, ...]
+    database_url: str, outcomes: tuple[str, ...], rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
@@ -494,7 +511,7 @@ def test_a_transfer_that_did_not_arrive_is_listed_until_its_money_is_paid_again(
         await press(setup, again.payout_id, "refuse")  # so it is not paid after all
         assert "Failed or sent back" in await _listed(setup)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- news of one given up -----------------------------------------------------------
@@ -502,6 +519,7 @@ def test_a_transfer_that_did_not_arrive_is_listed_until_its_money_is_paid_again(
 
 def test_news_of_a_transfer_a_person_gave_up_takes_the_money_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, UNKEYED)
@@ -516,10 +534,12 @@ def test_news_of_a_transfer_a_person_gave_up_takes_the_money_again(
         assert await _in_transit(setup) == PRICE
         assert await _owed(setup) == 0
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_transfer_of_another_amount_waits_for_a_person(database_url: str) -> None:
+def test_a_transfer_of_another_amount_waits_for_a_person(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await approve_payout(setup, payout_id)
@@ -531,10 +551,12 @@ def test_a_transfer_of_another_amount_waits_for_a_person(database_url: str) -> N
         assert await _states(setup, payout_id) == [TransferState.NEEDS_PERSON]
         assert await _payout_state(setup, payout_id) == PayoutState.INSTRUCTED
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_refused_account_ends_the_transfer(database_url: str) -> None:
+def test_a_refused_account_ends_the_transfer(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await rail_fault(setup, "account_refused")
@@ -544,11 +566,12 @@ def test_a_refused_account_ends_the_transfer(database_url: str) -> None:
         assert await _owed(setup) == PRICE
         assert "account_refused" in await show_payout(setup, payout_id)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_payout_above_the_rails_limit_goes_in_parts_and_only_a_failed_one_returns(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, most_minor=2000)
@@ -564,7 +587,7 @@ def test_a_payout_above_the_rails_limit_goes_in_parts_and_only_a_failed_one_retu
         assert await _payout_state(setup, payout_id) == PayoutState.FAILED
         assert await _in_transit(setup) == 3000
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- the decision --------------------------------------------------------------------
@@ -572,6 +595,7 @@ def test_a_payout_above_the_rails_limit_goes_in_parts_and_only_a_failed_one_retu
 
 def test_a_balance_that_shrank_withdraws_it_and_runs_the_month_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         payout_id = await _waiting(setup)
@@ -593,10 +617,12 @@ def test_a_balance_that_shrank_withdraws_it_and_runs_the_month_again(
         due = "SELECT count(*) FROM outbox WHERE message_type = 'merchant_payout_due'"
         assert await count_rows(setup.url, due) == 2
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_refused_payout_waits_for_the_next_month(database_url: str) -> None:
+def test_a_refused_payout_waits_for_the_next_month(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         assert "a person refused it" in await press(setup, payout_id, "refuse")
@@ -610,7 +636,7 @@ def test_a_refused_payout_waits_for_the_next_month(database_url: str) -> None:
         assert await _made(setup) == 0
         assert (await next_month(setup)).paid_minor == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 async def _move_account(setup: Setup, currency: Currency) -> None:
@@ -631,6 +657,7 @@ async def _move_account(setup: Setup, currency: Currency) -> None:
 
 def test_an_account_changed_since_is_shown_before_money_goes_there(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
@@ -649,11 +676,12 @@ def test_an_account_changed_since_is_shown_before_money_goes_there(
             )
         assert last_four == "3210"
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_merchant_now_paid_in_another_currency_gets_a_new_payout(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
@@ -665,11 +693,12 @@ def test_a_merchant_now_paid_in_another_currency_gets_a_new_payout(
         assert await _owed(setup) == PRICE
         assert await _made(setup) == 0
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_nothing_is_approved_for_a_suspended_merchant_or_without_a_rail(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
@@ -692,10 +721,12 @@ def test_nothing_is_approved_for_a_suspended_merchant_or_without_a_rail(
         assert why in await press(setup, payout_id, "approve", {"destination": "1"})
         assert await _payout_state(setup, payout_id) == PayoutState.AWAITING_APPROVAL
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_two_approvals_at_once_send_it_once(database_url: str) -> None:
+def test_two_approvals_at_once_send_it_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         results: list[object] = []
@@ -714,10 +745,12 @@ def test_two_approvals_at_once_send_it_once(database_url: str) -> None:
         await drain(setup)
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_forged_or_foreign_form_changes_nothing(database_url: str) -> None:
+def test_a_forged_or_foreign_form_changes_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         page = payout_page(payout_id)
@@ -738,10 +771,12 @@ def test_a_forged_or_foreign_form_changes_nothing(database_url: str) -> None:
         assert bad.status_code == 400
         assert await _payout_state(setup, payout_id) == PayoutState.AWAITING_APPROVAL
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_the_sandbox_page_ends_a_transfer(database_url: str) -> None:
+def test_the_sandbox_page_ends_a_transfer(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await approve_payout(setup, payout_id)
@@ -772,4 +807,4 @@ def test_the_sandbox_page_ends_a_transfer(database_url: str) -> None:
             await drain(setup)
             assert await _payout_state(setup, payout_id) == state
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)

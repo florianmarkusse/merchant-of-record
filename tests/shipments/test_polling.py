@@ -2,6 +2,7 @@
 from the label to the poll that ends it, and the times between polls."""
 
 import asyncio
+import random
 from datetime import datetime, timedelta
 
 import pytest
@@ -158,6 +159,7 @@ async def _passes(setup: Setup, time: timedelta) -> Shipment:
 
 def test_a_delivered_parcel_is_polled_until_its_return_window_closes(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -177,11 +179,12 @@ def test_a_delivered_parcel_is_polled_until_its_return_window_closes(
         assert closed.polling_state == PollingState.OVER
         assert await _open_polls(setup) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_withdrawal_the_last_look_finds_keeps_the_parcel_polled(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -205,12 +208,14 @@ def test_a_withdrawal_the_last_look_finds_keeps_the_parcel_polled(
     line1 = f"WITHDRAW {SG_ADDRESS['line1']}"
     asyncio.run(
         with_setup(
-            database_url, FAT_SALE_KEYED, body, buyer=SG_ADDRESS | {"line1": line1}
+            database_url, FAT_SALE_KEYED, body, rng, buyer=SG_ADDRESS | {"line1": line1}
         )
     )
 
 
-def test_a_returned_parcel_is_polled_no_more(database_url: str) -> None:
+def test_a_returned_parcel_is_polled_no_more(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
@@ -224,13 +229,14 @@ def test_a_returned_parcel_is_polled_no_more(database_url: str) -> None:
     line1 = f"RETURN {SG_ADDRESS['line1']}"
     asyncio.run(
         with_setup(
-            database_url, FAT_SALE_KEYED, body, buyer=SG_ADDRESS | {"line1": line1}
+            database_url, FAT_SALE_KEYED, body, rng, buyer=SG_ADDRESS | {"line1": line1}
         )
     )
 
 
 def test_a_parcel_without_news_goes_to_a_person_who_polls_it_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -258,11 +264,12 @@ def test_a_parcel_without_news_goes_to_a_person_who_polls_it_again(
         page = await setup.wired.control.get("http://mor/staff/shipments")
         assert "Poll again</button>" not in page.text
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_label_booked_met_by_two_workers_at_once_starts_one_poll(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Through the consumer table, whose lock keeps the two apart."""
 
@@ -301,10 +308,12 @@ def test_a_label_booked_met_by_two_workers_at_once_starts_one_poll(
         assert outcomes == [Applied(), Stale()]
         assert len(await _open_polls(setup)) == before + 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_two_people_polling_again_at_once_start_one_poll(database_url: str) -> None:
+def test_two_people_polling_again_at_once_start_one_poll(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
@@ -320,11 +329,13 @@ def test_two_people_polling_again_at_once_start_one_poll(database_url: str) -> N
         assert answers == [PolledAgain(), PollingNotStopped()]
         assert len(await _open_polls(setup)) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("script", ["fail_500", "timeout_after_work"])
-def test_a_failed_fetch_ends_no_polling(database_url: str, script: str) -> None:
+def test_a_failed_fetch_ends_no_polling(
+    database_url: str, script: str, rng: random.Random
+) -> None:
     """The carrier fails once 45 quiet days are over: only its answer, that
     there is still nothing new, stops the polling."""
 
@@ -342,14 +353,14 @@ def test_a_failed_fetch_ends_no_polling(database_url: str, script: str) -> None:
         answered = await _passes(setup, HOUR)
         assert answered.polling_state == PollingState.STOPPED
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
     "mode", [CarrierTrackingMode.PUSH_FAT, CarrierTrackingMode.PUSH_THIN]
 )
 def test_a_carrier_that_pushes_is_not_polled(
-    database_url: str, mode: CarrierTrackingMode
+    database_url: str, mode: CarrierTrackingMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, mode)
@@ -360,4 +371,4 @@ def test_a_carrier_that_pushes_is_not_polled(
         assert followed.polling_state == PollingState.NOT_POLLED
         assert await _open_polls(setup) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

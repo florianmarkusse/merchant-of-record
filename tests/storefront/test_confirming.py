@@ -1,5 +1,6 @@
 """Orders that wait for their merchant (docs/design-storefront.md §7)."""
 
+import random
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
@@ -101,6 +102,7 @@ WAITS = Stands(state=ConfirmationState.AWAITING_MERCHANT, shipments=0, refunds=0
 
 def test_an_order_from_stock_gets_its_label_once_its_merchant_confirms(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -124,11 +126,12 @@ def test_an_order_from_stock_gets_its_label_once_its_merchant_confirms(
         await work_after(shops, TIME_TO_CONFIRM)
         assert await _stands(shops, order_id) == stands
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_an_order_waits_if_any_line_has_no_number_and_not_if_each_has(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -140,7 +143,7 @@ def test_an_order_waits_if_any_line_has_no_number_and_not_if_each_has(
         mixed = await buy(shops, merchant_id, {S: 1, M: 1})
         assert await _stands(shops, mixed) == WAITS
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -191,6 +194,7 @@ async def _held_for_a_carrier(conn: Connection, order_id: OrderId) -> int:
 
 def test_out_of_stock_refunds_whole_at_the_merchants_cost_and_holds_the_goods_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -221,10 +225,12 @@ def test_out_of_stock_refunds_whole_at_the_merchants_cost_and_holds_the_goods_ba
         assert await left(shops, S) == 2
         assert "Correct the stock" not in (await fetch(shops, "orders")).text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_merchant_that_has_it_after_all_sells_it_again(database_url: str) -> None:
+def test_a_merchant_that_has_it_after_all_sells_it_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id)
@@ -236,10 +242,12 @@ def test_a_merchant_that_has_it_after_all_sells_it_again(database_url: str) -> N
         assert "We sell it again." in said
         assert await left(shops, S) == 3
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_an_order_nobody_answered_for_two_days_is_refunded(database_url: str) -> None:
+def test_an_order_nobody_answered_for_two_days_is_refunded(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id, {S: 2, M: 1})
@@ -258,7 +266,7 @@ def test_an_order_nobody_answered_for_two_days_is_refunded(database_url: str) ->
         await work(shops)
         assert (await _stands(shops, order_id)).shipments == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 async def _order_page(shops: Shops, order_id: OrderId) -> str:
@@ -271,7 +279,9 @@ async def _order_page(shops: Shops, order_id: OrderId) -> str:
         )
 
 
-def test_a_buyer_cancels_on_its_page_while_the_order_waits(database_url: str) -> None:
+def test_a_buyer_cancels_on_its_page_while_the_order_waits(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id)
@@ -296,10 +306,12 @@ def test_a_buyer_cancels_on_its_page_while_the_order_waits(database_url: str) ->
         late = await _answer(shops, order_id, "confirm")
         assert "Do not send it: the order was cancelled" in late
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_merchant_cancels_a_confirmed_order_in_its_admin(database_url: str) -> None:
+def test_a_merchant_cancels_a_confirmed_order_in_its_admin(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id)
@@ -312,10 +324,12 @@ def test_a_merchant_cancels_a_confirmed_order_in_its_admin(database_url: str) ->
         await work(shops)
         assert (await _stands(shops, order_id)).refunds == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_nothing_is_refunded_by_itself_while_the_order_waits(database_url: str) -> None:
+def test_nothing_is_refunded_by_itself_while_the_order_waits(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         order_id = await buy(shops, merchant_id)
@@ -332,12 +346,12 @@ def test_nothing_is_refunded_by_itself_while_the_order_waits(database_url: str) 
             )
         assert refused == NotRefundable("not_confirmed")
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize(("outcome", "refunds"), [("won", 1), ("lost", 0)])
 def test_a_refund_a_dispute_held_up_is_asked_for_once_it_is_won(
-    database_url: str, outcome: str, refunds: int
+    database_url: str, outcome: str, refunds: int, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -380,23 +394,25 @@ def test_a_refund_a_dispute_held_up_is_asked_for_once_it_is_won(
         await work(shops)
         assert (await _stands(shops, order_id)).refunds == refunds
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_another_merchants_order_is_not_answered(database_url: str) -> None:
+def test_another_merchants_order_is_not_answered(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         stranger = OrderId((await the_connection(shops)).id)
         path = f"orders/{order_public_id(stranger)}/answer"
         assert (await send(shops, path, {"answer": "confirm"})).status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("confirmed_first", [True, False])
 @pytest.mark.parametrize("other", ["buyer cancels", "time is up", "out of stock"])
 def test_a_confirmation_and_an_end_wait_for_each_other(
-    database_url: str, other: str, *, confirmed_first: bool
+    database_url: str, other: str, *, confirmed_first: bool, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -431,10 +447,12 @@ def test_a_confirmation_and_an_end_wait_for_each_other(
         shipped = 1 if confirmed_first else 0
         assert (stands.shipments, stands.refunds) == (shipped, 1 - shipped)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_cancelled_order_tells_who_asked(database_url: str) -> None:
+def test_a_cancelled_order_tells_who_asked(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         order_id = await buy(shops, merchant_id)
@@ -450,10 +468,12 @@ def test_a_cancelled_order_tells_who_asked(database_url: str) -> None:
         )
         assert again == asked
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_shared_stock_hold_lasts_until_the_pool_changes(database_url: str) -> None:
+def test_shared_stock_hold_lasts_until_the_pool_changes(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         shirt = sharing(SHIRT, 3)
         merchant_id = await live_shop(shops, shirt)
@@ -469,4 +489,4 @@ def test_shared_stock_hold_lasts_until_the_pool_changes(database_url: str) -> No
         await work(shops)
         assert await left(shops, M) == 4
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

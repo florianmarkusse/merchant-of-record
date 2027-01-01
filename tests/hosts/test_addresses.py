@@ -3,6 +3,7 @@
 
 import asyncio
 import dataclasses
+import random
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -78,6 +79,7 @@ async def _own(shops: Shops, names: Names, host: HostName, used_for: HostUse) ->
 
 def test_an_address_is_used_once_its_record_leads_to_us_and_it_opens(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
@@ -117,11 +119,12 @@ def test_an_address_is_used_once_its_record_leads_to_us_and_it_opens(
             assert (await its(conn, seller, STOREFRONT)).state == HostState.SERVING
             assert await states_of(conn, host) == ["asked", "pointing", "serving"]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_record_taken_away_sends_buyers_to_our_address_until_it_is_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
@@ -150,10 +153,12 @@ def test_a_record_taken_away_sends_buyers_to_our_address_until_it_is_back(
             await _pass(shops, names, 2)
             assert (await _get(shops, home)).status_code == 303
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_record_left_behind_gives_the_name_to_nobody_else(database_url: str) -> None:
+def test_a_record_left_behind_gives_the_name_to_nobody_else(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
         names = Names()
@@ -172,10 +177,12 @@ def test_a_record_left_behind_gives_the_name_to_nobody_else(database_url: str) -
             assert (await its(conn, thief, CHECKOUT)).state == HostState.ASKED
         assert (await _get(shops, f"http://{ABROAD}/")).status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_an_address_taken_away_while_we_look_stays_away(database_url: str) -> None:
+def test_an_address_taken_away_while_we_look_stays_away(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
         names = Names()
@@ -200,10 +207,12 @@ def test_an_address_taken_away_while_we_look_stays_away(database_url: str) -> No
             )
             assert await states_of(conn, host) == ["asked", "ended"]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_name_goes_to_the_merchant_its_record_names_now(database_url: str) -> None:
+def test_a_name_goes_to_the_merchant_its_record_names_now(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
         names = Names()
@@ -220,11 +229,12 @@ def test_a_name_goes_to_the_merchant_its_record_names_now(database_url: str) -> 
             await _pass(shops, names, 1)
             assert (await its(conn, buyer, CHECKOUT)).state == HostState.SERVING
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_of_two_that_take_a_name_at_once_the_second_waits_and_does_not_have_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         now, rng = shops.clock[0], shops.rng
@@ -246,11 +256,12 @@ def test_of_two_that_take_a_name_at_once_the_second_waits_and_does_not_have_it(
         await second_waits(shops.url, takes(0), takes(1))
         assert held[1] == HeldBy(hosts[0].id)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_checkout_at_its_merchants_address_and_no_other_merchants(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
@@ -295,10 +306,12 @@ def test_a_checkout_at_its_merchants_address_and_no_other_merchants(
         for page in ("/", "/sign-in", "/v1/balance", "/c/cs_x", "/o/x", "/staff"):
             assert (await _get(shops, f"http://{PAY}{page}")).status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_cart_at_its_own_address_leads_back_there(database_url: str) -> None:
+def test_a_cart_at_its_own_address_leads_back_there(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         await _own(shops, Names(), ABROAD, STOREFRONT)
@@ -319,7 +332,7 @@ def test_a_cart_at_its_own_address_leads_back_there(database_url: str) -> None:
             )
         assert back == f"{origin}/en/sg/cart"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- the merchant's page -------------------------------------------------------------
@@ -327,6 +340,7 @@ def test_a_cart_at_its_own_address_leads_back_there(database_url: str) -> None:
 
 def test_a_merchant_asks_for_an_address_looks_and_takes_it_away(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
@@ -358,10 +372,12 @@ def test_a_merchant_asks_for_an_address_looks_and_takes_it_away(
         assert "removed before" in await enter(shops, "address/remove", shown)
         assert "removed before" in await enter(shops, "address/look", shown)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_an_address_that_cannot_be_used_is_refused_with_why(database_url: str) -> None:
+def test_an_address_that_cannot_be_used_is_refused_with_why(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
 
@@ -380,11 +396,12 @@ def test_an_address_that_cannot_be_used_is_refused_with_why(database_url: str) -
         await refused(ABROAD, "need one each", "checkout")
         assert await count_rows(shops.url, "SELECT count(*) FROM merchant_host") == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_merchant_without_a_shop_has_an_address_for_its_checkout_alone(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         seller = await new_seller(shops.url, "By API", shops.clock[0], shops.rng)
@@ -399,7 +416,7 @@ def test_a_merchant_without_a_shop_has_an_address_for_its_checkout_alone(
         saved = await post(shops.wired, path, form | {"used_for": "checkout"}, token)
         assert saved.headers["location"] == f"{path}?said=address_asked"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- looking -------------------------------------------------------------------------
@@ -407,6 +424,7 @@ def test_a_merchant_without_a_shop_has_an_address_for_its_checkout_alone(
 
 def test_a_certificate_is_only_for_a_name_whose_record_leads_to_us(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         seller = await live_shop(shops, SHIRT)
@@ -415,7 +433,7 @@ def test_a_certificate_is_only_for_a_name_whose_record_leads_to_us(
             await ask(conn, seller, PAY, CHECKOUT, shops.clock[0], shops.rng)
             assert await answered_names(conn) == [ABROAD]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_server_asks_the_network_and_a_laptop_does_not() -> None:

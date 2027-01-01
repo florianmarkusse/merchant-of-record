@@ -2,6 +2,7 @@
 order, whichever of the refund and the invoice was there first."""
 
 import asyncio
+import random
 from dataclasses import dataclass, replace
 
 from postgresql_kit.rows import fetch_all
@@ -113,6 +114,7 @@ async def _credited(setup: Setup) -> list[_Summed]:
 
 def test_each_refund_gets_the_next_note_and_together_they_undo_the_invoice(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -131,11 +133,12 @@ def test_each_refund_gets_the_next_note_and_together_they_undo_the_invoice(
             assert note.invoice == "INV-2043-000001"
         assert await _credited(setup) == await _invoiced(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_refund_asked_for_before_the_invoice_is_noted_once_it_is_there(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -148,11 +151,12 @@ def test_a_refund_asked_for_before_the_invoice_is_noted_once_it_is_there(
         await drain(setup)
         assert [note.refund_number for note in await _notes(setup)] == [1, 2]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_invoice_and_a_refund_at_once_still_leave_one_note(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -176,11 +180,12 @@ def test_an_invoice_and_a_refund_at_once_still_leave_one_note(
         await drain(setup)
         assert len(await _notes(setup)) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_payout_that_failed_and_its_next_try_keep_the_one_note(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -196,11 +201,13 @@ def test_a_payout_that_failed_and_its_next_try_keep_the_one_note(
         assert await count_rows(setup.url, NOTES) == 1
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, refunds="pending"), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, refunds="pending"), body, rng)
     )
 
 
-def test_money_taken_without_an_order_gets_no_note(database_url: str) -> None:
+def test_money_taken_without_an_order_gets_no_note(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
         await drain(setup)
@@ -210,4 +217,4 @@ def test_money_taken_without_an_order_gets_no_note(database_url: str) -> None:
         assert await count_rows(setup.url, "SELECT count(*) FROM refund") == 1
         assert await count_rows(setup.url, NOTES) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

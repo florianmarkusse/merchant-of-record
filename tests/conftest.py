@@ -1,6 +1,5 @@
 import asyncio
 import os
-import random
 from collections.abc import Iterator
 
 import pytest
@@ -25,8 +24,9 @@ from tests.run_clock import make_moments_view
 
 
 # Every test fails on a thread started outside `thread_audit_allowed`
-# (fuzzing.md, Checks).
-pytest_plugins = ["fuzz_check.thread_audit"]
+# (fuzzing.md, Checks), and gets its random source from the run's seed
+# (fuzzing.md, Example Tests).
+pytest_plugins = ["fuzz_check.thread_audit", "fuzz_check.example_seed"]
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -98,13 +98,6 @@ settings.load_profile(PROFILE)
 def hypothesis_profile() -> Profile:
     """For `tests.budget.examples`."""
     return PROFILE
-
-
-@pytest.fixture
-def rng() -> random.Random:
-    """The test's one random source: ids made from two sources with one seed
-    and one moment would be the same id."""
-    return random.Random(0)
 
 
 async def _prepare_test_database() -> None:

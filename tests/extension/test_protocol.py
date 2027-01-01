@@ -1,6 +1,7 @@
 """What every extension of ours does for a buyer in a merchant's shop
 (docs/design-in-shop.md §2, §5), each driven as a buyer does."""
 
+import random
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -55,6 +56,7 @@ def _in_a_selling_shop(
     database_url: str,
     extension: Extension,
     body: Callable[[Shops, DrivenExtension], Awaitable[None]],
+    rng: random.Random,
 ) -> None:
     async def with_a_key(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -62,12 +64,12 @@ def _in_a_selling_shop(
             await driven.put_in_key(await new_key(shops))
             await body(shops, driven)
 
-    run_shops(database_url, with_a_key)
+    run_shops(database_url, with_a_key, rng)
 
 
 @each_extension
 def test_a_buyer_goes_from_the_shops_cart_to_our_checkout(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 2, MEDIUM: 1})
@@ -82,12 +84,12 @@ def test_a_buyer_goes_from_the_shops_cart_to_our_checkout(
             session = await session_by_id(conn, _checkout_of(pressed))
         assert session.cancel_url == cart, "the way back to the shop's cart"
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_the_shop_empties_the_cart_only_of_a_buyer_who_paid(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -97,12 +99,12 @@ def test_the_shop_empties_the_cart_only_of_a_buyer_who_paid(
         assert str(SMALL) not in await driven.look_at_cart(cart)
         assert str(SMALL) not in await driven.look_at_cart(cart)
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_buyer_reads_our_reason_and_stays_at_the_cart(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         await put(shops, with_stock(SHIRT, 2))
@@ -121,12 +123,12 @@ def test_a_buyer_reads_our_reason_and_stays_at_the_cart(
         assert await count_sessions(shops) == 0
         _checkout_of(await driven.buy_abroad(fits, SG, {}))
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_after_a_lost_answer_the_next_press_gets_the_same_checkout(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -142,12 +144,12 @@ def test_after_a_lost_answer_the_next_press_gets_the_same_checkout(
         assert str(again) == made
         assert await count_sessions(shops) == 1
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_changed_request_after_a_lost_one_is_a_request_of_its_own(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -155,12 +157,12 @@ def test_a_changed_request_after_a_lost_one_is_a_request_of_its_own(
         assert (await driven.buy_abroad(cart, US, {})).leads_to is None
         _checkout_of(await driven.buy_abroad(cart, SG, {}))
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_shop_whose_key_is_no_longer_good_keeps_its_buyer_at_the_cart(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -174,12 +176,12 @@ def test_a_shop_whose_key_is_no_longer_good_keeps_its_buyer_at_the_cart(
         await work(shops)
         assert (await driven.buy_abroad(cart, SG, {})).leads_to is None
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_second_press_leads_to_the_checkout_there_is(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -193,12 +195,12 @@ def test_a_second_press_leads_to_the_checkout_there_is(
         assert _checkout_of(await driven.buy_abroad(cart, SG, {})) == typed
         assert await count_sessions(shops) == 2
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_buyer_who_is_paying_gets_no_second_checkout_to_pay(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -218,12 +220,12 @@ def test_a_buyer_who_is_paying_gets_no_second_checkout_to_pay(
         assert str(SMALL) not in await driven.look_at_cart(cart)
         assert await count_sessions(shops) == 1
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_checkout_that_is_over_is_followed_by_a_new_one(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -231,12 +233,12 @@ def test_a_checkout_that_is_over_is_followed_by_a_new_one(
         shops.clock[0] += SESSION_LIFETIME
         assert _checkout_of(await driven.buy_abroad(cart, SG, {})) != first
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_what_a_buyer_typed_in_the_shop_survives_a_lost_answer(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         cart = await driven.fill_cart({SMALL: 1})
@@ -250,12 +252,12 @@ def test_what_a_buyer_typed_in_the_shop_survives_a_lost_answer(
         for text in TYPED.values():
             assert f'value="{text}"' in page.text
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)
 
 
 @each_extension
 def test_a_shop_keeps_the_countries_it_heard_while_we_do_not_answer(
-    extension: Extension, database_url: str
+    extension: Extension, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops, driven: DrivenExtension) -> None:
         heard = await driven.countries()
@@ -275,4 +277,4 @@ def test_a_shop_keeps_the_countries_it_heard_while_we_do_not_answer(
         await driven.put_in_key(newer)
         assert await driven.countries() == heard
 
-    _in_a_selling_shop(database_url, extension, body)
+    _in_a_selling_shop(database_url, extension, body, rng)

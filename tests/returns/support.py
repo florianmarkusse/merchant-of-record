@@ -103,6 +103,7 @@ def with_sold(
     url: str,
     wanted: Wanted | None,
     body: Callable[[Setup, Sold], Awaitable[None]],
+    rng: random.Random,
     *,
     arrives: bool = True,
     mode: CarrierTrackingMode = CarrierTrackingMode.PUSH_FAT,
@@ -123,7 +124,7 @@ def with_sold(
             await scan(setup, carrier, shipment, whole=True)
         await body(setup, Sold(await only_order(setup), carrier))
 
-    asyncio.run(with_setup(url, wiring, run, price, buyer=buyer, market=market))
+    asyncio.run(with_setup(url, wiring, run, rng, price, buyer=buyer, market=market))
 
 
 async def ask(

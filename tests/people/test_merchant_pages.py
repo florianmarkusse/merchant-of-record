@@ -3,6 +3,7 @@
 (tests/shops/test_shop_pages.py): here, who may, from where, and what differs."""
 
 import asyncio
+import random
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -93,7 +94,9 @@ class Signed:
     base: str
 
 
-def _run(url: str, body: Callable[[Signed], Awaitable[None]]) -> None:
+def _run(
+    url: str, body: Callable[[Signed], Awaitable[None]], rng: random.Random
+) -> None:
     async def opened(shops: Shops) -> None:
         async with await connect(url) as conn, transaction(conn):
             now, rng = shops.clock[0], shops.rng
@@ -104,7 +107,7 @@ def _run(url: str, body: Callable[[Signed], Awaitable[None]]) -> None:
         await work(shops)
         await body(await _signed(shops))
 
-    asyncio.run(with_shops(url, "signed", opened))
+    asyncio.run(with_shops(url, "signed", opened, rng))
 
 
 async def _signed(shops: Shops) -> Signed:
@@ -150,6 +153,7 @@ async def _product_path(signed: Signed) -> str:
 
 def test_a_person_enters_what_its_shop_lacks_and_is_named_for_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(signed: Signed) -> None:
         start = (await home(signed.shops.wired, signed.token)).text
@@ -174,10 +178,12 @@ def test_a_person_enters_what_its_shop_lacks_and_is_named_for_it(
             )
         assert who == f"{ActorKind.PERSON} {LINH}"
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
-def test_nobody_opens_a_merchants_pages_but_its_people(database_url: str) -> None:
+def test_nobody_opens_a_merchants_pages_but_its_people(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(signed: Signed) -> None:
         wired = signed.shops.wired
         other = await new_seller(
@@ -220,19 +226,23 @@ def test_nobody_opens_a_merchants_pages_but_its_people(database_url: str) -> Non
         assert await count_rows(signed.shops.url, BOXES) == 0
         assert MINH not in await _see(signed, "people")
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
-def test_the_cookie_opens_nothing_in_a_shops_admin(database_url: str) -> None:
+def test_the_cookie_opens_nothing_in_a_shops_admin(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(signed: Signed) -> None:
         address = f"/shops/{signed.shops.app.id}/products"
         answer = await fetch(signed.shops.wired, address, signed.token)
         assert answer.status_code == 401
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
-def test_a_shop_that_left_is_told_to_write_to_us(database_url: str) -> None:
+def test_a_shop_that_left_is_told_to_write_to_us(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(signed: Signed) -> None:
         await uninstall(signed.shops)
         await work(signed.shops)
@@ -253,7 +263,7 @@ def test_a_shop_that_left_is_told_to_write_to_us(database_url: str) -> None:
         assert late.headers["location"] == HOME
         assert await count_rows(signed.shops.url, BOXES) == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 # --- a merchant without a shop -------------------------------------------------------
@@ -261,6 +271,7 @@ def test_a_shop_that_left_is_told_to_write_to_us(database_url: str) -> None:
 
 def test_a_merchant_without_a_shop_has_the_pages_that_need_none(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         wired = shops.wired
@@ -289,7 +300,7 @@ def test_a_merchant_without_a_shop_has_the_pages_that_need_none(
         assert saved.headers["location"] == f"{base}/boxes?said=saved"
         assert await count_rows(shops.url, BOXES) == 1
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 # --- a form that is refused ----------------------------------------------------------
@@ -341,7 +352,11 @@ WEAVER = {"name": "Weaver & Co.", "line1": "1 Loom Street", "city": "Hue"}
     ],
 )
 def test_a_refused_form_comes_back_with_what_was_typed(
-    database_url: str, path: str, form: dict[str, str], kept: tuple[str, ...]
+    database_url: str,
+    path: str,
+    form: dict[str, str],
+    kept: tuple[str, ...],
+    rng: random.Random,
 ) -> None:
     async def body(signed: Signed) -> None:
         if path == "prices":
@@ -357,7 +372,7 @@ def test_a_refused_form_comes_back_with_what_was_typed(
         assert f'action="{signed.base}/{where}"' in refused.text
         assert "People</a>" in refused.text, "it is the page itself"
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 # --- its people ----------------------------------------------------------------------
@@ -375,6 +390,7 @@ async def _person_id(url: str, email: str) -> str:
 
 def test_a_person_adds_and_removes_colleagues_and_never_itself(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(signed: Signed) -> None:
         wired, url = signed.shops.wired, signed.shops.url
@@ -399,7 +415,7 @@ def test_a_person_adds_and_removes_colleagues_and_never_itself(
         assert "you cannot remove yourself" in itself.text
         assert LINH in await _see(signed, "people")
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @dataclass(frozen=True)
@@ -424,7 +440,9 @@ async def _people_now(url: str) -> list[str]:
     return [row.email for row in rows]
 
 
-def test_of_two_who_remove_each_other_at_once_one_stays(database_url: str) -> None:
+def test_of_two_who_remove_each_other_at_once_one_stays(
+    database_url: str, rng: random.Random
+) -> None:
     """The second stops after each number of statements until the first is done."""
 
     async def at_once(signed: Signed, stop: int) -> None:
@@ -463,7 +481,7 @@ def test_of_two_who_remove_each_other_at_once_one_stays(database_url: str) -> No
         async def body(signed: Signed, stop: int = stop) -> None:
             await at_once(signed, stop)
 
-        _run(database_url, body)
+        _run(database_url, body, rng)
 
 
 # --- what differs by platform --------------------------------------------------------
@@ -471,6 +489,7 @@ def test_of_two_who_remove_each_other_at_once_one_stays(database_url: str) -> No
 
 def test_an_order_is_confirmed_by_a_person_who_signed_in(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -487,7 +506,7 @@ def test_an_order_is_confirmed_by_a_person_who_signed_in(
         nobody = await fetch(shops.wired, label, None)
         assert nobody.headers["location"] == SIGN_IN
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 @pytest.mark.parametrize(
@@ -495,7 +514,7 @@ def test_an_order_is_confirmed_by_a_person_who_signed_in(
     [(ShopPlatform.WOOCOMMERCE, False), (ShopPlatform.SHOPIFY, True)],
 )
 def test_a_page_speaks_of_the_platform_its_shop_is_on(
-    database_url: str, platform: ShopPlatform, *, in_shopify: bool
+    database_url: str, platform: ShopPlatform, *, in_shopify: bool, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         now, rng, url = shops.clock[0], shops.rng, shops.url
@@ -543,22 +562,24 @@ def test_a_page_speaks_of_the_platform_its_shop_is_on(
         where = (await fetch(shops.wired, f"{base}/storefront", token)).text
         assert ("the brand settings of your shop" in where) == in_shopify
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
 def test_a_product_in_the_shop_is_linked_to_where_a_browser_can_go(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(signed: Signed) -> None:
         page = await _see(signed, await _product_path(signed))
         link = f"{signed.shops.app.base_url}/{SHOP}/admin/products/p-1"
         assert f'<a href="{link}">See it in your shop</a>' in page
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_shopifys_address_of_a_product_opens_in_its_admin_alone(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         app = replace(shops.app, platform=ShopPlatform.SHOPIFY)
@@ -567,4 +588,4 @@ def test_shopifys_address_of_a_product_opens_in_its_admin_alone(
         assert inside == "shopify://admin/products/7"
         assert registry.product_address(app, SHOP, product, in_admin=False) is None
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))

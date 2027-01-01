@@ -1,6 +1,8 @@
 """A storefront as a buyer's browser meets it (docs/design-storefront.md §6): its host,
 who may look, what is shown, and the cart up to checkout."""
 
+import random
+
 import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
@@ -51,6 +53,7 @@ async def _change_slug(shops: Shops, merchant_id: MerchantId, wanted: str) -> bo
 
 def test_a_storefronts_host_shows_its_pages_alone_and_ours_none_of_them(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -62,11 +65,12 @@ def test_a_storefronts_host_shows_its_pages_alone_and_ours_none_of_them(
         async with visitor_at(shops, StorefrontSlug("nobody")) as visitor:
             assert (await visitor.get("/")).status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_the_policy_lets_the_cart_lead_to_checkout_and_shows_the_shops_pictures(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -81,10 +85,12 @@ def test_the_policy_lets_the_cart_lead_to_checkout_and_shows_the_shops_pictures(
         assert "frame-ancestors 'none'" in policy
         assert '<meta name="robots" content="noindex"' in answer.text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_link_with_a_country_leads_to_the_page_for_it(database_url: str) -> None:
+def test_a_link_with_a_country_leads_to_the_page_for_it(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         async with visitor_at(shops, SLUG) as visitor:
@@ -94,11 +100,12 @@ def test_a_link_with_a_country_leads_to_the_page_for_it(database_url: str) -> No
             for unknown in ("/en/xx", "/fr/sg", "/products/x"):
                 assert (await visitor.get(unknown)).status_code == 404, unknown
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_preview_opens_by_its_private_link_alone_and_sells_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops, SHIRT)
@@ -123,7 +130,7 @@ def test_a_preview_opens_by_its_private_link_alone_and_sells_nothing(
             assert gone.status_code == 303 and gone.headers["location"] == "/"
         assert await _sessions(shops) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 async def _sessions(shops: Shops) -> int:
@@ -131,7 +138,9 @@ async def _sessions(shops: Shops) -> int:
         return await one_value(conn, "SELECT count(*) FROM checkout_session", {}, int)
 
 
-def test_buyers_see_only_what_can_be_sold(database_url: str) -> None:
+def test_buyers_see_only_what_can_be_sold(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT, with_stock(goods("p-2", "OUT-S"), 0))
         async with visitor_at(shops, SLUG) as visitor:
@@ -139,11 +148,12 @@ def test_buyers_see_only_what_can_be_sold(database_url: str) -> None:
             assert page.count("Linen shirt") == 1
             assert "SGD" in page
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_cart_shows_its_total_and_leads_to_a_checkout_of_what_it_holds(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -166,10 +176,12 @@ def test_a_cart_shows_its_total_and_leads_to_a_checkout_of_what_it_holds(
             await set_line(visitor, variant, 0)
             assert "Your cart is empty" in (await visitor.get("/en/sg/cart")).text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_form_from_another_storefront_is_refused(database_url: str) -> None:
+def test_a_form_from_another_storefront_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         async with await connect(shops.url) as conn:
@@ -185,11 +197,12 @@ def test_a_form_from_another_storefront_is_refused(database_url: str) -> None:
         async with await connect(shops.url) as conn:
             assert await count(conn, "cart") == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_line_sold_out_since_is_named_and_no_checkout_starts(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -205,12 +218,12 @@ def test_a_line_sold_out_since_is_named_and_no_checkout_starts(
             assert "Go to checkout" not in refused.text
         assert await _sessions(shops) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("quantity", ["100", "-1", "x", ""])
 def test_a_quantity_out_of_bounds_changes_no_cart(
-    database_url: str, quantity: str
+    database_url: str, quantity: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -225,11 +238,12 @@ def test_a_quantity_out_of_bounds_changes_no_cart(
         async with await connect(shops.url) as conn:
             assert await count(conn, "cart") == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_paused_storefront_shows_its_goods_and_a_closed_one_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -243,11 +257,12 @@ def test_a_paused_storefront_shows_its_goods_and_a_closed_one_nothing(
             await work(shops)
             assert (await visitor.get("/en/sg")).status_code == 410
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_an_address_that_was_live_leads_on_and_is_nobody_elses(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops, SHIRT)
@@ -268,10 +283,12 @@ def test_an_address_that_was_live_leads_on_and_is_nobody_elses(
             back = await visitor.get("/")
             assert back.headers["location"] == "http://linen-house.shops.mor/"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_an_address_given_while_paused_is_kept_too(database_url: str) -> None:
+def test_an_address_given_while_paused_is_kept_too(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         async with await connect(shops.url) as conn, transaction(conn):
@@ -283,11 +300,12 @@ def test_an_address_given_while_paused_is_kept_too(database_url: str) -> None:
             led = await visitor.get("/")
             assert led.headers["location"] == "http://linen-house.shops.mor/"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_taken_address_is_refused_also_one_only_used_before(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         first = await live_shop(shops, SHIRT)
@@ -297,7 +315,7 @@ def test_a_taken_address_is_refused_also_one_only_used_before(
             assert not await _change_slug(shops, second, taken), taken
         assert await _change_slug(shops, second, "made-up")
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 async def _example(shops: Shops) -> MerchantId:
@@ -314,6 +332,7 @@ async def _example(shops: Shops) -> MerchantId:
 
 def test_our_example_is_open_to_all_says_so_and_never_goes_live(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -329,7 +348,7 @@ def test_our_example_is_open_to_all_says_so_and_never_goes_live(
             assert refused == NotMoved("example")
             assert await storefront_of(conn, ours) is not None
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 async def _price_by_carrier(shops: Shops) -> None:
@@ -342,6 +361,7 @@ async def _price_by_carrier(shops: Shops) -> None:
 
 def test_filling_a_cart_asks_the_carrier_and_looking_at_it_does_not(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     lookups = "SELECT count(*) FROM shipping_price_lookup"
 
@@ -369,11 +389,12 @@ def test_filling_a_cart_asks_the_carrier_and_looking_at_it_does_not(
             assert (await visitor.post("/en/th/cart/total")).status_code == 303
             assert await count_rows(shops.url, lookups) == 2
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_over_the_days_limit_the_cart_says_so_and_still_checks_out(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -391,4 +412,4 @@ def test_over_the_days_limit_the_cart_says_so_and_still_checks_out(
             started = await visitor.post("/en/sg/cart/checkout")
             assert started.status_code == 303
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

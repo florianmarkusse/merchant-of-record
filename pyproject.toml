@@ -141,6 +141,7 @@ candidates = [
     "css-size-token",
     "dataclass-projections",
     "environment-only-at-entry-points",
+    "example-seeds-from-the-run",
     "fromisoformat-only-in-dates",
     "isoformat-only-in-dates",
     "no-any-annotation",
@@ -227,6 +228,12 @@ reads-inside-transaction = [
     "src/mor/shops/__main__.py::connect_static_shop",
     "src/mor/web/shops.py::_open_again",
     "src/mor/web/shops.py::_open_first",
+]
+# A fuzzer's pinned regression runs that script their exact draws.
+example-seeds-from-the-run = [
+    "tests/flow/test_catalog_flow_fuzz.py::test_a_copy_may_stay_in_a_shop_that_left_without_telling_us",
+    "tests/flow/test_catalog_flow_fuzz.py::test_a_scene_goes_on_from_its_change_though_a_comparison_waits_to_be_retried",
+    "tests/flow/test_shipment_flow_fuzz.py::test_a_parcel_does_not_turn_up_twice_when_the_news_of_it_was_lost",
 ]
 # The test hands in a wrong type on purpose: the runtime check is what it tests.
 inline-suppression = [

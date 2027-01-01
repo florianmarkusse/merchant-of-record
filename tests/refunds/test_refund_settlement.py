@@ -2,6 +2,7 @@
 its captures, and each line books only its fee, once the try stands as it says."""
 
 import asyncio
+import random
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
@@ -114,7 +115,7 @@ RETURNED = _Line("refund_returned", "booked", None)
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
 def test_a_refund_is_settled_with_its_payment_and_its_fee_is_ours(
-    database_url: str, mode: SettlementMode
+    database_url: str, mode: SettlementMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -140,7 +141,9 @@ def test_a_refund_is_settled_with_its_payment_and_its_fee_is_ours(
         assert await balance_of(setup, "psp_fee_variance") == 2 * kept + 25
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, settlement_mode=mode), body)
+        with_setup(
+            database_url, replace(FAT_SALE_KEYED, settlement_mode=mode), body, rng
+        )
     )
 
 
@@ -155,6 +158,7 @@ async def _another_payment(setup: Setup) -> Setup:
 
 def test_a_polled_account_learns_from_its_settlement_that_the_money_came_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -175,7 +179,7 @@ def test_a_polled_account_learns_from_its_settlement_that_the_money_came_back(
         assert await balance_of(setup, "refund_payable") == -made.amount.amount_minor
         assert await balance_of(setup, "psp_clearing") == 0
 
-    asyncio.run(with_setup(database_url, POLLED, body))
+    asyncio.run(with_setup(database_url, POLLED, body, rng))
 
 
 async def _run_only(setup: Setup, consumers: Sequence[ConsumerName]) -> None:
@@ -183,7 +187,9 @@ async def _run_only(setup: Setup, consumers: Sequence[ConsumerName]) -> None:
         await run_only(worker, setup.wired.http, consumers, setup.clock[0], setup.rng)
 
 
-def test_a_line_ahead_of_the_refund_s_own_news_waits_for_it(database_url: str) -> None:
+def test_a_line_ahead_of_the_refund_s_own_news_waits_for_it(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         await _start_reading(setup)
@@ -207,7 +213,7 @@ def test_a_line_ahead_of_the_refund_s_own_news_waits_for_it(database_url: str) -
         assert await _lines(setup) == [CAPTURE, REFUND]
         assert await balance_of(setup, "psp_clearing") == 0
 
-    asyncio.run(with_setup(database_url, replace(POLLED, refunds="pending"), body))
+    asyncio.run(with_setup(database_url, replace(POLLED, refunds="pending"), body, rng))
 
 
 @dataclass(frozen=True)
@@ -236,7 +242,9 @@ async def _lose_the_answer(setup: Setup) -> _Lost:
 UNKEYED_PENDING = replace(POLLED, guard=DuplicateGuard.NONE, refunds="pending")
 
 
-def test_a_line_the_psp_sent_no_word_of_finds_the_lost_try(database_url: str) -> None:
+def test_a_line_the_psp_sent_no_word_of_finds_the_lost_try(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         lost = await _lose_the_answer(setup)
         await end_at_the_psp(setup, lost.at_the_psp, "succeeded")
@@ -249,10 +257,12 @@ def test_a_line_the_psp_sent_no_word_of_finds_the_lost_try(database_url: str) ->
         assert await _lines(setup) == [CAPTURE, REFUND]
         assert await balance_of(setup, "psp_clearing") == 0
 
-    asyncio.run(with_setup(database_url, UNKEYED_PENDING, body))
+    asyncio.run(with_setup(database_url, UNKEYED_PENDING, body, rng))
 
 
-def test_a_buyer_paid_twice_leaves_both_lines_booked(database_url: str) -> None:
+def test_a_buyer_paid_twice_leaves_both_lines_booked(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         lost = await _lose_the_answer(setup)
         assert await again(setup, lost.refund.refund_id) == TriedAgain(2)
@@ -276,10 +286,12 @@ def test_a_buyer_paid_twice_leaves_both_lines_booked(database_url: str) -> None:
         paid_too_much = await balance_of(setup, "refund_payable")
         assert paid_too_much == lost.refund.amount.amount_minor
 
-    asyncio.run(with_setup(database_url, UNKEYED_PENDING, body))
+    asyncio.run(with_setup(database_url, UNKEYED_PENDING, body, rng))
 
 
-def test_a_refund_made_on_the_psp_s_dashboard_is_a_person_s(database_url: str) -> None:
+def test_a_refund_made_on_the_psp_s_dashboard_is_a_person_s(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await paid_order(setup)
         await _start_reading(setup)
@@ -295,7 +307,7 @@ def test_a_refund_made_on_the_psp_s_dashboard_is_a_person_s(database_url: str) -
         assert await _lines(setup) == [CAPTURE, unknown]
         assert await _reconciliations(setup) == ["balanced"]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -310,7 +322,7 @@ def test_a_refund_made_on_the_psp_s_dashboard_is_a_person_s(database_url: str) -
     ],
 )
 def test_a_line_that_does_not_fit_its_refund_books_nothing(
-    database_url: str, changed: dict[str, str], kind: str
+    database_url: str, changed: dict[str, str], kind: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -362,11 +374,12 @@ def test_a_line_that_does_not_fit_its_refund_books_nothing(
         assert exceptions == [_Line("refund", "exception", kind)]
         assert await balance_of(setup, "psp_fee_variance") == fee
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_second_capture_and_its_refund_are_settled_and_leave_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -383,4 +396,4 @@ def test_a_second_capture_and_its_refund_are_settled_and_leave_nothing(
         assert await balance_of(setup, "psp_clearing") == 0
         assert await balance_of(setup, "psp_fee_collected") == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

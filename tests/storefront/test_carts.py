@@ -1,5 +1,6 @@
 """A buyer's cart (docs/design-storefront.md §6)."""
 
+import random
 import uuid
 from datetime import timedelta
 
@@ -38,6 +39,7 @@ def _variant(number: int) -> VariantId:
 
 def test_a_cart_holds_what_was_put_in_and_opens_only_by_its_own_token_and_storefront(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         now = shops.clock[0]
@@ -57,10 +59,12 @@ def test_a_cart_holds_what_was_put_in_and_opens_only_by_its_own_token_and_storef
             elsewhere = StorefrontId(uuid.UUID(int=9))
             assert await cart_of(conn, elsewhere, opened.token, now) is None
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_cart_takes_only_so_many_lines_and_of_each(database_url: str) -> None:
+def test_a_cart_takes_only_so_many_lines_and_of_each(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         now = shops.clock[0]
         merchant_id = await open_shop(shops)
@@ -79,10 +83,12 @@ def test_a_cart_takes_only_so_many_lines_and_of_each(database_url: str) -> None:
             assert many == CartRefused("too_many_of_one")
             assert await count(conn, "cart_line") == MOST_LINES
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_cart_goes_a_month_after_its_last_change(database_url: str) -> None:
+def test_a_cart_goes_a_month_after_its_last_change(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops)
         async with await connect(shops.url) as conn:
@@ -106,10 +112,12 @@ def test_a_cart_goes_a_month_after_its_last_change(database_url: str) -> None:
             assert await count(conn, "cart") == 0
             assert await count(conn, "cart_line") == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_cart_is_over_once_its_newest_checkout_is_paid(database_url: str) -> None:
+def test_a_cart_is_over_once_its_newest_checkout_is_paid(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, goods("p-1", "LIN-S"))
         cart_id = await cart_with(shops, merchant_id, {MerchantSku("LIN-S"): 1})
@@ -123,4 +131,4 @@ def test_a_cart_is_over_once_its_newest_checkout_is_paid(database_url: str) -> N
             await set_session_state(conn, session, SessionState.COMPLETED, None, None)
             assert await lock_cart(conn, cart_id, shops.clock[0]) is None
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

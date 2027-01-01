@@ -1,6 +1,7 @@
 """A shop's products as we hold them (docs/design-storefront.md §5): read after each
 webhook, whatever it says, and compared as a whole for what no webhook told."""
 
+import random
 from dataclasses import replace
 from datetime import timedelta
 
@@ -80,18 +81,21 @@ async def _run_states(shops: Shops) -> str:
         )
 
 
-def test_connecting_a_shop_reads_every_page_of_its_catalog(database_url: str) -> None:
+def test_connecting_a_shop_reads_every_page_of_its_catalog(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT, SCARF, BAG)
         assert await is_synced(shops)
         assert await _run_states(shops) == "finished"
         assert await count_rows(shops.url, "SELECT max(pages) FROM catalog_run") == 2
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_change_a_deletion_and_new_stock_are_read_after_their_webhooks(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT, SCARF)
@@ -107,10 +111,12 @@ def test_a_change_a_deletion_and_new_stock_are_read_after_their_webhooks(
         await work(shops)
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_stock_that_the_shop_counts_no_more_is_told_of_too(database_url: str) -> None:
+def test_stock_that_the_shop_counts_no_more_is_told_of_too(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
         uncounted = "SELECT count(*) FROM stock_pool WHERE quantity IS NULL"
@@ -120,10 +126,12 @@ def test_stock_that_the_shop_counts_no_more_is_told_of_too(database_url: str) ->
             assert await count_rows(shops.url, uncounted) == how_many
             assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_repeated_webhook_reads_again_and_changes_nothing(database_url: str) -> None:
+def test_a_repeated_webhook_reads_again_and_changes_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
         suggested = "SELECT count(*) FROM classification_suggestion"
@@ -135,10 +143,12 @@ def test_a_repeated_webhook_reads_again_and_changes_nothing(database_url: str) -
         assert await is_synced(shops)
         assert await count_rows(shops.url, suggested) == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_the_next_night_finds_what_no_webhook_told(database_url: str) -> None:
+def test_the_next_night_finds_what_no_webhook_told(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT, SCARF)
         await set_stock(shops, ShopVariantId("p-1-0"), 1, "held")
@@ -158,11 +168,12 @@ def test_the_next_night_finds_what_no_webhook_told(database_url: str) -> None:
             == 1
         )
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_shop_that_connects_again_is_compared_with_what_changed_meanwhile(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT, SCARF)
@@ -175,11 +186,13 @@ def test_a_shop_that_connects_again_is_compared_with_what_changed_meanwhile(
         await work(shops)
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize("kind", ["fail_500", "timeout_after_work"])
-def test_a_read_without_an_answer_is_made_again(database_url: str, kind: str) -> None:
+def test_a_read_without_an_answer_is_made_again(
+    database_url: str, kind: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops)
         await put(shops, SHIRT)
@@ -189,11 +202,12 @@ def test_a_read_without_an_answer_is_made_again(database_url: str, kind: str) ->
         await work_after(shops, timedelta(minutes=1))
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_platform_that_is_asked_too_often_is_asked_again_when_it_says(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await install(shops)
@@ -213,11 +227,12 @@ def test_a_platform_that_is_asked_too_often_is_asked_again_when_it_says(
         await work_after(shops, RETRY_AFTER)
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_shop_installed_anew_refuses_the_old_token_and_is_read_with_a_new_one(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -228,11 +243,12 @@ def test_a_shop_installed_anew_refuses_the_old_token_and_is_read_with_a_new_one(
         await work_after(shops, timedelta(minutes=1))
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_news_of_the_stock_of_an_unknown_item_waits_for_its_variant(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops)
@@ -248,11 +264,12 @@ def test_news_of_the_stock_of_an_unknown_item_waits_for_its_variant(
         assert await count_rows(shops.url, READS) == 2
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_news_of_a_pool_that_the_variants_we_hold_draw_on_only_later_waits_for_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -267,13 +284,15 @@ def test_news_of_a_pool_that_the_variants_we_hold_draw_on_only_later_waits_for_i
         assert await count_rows(shops.url, READS) == before + 2
         assert await is_synced(shops)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- our codes, as SKUs move ---------------------------------------------------------
 
 
-def test_a_sku_that_joins_a_classified_product_gets_its_code(database_url: str) -> None:
+def test_a_sku_that_joins_a_classified_product_gets_its_code(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
         await _classify(shops, SHIRT, "620449")
@@ -282,11 +301,12 @@ def test_a_sku_that_joins_a_classified_product_gets_its_code(database_url: str) 
         await work(shops)
         assert await code_of(shops, "LIN-L") == "620449"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_sku_given_twice_gets_the_code_of_the_product_that_keeps_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         dress = replace(goods("p-2", "LIN-S"), title="Linen dress")
@@ -298,11 +318,12 @@ def test_a_sku_given_twice_gets_the_code_of_the_product_that_keeps_it(
         await work(shops)
         assert await code_of(shops, "LIN-S") == "620449"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_sku_that_moves_to_a_product_without_a_code_has_none_any_more(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -319,7 +340,7 @@ def test_a_sku_that_moves_to_a_product_without_a_code_has_none_any_more(
         await work(shops)
         assert await code_of(shops, "LIN-S") == "620520"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 # --- the staff page ------------------------------------------------------------------
@@ -327,6 +348,7 @@ def test_a_sku_that_moves_to_a_product_without_a_code_has_none_any_more(
 
 def test_a_person_sees_skus_given_twice_and_asks_for_a_comparison(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         dress = replace(goods("p-2", "LIN-S"), title="Linen dress")
@@ -359,11 +381,12 @@ def test_a_person_sees_skus_given_twice_and_asks_for_a_comparison(
         page = await shops.wired.control.get(f"http://mor/staff/products/prd_{gone}")
         assert page.status_code == 404
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_person_sees_that_two_variants_of_a_product_are_the_same_choice(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         first, second, third = goods("p-1", "LIN-S", "LIN-M", "LIN-L").sizes
@@ -379,11 +402,12 @@ def test_a_person_sees_that_two_variants_of_a_product_are_the_same_choice(
         page = await shops.wired.control.get("http://mor/staff/products")
         assert "options no other variant of it has" not in page.text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_comparison_is_not_made_of_a_shop_that_is_not_connected(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await open_shop(shops, SHIRT)
@@ -398,7 +422,7 @@ def test_a_comparison_is_not_made_of_a_shop_that_is_not_connected(
         assert "not+compared" in asked.headers["location"]
         assert await _run_states(shops) == "finished"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_the_next_night_is_one_in_the_morning_in_hanoi() -> None:

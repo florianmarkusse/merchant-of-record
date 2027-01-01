@@ -97,7 +97,6 @@ MEDIUM = replace(dress_size("M"), price=Money(20_000, Currency.SGD), weight_g=60
 
 # --- the cart, pure ------------------------------------------------------------------
 
-_ids = random.Random(1)
 SELLER = SellerFacts(
     # Neither approved nor with a maker: a price needs neither.
     kyb_state=KybState.PENDING,
@@ -114,12 +113,12 @@ SELLER = SellerFacts(
 )
 
 
-def _line(details: VariantDetails, quantity: int) -> CartLine:
-    pool = StockPool(StockPoolId(new_uuid7(NOW, _ids)), 0)  # a price needs no stock
-    variant = Variant(VariantId(new_uuid7(NOW, _ids)), pool.id, details)
+def _line(details: VariantDetails, quantity: int, rng: random.Random) -> CartLine:
+    pool = StockPool(StockPoolId(new_uuid7(NOW, rng)), 0)  # a price needs no stock
+    variant = Variant(VariantId(new_uuid7(NOW, rng)), pool.id, details)
     product = Product(
-        id=ProductId(new_uuid7(NOW, _ids)),
-        merchant_id=MerchantId(new_uuid7(NOW, _ids)),
+        id=ProductId(new_uuid7(NOW, rng)),
+        merchant_id=MerchantId(new_uuid7(NOW, rng)),
         connection_id=None,
         pools=(pool,),
         details=LINEN_DRESS,
@@ -128,8 +127,10 @@ def _line(details: VariantDetails, quantity: int) -> CartLine:
     return CartLine(product=product, variant=variant, chosen=None, quantity=quantity)
 
 
-def test_a_cart_is_quoted_in_the_smallest_box_that_takes_its_weight() -> None:
-    lines = (_line(SMALL, 2), _line(MEDIUM, 1))
+def test_a_cart_is_quoted_in_the_smallest_box_that_takes_its_weight(
+    rng: random.Random,
+) -> None:
+    lines = (_line(SMALL, 2, rng), _line(MEDIUM, 1, rng))
     # 2 × 350 g (the product's weight) + 600 g (the variant's own) + a mailer of 50 g.
     assert cart_request(SELLER, lines, SG, NOW) == QuoteRequest(
         origin=VN,
@@ -154,21 +155,21 @@ def test_a_cart_is_quoted_in_the_smallest_box_that_takes_its_weight() -> None:
         on=NOW.date(),
         now=NOW,
     )
-    heavier = cart_request(SELLER, (_line(SMALL, 6),), SG, NOW)  # 2,100 g
+    heavier = cart_request(SELLER, (_line(SMALL, 6, rng),), SG, NOW)  # 2,100 g
     assert isinstance(heavier, QuoteRequest)
     assert heavier.parcel == Parcel(
         weight_g=2_450, length_mm=400, width_mm=300, height_mm=200
     )
 
 
-def test_a_cart_heavier_than_every_box_takes_fits_none() -> None:
-    assert cart_request(SELLER, (_line(SMALL, 15),), SG, NOW) == NoBoxFits(5_250)
+def test_a_cart_heavier_than_every_box_takes_fits_none(rng: random.Random) -> None:
+    assert cart_request(SELLER, (_line(SMALL, 15, rng),), SG, NOW) == NoBoxFits(5_250)
 
 
-def test_each_line_without_a_price_says_what_it_lacks() -> None:
-    priced = _line(SMALL, 1)
-    no_code = _line(replace(SMALL, merchant_sku=MerchantSku("NEW")), 1)
-    heavy = _line(replace(SMALL, weight_g=5_001), 1)
+def test_each_line_without_a_price_says_what_it_lacks(rng: random.Random) -> None:
+    priced = _line(SMALL, 1, rng)
+    no_code = _line(replace(SMALL, merchant_sku=MerchantSku("NEW")), 1, rng)
+    heavy = _line(replace(SMALL, weight_g=5_001), 1, rng)
     assert cart_request(SELLER, (priced, no_code, heavy), SG, NOW) == LinesLack(
         (
             LineLacks(no_code.variant.id, (Need.CLASSIFICATION,)),
@@ -177,8 +178,10 @@ def test_each_line_without_a_price_says_what_it_lacks() -> None:
     )
 
 
-def test_a_goods_price_on_a_placeholder_is_refused_in_prod_only() -> None:
-    request = cart_request(SELLER, (_line(SMALL, 1),), SG, NOW)
+def test_a_goods_price_on_a_placeholder_is_refused_in_prod_only(
+    rng: random.Random,
+) -> None:
+    request = cart_request(SELLER, (_line(SMALL, 1, rng),), SG, NOW)
     assert isinstance(request, QuoteRequest)
     market = quote_market()
     # SGD 500.00 with fees of 3% and 5%.

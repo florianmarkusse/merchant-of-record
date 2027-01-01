@@ -2,6 +2,7 @@
 older rule is played by recording an event otherwise than its bytes now read."""
 
 import asyncio
+import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -133,7 +134,7 @@ async def _milestones(setup: Setup) -> list[_Milestone]:
 
 
 def test_a_code_now_known_delivers_the_parcel_once(
-    database_url: str, capsys: pytest.CaptureFixture[str]
+    database_url: str, capsys: pytest.CaptureFixture[str], rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -180,11 +181,12 @@ def test_a_code_now_known_delivers_the_parcel_once(
         assert "A changed rule, run again" in page.text
         assert "delivered was not known" in page.text
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_date_read_otherwise_is_stored_though_nothing_follows_from_it_yet(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """A hold read seven hours late would outlast the scan that ended it."""
 
@@ -219,10 +221,12 @@ def test_a_date_read_otherwise_is_stored_though_nothing_follows_from_it_yet(
         after = await shipment_of_session(setup)
         assert after.tracking_status == TrackingStatus.IN_TRANSIT
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_dates_put_right_are_no_longer_counted_as_ahead(database_url: str) -> None:
+def test_dates_put_right_are_no_longer_counted_as_ahead(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -244,11 +248,12 @@ def test_dates_put_right_are_no_longer_counted_as_ahead(database_url: str) -> No
         assert dates[0].events == 1
         assert dates[0].dated_ahead == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_event_a_person_disregarded_stays_so_when_read_otherwise(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -268,11 +273,12 @@ def test_an_event_a_person_disregarded_stays_so_when_read_otherwise(
         after = await shipment_of_session(setup)
         assert after.tracking_status == TrackingStatus.NONE
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_status_derived_otherwise_is_put_right_with_no_event_read_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -293,11 +299,12 @@ def test_a_status_derived_otherwise_is_put_right_with_no_event_read_again(
         assert after.tracking_status == TrackingStatus.LOST
         assert (await _milestones(setup))[-1].correction_number == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_return_misread_is_withdrawn_and_the_parcel_polled_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -321,11 +328,11 @@ def test_a_return_misread_is_withdrawn_and_the_parcel_polled_again(
         assert after.polling_state == PollingState.POLLING
         assert (await _milestones(setup))[-1].milestone == "return_withdrawn"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_event_no_longer_in_its_bytes_leaves_the_shipment_as_it_is(
-    database_url: str, capsys: pytest.CaptureFixture[str]
+    database_url: str, capsys: pytest.CaptureFixture[str], rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -359,10 +366,12 @@ def test_an_event_no_longer_in_its_bytes_leaves_the_shipment_as_it_is(
         assert await shipment_of_session(setup) == before
         assert await count_rows(setup.url, SHIPMENT_CORRECTION) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_two_runs_at_once_change_a_shipment_once(database_url: str) -> None:
+def test_two_runs_at_once_change_a_shipment_once(
+    database_url: str, rng: random.Random
+) -> None:
     """The second waits on the lock, and then finds nothing left to change."""
 
     async def body(setup: Setup) -> None:
@@ -387,10 +396,12 @@ def test_two_runs_at_once_change_a_shipment_once(database_url: str) -> None:
         assert answers[1] == Unchanged()
         assert len(await _milestones(setup)) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_run_beside_a_delivery_does_not_send_it_again(database_url: str) -> None:
+def test_a_run_beside_a_delivery_does_not_send_it_again(
+    database_url: str, rng: random.Random
+) -> None:
     """The run waits for the event being applied, and decides with it: from the
     status before it, the delivery would be reached a second time."""
 
@@ -445,10 +456,12 @@ def test_a_run_beside_a_delivery_does_not_send_it_again(database_url: str) -> No
         reached = await _milestones(setup)
         assert [milestone.milestone for milestone in reached] == ["delivered"]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_person_cannot_send_a_rule_run_as_a_correction(database_url: str) -> None:
+def test_a_person_cannot_send_a_rule_run_as_a_correction(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -459,4 +472,4 @@ def test_a_person_cannot_send_a_rule_run_as_a_correction(database_url: str) -> N
         )
         assert refused.status_code == 400
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

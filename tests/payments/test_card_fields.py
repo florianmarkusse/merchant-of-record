@@ -7,6 +7,7 @@ and address here is made up."""
 
 import asyncio
 import html
+import random
 
 from mor.dev_vendors.psp import CARD_APPROVES, CARD_ASKS_3DS, CARD_DECLINES
 from mor.payments.transitions import AttemptState
@@ -49,6 +50,7 @@ async def _type_card(setup: Setup, secret: str, number: str) -> int:
 
 def test_the_pay_step_leaves_room_for_the_psps_form_and_keeps_its_page(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         secret = await _waiting_on_card(setup)
@@ -68,10 +70,10 @@ def test_the_pay_step_leaves_room_for_the_psps_form_and_keeps_its_page(
         unknown = await setup.wired.control.get("http://mor/_fake/psp/fields/x_secret")
         assert unknown.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_qr_payment_shows_no_card_form(database_url: str) -> None:
+def test_a_qr_payment_shows_no_card_form(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         await pay_on_page(setup, "qr")
         await drain(setup)
@@ -79,11 +81,12 @@ def test_a_qr_payment_shows_no_card_form(database_url: str) -> None:
         assert "card-fields" not in page
         assert "fields.js" not in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_card_typed_in_the_psps_frame_is_decided_by_the_psp(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         secret = await _waiting_on_card(setup)
@@ -105,11 +108,12 @@ def test_a_card_typed_in_the_psps_frame_is_decided_by_the_psp(
             == 1
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_card_that_asks_for_3ds_is_paid_once_the_buyer_passes_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         secret = await _waiting_on_card(setup)
@@ -127,11 +131,12 @@ def test_a_card_that_asks_for_3ds_is_paid_once_the_buyer_passes_it(
         await drain(setup)
         assert await session_state(setup) == "completed"
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_unknown_card_number_is_refused_and_decides_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         secret = await _waiting_on_card(setup)
@@ -140,4 +145,4 @@ def test_an_unknown_card_number_is_refused_and_decides_nothing(
         (attempt,) = await attempts_of(setup)
         assert attempt.state == AttemptState.ACTION_REQUIRED
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

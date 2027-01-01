@@ -3,6 +3,7 @@
 orders API and the staff Shipments page."""
 
 import asyncio
+import random
 from datetime import timedelta
 
 import pytest
@@ -72,7 +73,9 @@ def _assert_in_order(page: str, *texts: str) -> None:
         at = found + len(text)
 
 
-def test_a_parcel_no_carrier_has_yet_is_being_prepared(database_url: str) -> None:
+def test_a_parcel_no_carrier_has_yet_is_being_prepared(
+    database_url: str, rng: random.Random
+) -> None:
     """Also when its booking failed: that is ours to solve, not the buyer's."""
 
     async def body(setup: Setup) -> None:
@@ -85,7 +88,7 @@ def test_a_parcel_no_carrier_has_yet_is_being_prepared(database_url: str) -> Non
         assert "prepares and sends your order." in page
         assert "Tracking number" not in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -102,7 +105,7 @@ def test_a_parcel_no_carrier_has_yet_is_being_prepared(database_url: str) -> Non
     ],
 )
 def test_the_buyer_reads_where_the_parcel_is(
-    database_url: str, prefix: str, steps: int, said: str
+    database_url: str, prefix: str, steps: int, said: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -117,11 +120,12 @@ def test_the_buyer_reads_where_the_parcel_is(
         assert "prepares and sends your order." not in page
 
     buyer = SG_ADDRESS | {"line1": f"{prefix}{SG_ADDRESS['line1']}"}
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, buyer=buyer))
 
 
 def test_milestones_of_one_page_are_listed_in_the_order_reached(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The poll brings the whole journey at once, so every milestone is
     reached at one moment: the events' dates tell them apart."""
@@ -165,10 +169,12 @@ def test_milestones_of_one_page_are_listed_in_the_order_reached(
         )
 
     buyer = SG_ADDRESS | {"line1": f"WITHDRAW {SG_ADDRESS['line1']}"}
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, buyer=buyer))
 
 
-def test_a_milestone_dated_ahead_shows_when_we_heard_of_it(database_url: str) -> None:
+def test_a_milestone_dated_ahead_shows_when_we_heard_of_it(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -184,7 +190,7 @@ def test_a_milestone_dated_ahead_shows_when_we_heard_of_it(database_url: str) ->
             }
         ]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _push(
@@ -213,7 +219,9 @@ async def _push(
     await drain(setup)
 
 
-def test_staff_see_the_shortest_delay_of_the_last_days(database_url: str) -> None:
+def test_staff_see_the_shortest_delay_of_the_last_days(
+    database_url: str, rng: random.Random
+) -> None:
     """A delay of whole hours shows, though an older event had none."""
 
     async def body(setup: Setup) -> None:
@@ -234,11 +242,12 @@ def test_staff_see_the_shortest_delay_of_the_last_days(database_url: str) -> Non
         assert "0 h 2 min" not in page
         assert "Some events are dated in the future" not in page
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_staff_see_events_of_no_shipment_until_a_label_has_them(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -255,7 +264,7 @@ def test_staff_see_events_of_no_shipment_until_a_label_has_them(
         assert booked.booking_state == BookingState.LABELLED
         assert "Events of no shipment" not in await _staff_page(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _number_at_the_carrier(setup: Setup) -> TrackingNumber:
@@ -271,7 +280,9 @@ async def _number_at_the_carrier(setup: Setup) -> TrackingNumber:
         )
 
 
-def test_staff_see_an_extra_label_as_ours_after_the_unknown(database_url: str) -> None:
+def test_staff_see_an_extra_label_as_ours_after_the_unknown(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
             setup, CarrierTrackingMode.PUSH_FAT, DuplicateGuard.COMPENSABLE
@@ -298,4 +309,4 @@ def test_staff_see_an_extra_label_as_ours_after_the_unknown(database_url: str) -
             "extra label we cancel",
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

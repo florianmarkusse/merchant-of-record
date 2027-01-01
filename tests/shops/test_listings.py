@@ -3,6 +3,7 @@ listing is a product of ours, all draw on the good's one stock pool, and its SKU
 code once each of them was classified with the same."""
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
@@ -52,12 +53,14 @@ IN_A_SET = one_listing("p-2", "TEE")
 CODE, OTHER = "620449", "610910"
 
 
-def _run(database_url: str, body: Callable[[Shops], Awaitable[None]]) -> None:
+def _run(
+    database_url: str, body: Callable[[Shops], Awaitable[None]], rng: random.Random
+) -> None:
     async def connected(shops: Shops) -> None:
         await install(shops)
         await body(shops)
 
-    asyncio.run(with_shops(database_url, "signed", connected))
+    asyncio.run(with_shops(database_url, "signed", connected, rng))
 
 
 async def _connect(shops: Shops, *products: Goods) -> None:
@@ -96,6 +99,7 @@ async def _count(shops: Shops) -> int:
 
 def test_a_good_has_a_code_once_each_listing_was_classified_with_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         tee = MerchantSku("TEE")
@@ -112,11 +116,12 @@ def test_a_good_has_a_code_once_each_listing_was_classified_with_it(
         await _classify(shops, ALONE, OTHER)
         assert await code_of(shops, "TEE") is None
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_new_listing_takes_a_goods_code_until_it_is_classified_too(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await _connect(shops, ALONE)
@@ -129,11 +134,12 @@ def test_a_new_listing_takes_a_goods_code_until_it_is_classified_too(
         await work(shops)
         assert await code_of(shops, "TEE") == CODE
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_sku_that_its_shop_counts_apart_from_now_is_given_twice(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await _connect(shops, ALONE, IN_A_SET)
@@ -153,13 +159,15 @@ def test_a_sku_that_its_shop_counts_apart_from_now_is_given_twice(
         assert "One good, not one HS code" in page  # why neither is sold
         assert await code_of(shops, "TEE") is None
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 # --- its stock -----------------------------------------------------------------------
 
 
-def test_news_of_a_goods_stock_reads_each_of_its_listings(database_url: str) -> None:
+def test_news_of_a_goods_stock_reads_each_of_its_listings(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await _connect(shops, ALONE, IN_A_SET)
         # Both, as an older read of either may be under way and be written last.
@@ -178,12 +186,12 @@ def test_news_of_a_goods_stock_reads_each_of_its_listings(database_url: str) -> 
         assert await _count(shops) == 1
         assert await is_synced(shops)
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize("told", [True, False])
 def test_a_count_that_a_listing_left_behind_is_mended(
-    database_url: str, told: bool
+    database_url: str, told: bool, rng: random.Random
 ) -> None:
     """What was read last of the other listing has the count that there is again by
     now, and so says nothing of the pool. `told`: by a webhook, else by a comparison."""
@@ -204,11 +212,12 @@ def test_a_count_that_a_listing_left_behind_is_mended(
         assert await _count(shops) == 5
         assert await is_synced(shops)
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_an_old_answer_of_a_new_listing_does_not_count_its_good_anew(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await _connect(shops, ALONE)
@@ -223,7 +232,7 @@ def test_an_old_answer_of_a_new_listing_does_not_count_its_good_anew(
         assert await _count(shops) == 2
         assert await is_synced(shops)
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @dataclass(frozen=True)

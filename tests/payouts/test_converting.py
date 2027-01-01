@@ -2,6 +2,7 @@
 what is bought, under each guard and with every fault the fake has, and who bears what
 it cost."""
 
+import random
 from dataclasses import dataclass
 from datetime import timedelta
 from fractions import Fraction
@@ -148,7 +149,7 @@ async def _next_day(setup: Setup) -> None:
 
 @BOTH_GUARDS
 def test_what_is_missing_is_bought_exactly_and_the_cost_is_ours(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         there = Money(200_000, Currency.VND)
@@ -180,11 +181,12 @@ def test_what_is_missing_is_bought_exactly_and_the_cost_is_ours(
         shown = await show_payout(setup, payout_id)
         assert "What happened to the conversions" in shown
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_several_currencies_are_sold_the_one_worth_most_first(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         held = (
@@ -214,11 +216,12 @@ def test_several_currencies_are_sold_the_one_worth_most_first(
         assert (left["SGD"], left["EUR"]) == (0, 0)
         assert left["USD"] > 0
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_too_little_money_waits_and_is_looked_for_every_day(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, held=())
@@ -236,10 +239,12 @@ def test_too_little_money_waits_and_is_looked_for_every_day(
         again = await press(setup, payout_id, "look-for-money")
         assert "needs nobody any more" in again
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_rates_too_old_to_convert_at_wait_for_new_ones(database_url: str) -> None:
+def test_rates_too_old_to_convert_at_wait_for_new_ones(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = (await _waiting(setup)).payout_id
         setup.clock[0] += timedelta(days=10)
@@ -252,11 +257,12 @@ def test_rates_too_old_to_convert_at_wait_for_new_ones(database_url: str) -> Non
         await drain(setup)
         assert await _sent(setup, payout_id)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_the_money_of_a_failed_transfer_is_not_bought_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = (await _waiting(setup)).payout_id
@@ -272,7 +278,7 @@ def test_the_money_of_a_failed_transfer_is_not_bought_again(
         assert await _sent(setup, run.payout_id)
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- two payouts at one account -------------------------------------------------------
@@ -306,7 +312,7 @@ async def _look(setup: Setup, payout_id: MerchantPayoutId) -> BalancesCall:
 
 @pytest.mark.parametrize("settles_later", [False, True])
 def test_two_payouts_never_count_the_same_money(
-    database_url: str, *, settles_later: bool
+    database_url: str, *, settles_later: bool, rng: random.Random
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         for_one = Money(5000, Currency.USD)  # each takes some USD 39
@@ -343,11 +349,12 @@ def test_two_payouts_never_count_the_same_money(
         assert history.facts.waits_for == FundingWait.MONEY
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_beside_a_conversion_in_doubt_another_payout_waits_its_turn(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         first = (await _waiting(setup, UNKEYED)).payout_id
@@ -367,7 +374,7 @@ def test_beside_a_conversion_in_doubt_another_payout_waits_its_turn(
         assert await _sent(setup, second)
         assert await _made(setup) == 2
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- one that settles later ----------------------------------------------------------
@@ -375,7 +382,7 @@ def test_beside_a_conversion_in_doubt_another_payout_waits_its_turn(
 
 @BOTH_GUARDS
 def test_transfers_wait_until_what_was_bought_is_there(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, guard, settles_later=True)
@@ -394,7 +401,7 @@ def test_transfers_wait_until_what_was_bought_is_there(
         assert await _sent(setup, payout_id)
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- answers that are lost -----------------------------------------------------------
@@ -403,7 +410,7 @@ def test_transfers_wait_until_what_was_bought_is_there(
 @BOTH_GUARDS
 @pytest.mark.parametrize("fault", ["timeout_after_work", "fail_500_after_work"])
 def test_an_answer_lost_after_the_work_never_buys_twice(
-    database_url: str, guard: DuplicateGuard, fault: str
+    database_url: str, guard: DuplicateGuard, fault: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = (await _waiting(setup, guard)).payout_id
@@ -415,11 +422,12 @@ def test_an_answer_lost_after_the_work_never_buys_twice(
         assert made.state == ConversionState.SETTLED
         assert made.sends == (2 if guard == KEYED else 1)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_conversion_that_may_be_made_stays_sent_after_a_resend_that_never_left(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = (await _waiting(setup, KEYED)).payout_id
@@ -436,11 +444,12 @@ def test_a_conversion_that_may_be_made_stays_sent_after_a_resend_that_never_left
         assert await _sent(setup, payout_id)
         assert await _made(setup) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_rail_without_keys_that_shows_no_conversion_waits_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = (await _waiting(setup, UNKEYED)).payout_id
@@ -474,10 +483,12 @@ def test_a_rail_without_keys_that_shows_no_conversion_waits_for_a_person(
         assert await _made(setup) == 1
         assert [each.state for each in await _conversions(setup, payout_id)] == states
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_conversion_of_another_payout_is_not_found_here(database_url: str) -> None:
+def test_a_conversion_of_another_payout_is_not_found_here(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = (await _waiting(setup)).payout_id
         await approve_payout(setup, payout_id)
@@ -488,7 +499,7 @@ def test_a_conversion_of_another_payout_is_not_found_here(database_url: str) -> 
         )
         assert sent.status_code == 404
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- who bears it --------------------------------------------------------------------
@@ -496,6 +507,7 @@ def test_a_conversion_of_another_payout_is_not_found_here(database_url: str) -> 
 
 def test_the_conversion_fee_is_cleared_once_and_a_refund_later_is_ours(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         collected = -await balance_of(setup, "fx_fee_collected")
@@ -523,6 +535,7 @@ def test_the_conversion_fee_is_cleared_once_and_a_refund_later_is_ours(
         database_url,
         None,
         body,
+        rng,
         price=Money(500_000, Currency.VND),
         market=quote_market({"fees": CONVERTED}),
     )
@@ -533,6 +546,7 @@ def test_the_conversion_fee_is_cleared_once_and_a_refund_later_is_ours(
 
 def test_the_sandbox_puts_money_at_a_rail_and_settles_what_it_bought(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, settles_later=True, held=())
@@ -567,4 +581,4 @@ def test_the_sandbox_puts_money_at_a_rail_and_settles_what_it_bought(
             missed = await control.post(url, data=nowhere | form, headers=SAME_SITE)
             assert "no+fake+rail" in missed.headers["location"].replace("%20", "+")
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)

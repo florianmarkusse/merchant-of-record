@@ -1,6 +1,7 @@
 """An order of ours kept in its merchant's shop too (docs/design-in-shop.md §4)."""
 
 import dataclasses
+import random
 from datetime import timedelta
 
 import msgspec
@@ -118,7 +119,7 @@ async def _person(
 
 @each_guard
 def test_a_shop_gets_the_order_once_and_takes_its_goods_off_itself(
-    database_url: str, kind: OrderCopies
+    database_url: str, kind: OrderCopies, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         order_id = await _shop_of_three(shops)
@@ -138,11 +139,12 @@ def test_a_shop_gets_the_order_once_and_takes_its_goods_off_itself(
         assert await _left(shops) == 2
         assert await _open_in_shop(shops) == 1
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 def test_goods_a_copy_took_count_until_the_shops_number_is_read_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -158,11 +160,12 @@ def test_goods_a_copy_took_count_until_the_shops_number_is_read_again(
             await work_after(shops, A_WHILE)
         assert await _left(shops) == 2
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 def test_a_shop_gets_none_while_it_is_off_or_its_platform_takes_none(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -172,10 +175,12 @@ def test_a_shop_gets_none_while_it_is_off_or_its_platform_takes_none(
         await buy(shops, merchant_id)
         assert await in_shop(shops) == []
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
-def test_a_platform_that_takes_no_orders_gets_none(database_url: str) -> None:
+def test_a_platform_that_takes_no_orders_gets_none(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         shop = await the_connection(shops)
@@ -188,11 +193,13 @@ def test_a_platform_that_takes_no_orders_gets_none(database_url: str) -> None:
         await buy(shops, merchant_id)
         assert await in_shop(shops) == []
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @each_guard
-def test_a_lost_answer_leaves_one_order(database_url: str, kind: OrderCopies) -> None:
+def test_a_lost_answer_leaves_one_order(
+    database_url: str, kind: OrderCopies, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         await keep_copies(shops)
@@ -209,10 +216,12 @@ def test_a_lost_answer_leaves_one_order(database_url: str, kind: OrderCopies) ->
         assert await stock_there(shops, SHIRT_S) == 2
         assert await _left(shops) == 2
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
-def test_a_lost_request_nothing_guards_waits_for_a_person(database_url: str) -> None:
+def test_a_lost_request_nothing_guards_waits_for_a_person(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         await keep_copies(shops)
@@ -231,12 +240,12 @@ def test_a_lost_request_nothing_guards_waits_for_a_person(database_url: str) -> 
         made = NothingToAsk(OrderCopyState.MADE)
         assert await _person(shops, order_id, "make") == made
 
-    run_shops(database_url, body, BLIND)
+    run_shops(database_url, body, rng, BLIND)
 
 
 @each_guard
 def test_the_merchants_word_goes_before_its_count(
-    database_url: str, kind: OrderCopies
+    database_url: str, kind: OrderCopies, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
@@ -252,13 +261,13 @@ def test_the_merchants_word_goes_before_its_count(
         assert not there.took_stock
         assert await stock_there(shops, SHIRT_S) == 0
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 @each_guard
 @pytest.mark.parametrize("ends", ["out_of_stock", "timed_out"])
 def test_an_order_not_sent_is_cancelled_there(
-    database_url: str, kind: OrderCopies, ends: str
+    database_url: str, kind: OrderCopies, ends: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         order_id = await _shop_of_three(shops)
@@ -281,11 +290,12 @@ def test_an_order_not_sent_is_cancelled_there(
             assert await stock_there(shops, SHIRT_S) == 3
             assert await _left(shops) == 3
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 def test_a_confirmed_order_cancelled_before_pickup_is_cancelled_there(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         order_id = await _shop_of_three(shops)
@@ -296,11 +306,12 @@ def test_a_confirmed_order_cancelled_before_pickup_is_cancelled_there(
         assert await stock_there(shops, SHIRT_S) == 3
         assert await _left(shops) == 3
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 def test_an_order_that_ends_before_it_is_asked_for_is_never_there(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -313,12 +324,12 @@ def test_an_order_that_ends_before_it_is_asked_for_is_never_there(
         assert await _state(shops, order_id) == OrderCopyState.NOT_WANTED
         assert await in_shop(shops) == []
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 @each_guard
 def test_an_order_that_ends_while_its_answer_is_lost_is_cancelled_there(
-    database_url: str, kind: OrderCopies
+    database_url: str, kind: OrderCopies, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -332,11 +343,12 @@ def test_an_order_that_ends_while_its_answer_is_lost_is_cancelled_there(
         assert await stock_there(shops, SHIRT_S) == 3
         assert await _left(shops) == 3
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 def test_a_shop_that_only_records_leaves_the_stock_to_its_merchant(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         order_id = await _shop_of_three(shops)
@@ -346,10 +358,12 @@ def test_a_shop_that_only_records_leaves_the_stock_to_its_merchant(
         await _answer(shops, order_id, "confirm")
         assert await _left(shops) == 3
 
-    run_shops(database_url, body, RECORDS)
+    run_shops(database_url, body, rng, RECORDS)
 
 
-def test_a_refused_key_fails_the_copy_and_not_the_order(database_url: str) -> None:
+def test_a_refused_key_fails_the_copy_and_not_the_order(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         await keep_copies(shops)
@@ -362,10 +376,12 @@ def test_a_refused_key_fails_the_copy_and_not_the_order(database_url: str) -> No
         assert await _state(shops, order_id) == OrderCopyState.MADE
         assert await _left(shops) == 2
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
-def test_a_shop_that_removed_our_app_keeps_its_orders(database_url: str) -> None:
+def test_a_shop_that_removed_our_app_keeps_its_orders(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         order_id = await _shop_of_three(shops)
         await uninstall(shops)
@@ -375,7 +391,7 @@ def test_a_shop_that_removed_our_app_keeps_its_orders(database_url: str) -> None
         assert await _state(shops, order_id) == OrderCopyState.NEEDS_PERSON
         assert await _open_in_shop(shops) == 1
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 async def _switch(shops: Shops, shop: str, write_key: str, keeping: Keeping) -> str:
@@ -396,7 +412,9 @@ async def _switch(shops: Shops, shop: str, write_key: str, keeping: Keeping) -> 
         )
 
 
-def test_copies_are_turned_on_with_a_key_and_off_without(database_url: str) -> None:
+def test_copies_are_turned_on_with_a_key_and_off_without(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 5))
         assert await _switch(shops, "other.example", "", WAITS) == "no such shop"
@@ -415,29 +433,31 @@ def test_copies_are_turned_on_with_a_key_and_off_without(database_url: str) -> N
         gone = await _switch(shops, SHOP, write_key, WAITS)
         assert gone == "the shop does not have our app"
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 def test_copies_are_not_turned_on_where_the_platform_takes_none(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, with_stock(SHIRT, 3))
         refused = await _switch(shops, SHOP, "a-key", WAITS)
         assert refused == "its platform takes no orders from us"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_label_waits_for_no_stock_that_the_platform_never_takes(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, with_stock(SHIRT, 3))
         refused = await _switch(shops, SHOP, "a-key", Keeping.ONCE_TAKEN)
         assert refused == "its platform takes no stock for our orders"
 
-    run_shops(database_url, body, RECORDS)
+    run_shops(database_url, body, rng, RECORDS)
 
 
 async def _confirmation(shops: Shops, order_id: OrderId) -> Confirmation | None:
@@ -453,7 +473,7 @@ async def _shipments(shops: Shops, order_id: OrderId) -> int:
 
 @each_guard
 def test_a_label_is_booked_once_the_shop_took_the_goods(
-    database_url: str, kind: OrderCopies
+    database_url: str, kind: OrderCopies, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -473,12 +493,12 @@ def test_a_label_is_booked_once_the_shop_took_the_goods(
         assert await _state(shops, order_id) == OrderCopyState.CANCELLED
         assert await _left(shops) == 3
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 @each_guard
 def test_where_the_shop_has_too_few_the_order_waits_for_its_merchant(
-    database_url: str, kind: OrderCopies
+    database_url: str, kind: OrderCopies, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
@@ -500,12 +520,12 @@ def test_where_the_shop_has_too_few_the_order_waits_for_its_merchant(
         assert stands is not None
         assert stands.decided_by_kind == ActorKind.MERCHANT_SHOP
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 @each_guard
 def test_goods_taken_while_the_answer_was_lost_book_the_label_once_it_is_known(
-    database_url: str, kind: OrderCopies
+    database_url: str, kind: OrderCopies, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -518,11 +538,12 @@ def test_goods_taken_while_the_answer_was_lost_book_the_label_once_it_is_known(
         assert stands is not None and stands.state == ConfirmationState.CONFIRMED
         assert await _shipments(shops, order_id) == 1
 
-    run_shops(database_url, body, kind)
+    run_shops(database_url, body, rng, kind)
 
 
 def test_an_order_keeps_to_what_its_shop_had_chosen_as_it_was_made(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
@@ -536,11 +557,12 @@ def test_an_order_keeps_to_what_its_shop_had_chosen_as_it_was_made(
         assert stands is not None
         assert stands.state == ConfirmationState.AWAITING_MERCHANT
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 def test_an_order_of_two_shops_waits_until_both_took_their_goods(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await open_shop(shops, with_stock(SHIRT, 3))
@@ -563,11 +585,12 @@ def test_an_order_of_two_shops_waits_until_both_took_their_goods(
         assert stands is not None and stands.state == ConfirmationState.CONFIRMED
         assert await _shipments(shops, taken) == 1
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 def test_a_merchant_chooses_on_its_page_where_its_orders_are(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 5))
@@ -589,11 +612,12 @@ def test_a_merchant_chooses_on_its_page_where_its_orders_are(
         assert await _shipments(shops, order_id) == 0
         assert len(await in_shop(shops)) == 1
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
 def test_a_shop_whose_platform_takes_no_orders_has_no_such_page(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, with_stock(SHIRT, 5))
@@ -602,10 +626,12 @@ def test_a_shop_whose_platform_takes_no_orders_has_no_such_page(
         assert (await send(shops, "keeping", sent)).status_code == 404
         assert "Orders in your shop" not in (await fetch(shops, "orders")).text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_merchant_that_reconnects_is_asked_for_a_new_key(database_url: str) -> None:
+def test_a_merchant_that_reconnects_is_asked_for_a_new_key(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, with_stock(SHIRT, 5))
         await keep_copies(shops)
@@ -615,10 +641,12 @@ def test_a_merchant_that_reconnects_is_asked_for_a_new_key(database_url: str) ->
         assert (await open_app(shops)).status_code == 200
         assert "we have no key of it" in (await fetch(shops, "keeping")).text
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
-def test_a_merchant_asks_again_for_a_copy_its_shop_refused(database_url: str) -> None:
+def test_a_merchant_asks_again_for_a_copy_its_shop_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         await keep_copies(shops)
@@ -639,10 +667,12 @@ def test_a_merchant_asks_again_for_a_copy_its_shop_refused(database_url: str) ->
         assert await _state(shops, order_id) == OrderCopyState.MADE
         assert "that is settled already" in await enter(shops, path, ask)
 
-    run_shops(database_url, body, KEYED)
+    run_shops(database_url, body, rng, KEYED)
 
 
-def test_staff_make_a_copy_that_nobody_knows_of(database_url: str) -> None:
+def test_staff_make_a_copy_that_nobody_knows_of(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
         await keep_copies(shops)
@@ -669,4 +699,4 @@ def test_staff_make_a_copy_that_nobody_knows_of(database_url: str) -> None:
         assert await _state(shops, order_id) == OrderCopyState.MADE
         assert "Orders its shop may lack" not in (await control.get(url)).text
 
-    run_shops(database_url, body, BLIND)
+    run_shops(database_url, body, rng, BLIND)

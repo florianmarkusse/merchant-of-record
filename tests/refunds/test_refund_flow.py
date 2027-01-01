@@ -2,6 +2,7 @@
 on a real database against the fake PSP."""
 
 import asyncio
+import random
 import uuid
 from dataclasses import replace
 
@@ -73,7 +74,7 @@ MODES = [
 
 @pytest.mark.parametrize("wiring", MODES)
 def test_units_go_back_in_parts_up_to_all_that_was_captured(
-    database_url: str, wiring: Wiring
+    database_url: str, wiring: Wiring, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -98,12 +99,12 @@ def test_units_go_back_in_parts_up_to_all_that_was_captured(
         assert await balance_of(setup, "fx_fee_collected") == 0
         assert await ask(setup, order_id, 1) == NotRefundable("more_than_left")
 
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 @pytest.mark.parametrize("mode", list(StatusMode))
 def test_a_pending_refund_is_paid_when_the_psp_says_so(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -121,12 +122,12 @@ def test_a_pending_refund_is_paid_when_the_psp_says_so(
         assert await balance_of(setup, "refund_payable") == 0
         assert await balance_of(setup, "psp_clearing") == 0
 
-    asyncio.run(with_setup(database_url, replace(PENDING, status_mode=mode), body))
+    asyncio.run(with_setup(database_url, replace(PENDING, status_mode=mode), body, rng))
 
 
 @pytest.mark.parametrize("mode", [StatusMode.PUSH_FAT, StatusMode.PUSH_THIN])
 def test_money_that_came_back_is_owed_again_and_paid_by_the_next_try(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -154,11 +155,11 @@ def test_money_that_came_back_is_owed_again_and_paid_by_the_next_try(
         assert await balance_of(setup, "psp_clearing") == 0
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body, rng)
     )
 
 
-def test_the_same_news_twice_books_once(database_url: str) -> None:
+def test_the_same_news_twice_books_once(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         await made_refund(setup, order_id, 1)
@@ -170,7 +171,7 @@ def test_the_same_news_twice_books_once(database_url: str) -> None:
         assert await count_rows(setup.url, entries) == before
         assert await count_rows(setup.url, "SELECT count(*) FROM refund_event") == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- when an answer is lost ----------------------------------------------------------
@@ -182,7 +183,11 @@ def test_the_same_news_twice_books_once(database_url: str) -> None:
 @pytest.mark.parametrize("mode", list(StatusMode))
 @pytest.mark.parametrize("fault", ["timeout_after_work", "fail_500_after_work"])
 def test_a_lost_answer_never_pays_twice(
-    database_url: str, guard: DuplicateGuard, mode: StatusMode, fault: str
+    database_url: str,
+    guard: DuplicateGuard,
+    mode: StatusMode,
+    fault: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -195,11 +200,12 @@ def test_a_lost_answer_never_pays_twice(
         assert await balance_of(setup, "refund_payable") == 0
 
     wiring = replace(FAT_SALE_KEYED, guard=guard, status_mode=mode)
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 def test_one_the_psp_does_not_show_goes_to_a_person_who_tries_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -215,10 +221,12 @@ def test_one_the_psp_does_not_show_goes_to_a_person_who_tries_again(
         assert (await tries_seen(setup))[-1].state == RefundState.SUCCEEDED
         assert await balance_of(setup, "refund_payable") == 0
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
-def test_a_lost_try_that_paid_after_all_is_not_paid_again(database_url: str) -> None:
+def test_a_lost_try_that_paid_after_all_is_not_paid_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         await script(setup, "refund", "timeout_after_work")
@@ -240,10 +248,12 @@ def test_a_lost_try_that_paid_after_all_is_not_paid_again(database_url: str) -> 
         assert second.state == RefundState.SUCCEEDED
         assert await balance_of(setup, "refund_payable") == 0
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
-def test_a_refund_that_never_reached_the_psp_is_sent_again(database_url: str) -> None:
+def test_a_refund_that_never_reached_the_psp_is_sent_again(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         await made_refund(setup, order_id, 2)
@@ -253,11 +263,12 @@ def test_a_refund_that_never_reached_the_psp_is_sent_again(database_url: str) ->
         assert (tried.outcome, tried.sends) == (RefundState.SUCCEEDED, 2)
         assert await refunds_at_the_psp(setup) == 1
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
 def test_a_lost_try_is_still_a_lost_one_after_a_resend_that_never_left(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -278,10 +289,12 @@ def test_a_lost_try_is_still_a_lost_one_after_a_resend_that_never_left(
         assert await count_rows(setup.url, unmatched) == 0
         assert await balance_of(setup, "refund_payable") == -made.amount.amount_minor
 
-    asyncio.run(with_setup(database_url, PENDING, body))
+    asyncio.run(with_setup(database_url, PENDING, body, rng))
 
 
-def test_a_refund_the_psp_refuses_fails_and_is_still_owed(database_url: str) -> None:
+def test_a_refund_the_psp_refuses_fails_and_is_still_owed(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         (attempt,) = await attempts_of(setup)
@@ -298,7 +311,7 @@ def test_a_refund_the_psp_refuses_fails_and_is_still_owed(database_url: str) -> 
         assert refused.provider_refund_id is None
         assert await balance_of(setup, "refund_payable") == -made.amount.amount_minor
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- news that comes out of turn --------------------------------------------------
@@ -348,6 +361,7 @@ async def _lost_at_the_psp(setup: Setup) -> RefundMade:
 
 def test_late_news_of_a_lost_try_settles_it_and_a_second_refund_is_a_person_s(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         made = await _lost_at_the_psp(setup)
@@ -362,11 +376,12 @@ def test_late_news_of_a_lost_try_settles_it_and_a_second_refund_is_a_person_s(
         assert await balance_of(setup, "refund_payable") == 0
         assert await count_rows(setup.url, unmatched) == 1
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
 def test_another_amount_than_ours_is_a_person_s_and_books_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         made = await _lost_at_the_psp(setup)
@@ -376,11 +391,12 @@ def test_another_amount_than_ours_is_a_person_s_and_books_nothing(
         assert tried.state == RefundState.NEEDS_PERSON
         assert await balance_of(setup, "refund_payable") == -made.amount.amount_minor
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
 def test_an_older_try_that_paid_holds_the_newer_back_until_its_money_returns(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         made = await _lost_at_the_psp(setup)
@@ -400,7 +416,7 @@ def test_an_older_try_that_paid_holds_the_newer_back_until_its_money_returns(
         )
         assert await balance_of(setup, "refund_payable") == 0
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
 # --- what is refused, and who bears it ------------------------------------------------
@@ -408,6 +424,7 @@ def test_an_older_try_that_paid_holds_the_newer_back_until_its_money_returns(
 
 def test_what_cannot_be_refunded_is_refused_before_anything_is_written(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -425,10 +442,12 @@ def test_what_cannot_be_refunded_is_refused_before_anything_is_written(
         assert whole == NotRefundable("not_everything")
         assert await count_rows(setup.url, "SELECT count(*) FROM refund") == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_withdrawal_is_the_merchant_s_in_its_own_currency(database_url: str) -> None:
+def test_a_withdrawal_is_the_merchant_s_in_its_own_currency(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         assert await balance_of(setup, "merchant_payable", Currency.USD) == -4000
@@ -445,12 +464,15 @@ def test_a_withdrawal_is_the_merchant_s_in_its_own_currency(database_url: str) -
         assert await balance_of(setup, "shipping_payable") < 0
 
     asyncio.run(
-        with_setup(database_url, FAT_SALE_KEYED, body, price=Money(2000, Currency.USD))
+        with_setup(
+            database_url, FAT_SALE_KEYED, body, rng, price=Money(2000, Currency.USD)
+        )
     )
 
 
 def test_a_lost_parcel_is_ours_and_a_cancelled_one_never_shipped(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -466,10 +488,12 @@ def test_a_lost_parcel_is_ours_and_a_cancelled_one_never_shipped(
         assert await balance_of(setup, "refund_borne") == borne
         assert await balance_of(setup, "tax_payable") == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_each_line_gives_back_its_own_units(database_url: str) -> None:
+def test_each_line_gives_back_its_own_units(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         (attempt,) = await attempts_of(setup)
@@ -486,10 +510,12 @@ def test_each_line_gives_back_its_own_units(database_url: str) -> None:
         assert await balance_of(setup, "refund_payable") == 0
         assert await balance_of(setup, "psp_clearing") == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, line_count=3))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, line_count=3))
 
 
-def test_two_refunds_at_once_never_give_a_unit_back_twice(database_url: str) -> None:
+def test_two_refunds_at_once_never_give_a_unit_back_twice(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
         answers: list[RefundMade | NotRefundable] = []
@@ -503,7 +529,7 @@ def test_two_refunds_at_once_never_give_a_unit_back_twice(database_url: str) -> 
         await drain(setup)
         assert await refunds_at_the_psp(setup) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- a capture that makes no order --------------------------------------------------
@@ -535,7 +561,7 @@ async def _check_second_capture(setup: Setup) -> None:
 
 @pytest.mark.parametrize("mode", [StatusMode.PUSH_FAT, StatusMode.PUSH_THIN])
 def test_money_taken_on_an_ended_payment_goes_back_by_itself(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await _decline(setup)
@@ -548,11 +574,13 @@ def test_money_taken_on_an_ended_payment_goes_back_by_itself(
         assert "We are refunding it in full." in words(page.text)
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body, rng)
     )
 
 
-def test_a_second_capture_beside_the_order_s_own_goes_back(database_url: str) -> None:
+def test_a_second_capture_beside_the_order_s_own_goes_back(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _decline(setup)
         await paid_order(setup)
@@ -562,4 +590,4 @@ def test_a_second_capture_beside_the_order_s_own_goes_back(database_url: str) ->
         (_, own) = await attempts_of(setup)
         assert await balance_of(setup, "psp_clearing") == own.amount.amount_minor
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

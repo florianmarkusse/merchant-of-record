@@ -2,6 +2,7 @@
 real PSP answers and reports, in every mode and with each fault."""
 
 import asyncio
+import random
 from dataclasses import replace
 
 import pytest
@@ -72,7 +73,9 @@ async def _news(setup: Setup, refund_id: PspRefundId) -> list[RefundEvent]:
     return news
 
 
-def test_a_refund_at_once_is_answered_found_and_reported(database_url: str) -> None:
+def test_a_refund_at_once_is_answered_found_and_reported(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         # The fake counts a rupiah in hundredths, and we do not.
         amount = Money(75_000, Currency.IDR)
@@ -87,10 +90,12 @@ def test_a_refund_at_once_is_answered_found_and_reported(database_url: str) -> N
         assert event.reference == "refund-1"
         assert event.amount == amount
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_pending_refund_succeeds_and_can_still_fail_later(database_url: str) -> None:
+def test_a_pending_refund_succeeds_and_can_still_fail_later(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
         waiting = await _made(setup, payment_id)
@@ -114,10 +119,12 @@ def test_a_pending_refund_succeeds_and_can_still_fail_later(database_url: str) -
         assert again.status_code == 409
         await _made(setup, payment_id, key="key-2")
 
-    asyncio.run(with_setup(database_url, PENDING, body))
+    asyncio.run(with_setup(database_url, PENDING, body, rng))
 
 
-def test_parts_are_refunded_up_to_what_was_captured(database_url: str) -> None:
+def test_parts_are_refunded_up_to_what_was_captured(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
         await _made(setup, payment_id, sgd(3000), "key-1")
@@ -130,11 +137,12 @@ def test_parts_are_refunded_up_to_what_was_captured(database_url: str) -> None:
             sgd(2000),
         ]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_what_was_not_captured_or_only_goes_back_whole_is_refused(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await payment(setup)
@@ -148,7 +156,7 @@ def test_what_was_not_captured_or_only_goes_back_whole_is_refused(
         await _made(setup, payment_id)
 
     whole_only = replace(FAT_SALE_KEYED, partial_refunds=False)
-    asyncio.run(with_setup(database_url, whole_only, body))
+    asyncio.run(with_setup(database_url, whole_only, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -157,7 +165,11 @@ def test_what_was_not_captured_or_only_goes_back_whole_is_refused(
 )
 @pytest.mark.parametrize("fault", ["timeout_after_work", "fail_500_after_work"])
 def test_a_refund_sent_again_after_a_lost_answer_follows_the_guard(
-    database_url: str, guard: DuplicateGuard, refunds: int, fault: str
+    database_url: str,
+    guard: DuplicateGuard,
+    refunds: int,
+    fault: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
@@ -171,10 +183,14 @@ def test_a_refund_sent_again_after_a_lost_answer_follows_the_guard(
         await _made(setup, payment_id, sgd(1000))
         assert len(await _found(setup)) == refunds
 
-    asyncio.run(with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body))
+    asyncio.run(
+        with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body, rng)
+    )
 
 
-def test_a_refund_that_never_reached_the_psp_made_nothing(database_url: str) -> None:
+def test_a_refund_that_never_reached_the_psp_made_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
         setup.wired.network.refuse_next = 1
@@ -183,7 +199,7 @@ def test_a_refund_that_never_reached_the_psp_made_nothing(database_url: str) -> 
         assert isinstance(await ask_refund(setup, payment_id), OutcomeUnknown)
         assert await _found(setup) == ()
 
-    asyncio.run(with_setup(database_url, UNKEYED, body))
+    asyncio.run(with_setup(database_url, UNKEYED, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -194,7 +210,7 @@ def test_a_refund_that_never_reached_the_psp_made_nothing(database_url: str) -> 
     ],
 )
 def test_a_balance_too_short_holds_a_card_refund_and_fails_a_qr_one(
-    database_url: str, method: PaymentMethod, status: RefundStatus
+    database_url: str, method: PaymentMethod, status: RefundStatus, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup, method=method)
@@ -203,12 +219,12 @@ def test_a_balance_too_short_holds_a_card_refund_and_fails_a_qr_one(
         assert refund.status == status
         assert (refund.failure is not None) == (status == RefundStatus.FAILED)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("mode", [StatusMode.PUSH_FAT, StatusMode.PUSH_THIN])
 def test_a_refund_made_on_the_dashboard_is_kept_once_for_a_person(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
@@ -230,5 +246,5 @@ def test_a_refund_made_on_the_dashboard_is_kept_once_for_a_person(
         assert "rfd_" in page.text
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body, rng)
     )

@@ -118,6 +118,7 @@ def _booked(
     held: tuple[HeldGroup, ...],
     currency: Currency,
     rate: Fraction,
+    rng: random.Random,
 ) -> Balances:
     """Every line in turn, as the match books them."""
     balances: Balances = {}
@@ -139,7 +140,7 @@ def _booked(
             outcomes,
             ACTOR,
             NOW,
-            random.Random(0),
+            rng,
         )
         billed = sum(line.values())
         if entry is None:
@@ -163,6 +164,7 @@ def _booked(
     currency=strategies.sampled_from([Currency.SGD, Currency.VND, Currency.USD]),
     rate=_rates,
     data=strategies.data(),
+    rng=strategies.randoms(use_true_random=True),
 )
 def test_a_shipments_lines_give_the_same_balances_in_any_order(
     lines: list[dict[ChargeGroup, int]],
@@ -170,12 +172,13 @@ def test_a_shipments_lines_give_the_same_balances_in_any_order(
     currency: Currency,
     rate: Fraction,
     data: strategies.DataObject,
+    rng: random.Random,
 ) -> None:
     """In one currency: what we held is converted once, for the line that clears
     it."""
     other = data.draw(strategies.permutations(lines))
-    booked = _booked(lines, held, currency, rate)
-    assert booked == _booked(other, held, currency, rate)
+    booked = _booked(lines, held, currency, rate, rng)
+    assert booked == _booked(other, held, currency, rate, rng)
     # Each group billed at all is cleared once, whole.
     cleared: Balances = {}
     for group in held:

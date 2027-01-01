@@ -75,8 +75,9 @@ class Setup:
     rng: random.Random
 
 
-async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
-    rng = random.Random(1)
+async def _with_setup(
+    url: str, body: Callable[[Setup], Awaitable[None]], rng: random.Random
+) -> None:
     wired = wire(url, lambda: NOW, lambda: rng)
     async with await connect(url) as worker:
         async with await connect(url) as conn, transaction(conn):
@@ -149,6 +150,7 @@ async def _carrier_rate(setup: Setup, valid_until: datetime | None) -> None:
 
 def test_a_price_is_asked_once_while_open_and_stored_with_its_parts(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         first = await _ask(setup)
@@ -176,11 +178,12 @@ def test_a_price_is_asked_once_while_open_and_stored_with_its_parts(
             "shipping_price_found",
         ]
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_our_cards_price_for_the_same_lane_is_stored_beside_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -199,10 +202,12 @@ def test_our_cards_price_for_the_same_lane_is_stored_beside_it(
         assert price.own.load_id == loaded.load_id and price.own.rate_card == "exp_card"
         assert price.own.total == Money(4650, Currency.SGD)
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_price_is_asked_again_once_its_period_ends(database_url: str) -> None:
+def test_a_price_is_asked_again_once_its_period_ends(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         first = await _ask(setup)
         await _drain(setup)
@@ -213,11 +218,12 @@ def test_a_price_is_asked_again_once_its_period_ends(database_url: str) -> None:
         assert (await _latest(setup)).id == second
         assert await _carrier_calls(setup) == 2
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_the_carriers_own_validity_ends_a_price_unless_the_account_says_otherwise(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier_until = NOW + timedelta(hours=2)
@@ -233,11 +239,12 @@ def test_the_carriers_own_validity_ends_a_price_unless_the_account_says_otherwis
             )
         assert (await _latest(setup)).usable_until == NOW + VALID_FOR
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_a_lost_answer_is_asked_again_and_every_call_counted(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _ask(setup)
@@ -256,7 +263,7 @@ def test_a_lost_answer_is_asked_again_and_every_call_counted(
         assert latest.calls == 3
         assert await _carrier_calls(setup) == 2
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 @pytest.mark.parametrize(
@@ -268,7 +275,7 @@ def test_a_lost_answer_is_asked_again_and_every_call_counted(
     ],
 )
 def test_not_served_or_an_unreadable_answer_is_held_without_a_price(
-    database_url: str, fault: str, state: PriceState
+    database_url: str, fault: str, state: PriceState, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         lookup_id = await _ask(setup)
@@ -282,11 +289,12 @@ def test_not_served_or_an_unreadable_answer_is_held_without_a_price(
         # Held like a price, so asking again within the period asks nobody.
         assert await _ask(setup) == lookup_id
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
 def test_a_price_in_another_currency_is_stored_as_the_carrier_gave_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _ask(setup)
@@ -296,10 +304,12 @@ def test_a_price_in_another_currency_is_stored_as_the_carrier_gave_it(
         assert price is not None
         assert price.total == Money(2420, Currency.USD)  # 605,000 VND / 250
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_a_carrier_without_an_account_here_cannot_be_asked(database_url: str) -> None:
+def test_a_carrier_without_an_account_here_cannot_be_asked(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         other = PriceQuestion(
             carrier=CarrierCode("other"),
@@ -312,10 +322,12 @@ def test_a_carrier_without_an_account_here_cannot_be_asked(database_url: str) ->
             asked = await request_shipping_price(conn, other, ACTOR, NOW, setup.rng)
         assert asked == NoCarrierAccount(CarrierCode("other"))
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))
 
 
-def test_the_fake_carrier_is_refused_in_prod(database_url: str) -> None:
+def test_the_fake_carrier_is_refused_in_prod(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             account = await carrier_account(conn, CarrierCode("carrier"))
@@ -325,4 +337,4 @@ def test_the_fake_carrier_is_refused_in_prod(database_url: str) -> None:
                 setup.wired.http, Environment.PROD, account, TO_SG
             )
 
-    asyncio.run(_with_setup(database_url, body))
+    asyncio.run(_with_setup(database_url, body, rng))

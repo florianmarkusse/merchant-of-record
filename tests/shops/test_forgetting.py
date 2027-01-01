@@ -133,13 +133,14 @@ BODIES = "SELECT count(*) FROM shop_inbox WHERE body IS NOT NULL"
 def _run(
     database_url: str,
     body: Callable[[Shops], Awaitable[None]],
+    rng: random.Random,
     flavour: Flavour = "signed",
 ) -> None:
     async def installed(shops: Shops) -> None:
         await install(shops)
         await body(shops)
 
-    asyncio.run(with_shops(database_url, flavour, installed))
+    asyncio.run(with_shops(database_url, flavour, installed, rng))
 
 
 async def _open(shops: Shops, shop: ShopDomain = SHOP) -> None:
@@ -186,7 +187,7 @@ async def _classify_all(
 
 @pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 def test_an_uninstalled_shop_that_asks_is_deleted_whole_and_reads_anew_if_it_returns(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -213,12 +214,12 @@ def test_an_uninstalled_shop_that_asks_is_deleted_whole_and_reads_anew_if_it_ret
         assert len(await sellers(shops)) == 1
         assert await is_synced(shops)
 
-    _run(database_url, body, flavour)
+    _run(database_url, body, rng, flavour)
 
 
 @pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 def test_a_shop_we_think_connected_is_asked_before_it_is_deleted(
-    database_url: str, flavour: Flavour
+    database_url: str, flavour: Flavour, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -230,11 +231,12 @@ def test_a_shop_we_think_connected_is_asked_before_it_is_deleted(
             assert await count_rows(shops.url, PRODUCTS) == 0
             await check_forgotten(conn)
 
-    _run(database_url, body, flavour)
+    _run(database_url, body, rng, flavour)
 
 
 def test_a_late_ask_deletes_nothing_of_a_shop_that_came_back_nor_at_its_next_uninstall(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -256,11 +258,12 @@ def test_a_late_ask_deletes_nothing_of_a_shop_that_came_back_nor_at_its_next_uni
             )
         assert ended == "still_installed"
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_shop_that_never_opened_our_app_leaves_no_body_of_its_webhooks(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -277,11 +280,12 @@ def test_a_shop_that_never_opened_our_app_leaves_no_body_of_its_webhooks(
         assert await count_rows(shops.url, INBOX) == 4
         assert await count_rows(shops.url, BODIES) == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_webhook_that_comes_after_the_deletion_brings_nothing_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -297,11 +301,12 @@ def test_a_webhook_that_comes_after_the_deletion_brings_nothing_back(
             assert await count_rows(shops.url, BODIES) == 0
             await check_forgotten(conn)
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_read_under_way_does_not_write_a_product_of_a_deleted_shop_back(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -329,13 +334,13 @@ def test_a_read_under_way_does_not_write_a_product_of_a_deleted_shop_back(
             await check_forgotten(conn)
         assert await count_rows(shops.url, PRODUCTS) == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 @pytest.mark.parametrize("installed", [False, True])
 def test_a_token_asked_for_before_the_shop_asked_settles_nothing_but_is_kept(
-    database_url: str, flavour: Flavour, installed: bool
+    database_url: str, flavour: Flavour, installed: bool, rng: random.Random
 ) -> None:
     """A platform may take a refresh token once: one thrown away here would have the
     next request refused, and a shop that has our app deleted."""
@@ -381,7 +386,7 @@ def test_a_token_asked_for_before_the_shop_asked_settles_nothing_but_is_kept(
             )
         assert ended == ("still_installed" if installed else "deleted")
 
-    _run(database_url, body, flavour)
+    _run(database_url, body, rng, flavour)
 
 
 async def _read_beside_the_deletion(shops: Shops, rng: random.Random) -> bool:
@@ -436,7 +441,7 @@ def test_a_read_that_ends_as_its_shop_is_deleted_comes_before_it_or_not_at_all(
             nonlocal waited
             waited += await _read_beside_the_deletion(shops, rng)
 
-        asyncio.run(with_shops(database_url, "signed", body))
+        asyncio.run(with_shops(database_url, "signed", body, rng))
     assert waited > 0, "they never met"
 
 
@@ -499,7 +504,7 @@ def test_what_is_entered_as_its_shop_is_deleted_goes_with_it_or_is_refused(
                 shops, rng, turns_from(rng), rng.randrange(40)
             )
 
-        asyncio.run(with_shops(database_url, "signed", body))
+        asyncio.run(with_shops(database_url, "signed", body, rng))
     assert waited > 0, "they never met"
 
 
@@ -516,12 +521,13 @@ def test_an_entry_that_stops_anywhere_holds_its_shop_until_it_ends(
             if await _enter_beside_the_deletion(shops, rng, second_stops_at(stop), 0):
                 waited.append(stop)
 
-        asyncio.run(with_shops(database_url, "signed", body))
+        asyncio.run(with_shops(database_url, "signed", body, rng))
     assert waited != [], "they never met"
 
 
 def test_the_maker_and_the_code_of_what_was_sold_stay_and_the_code_holds_no_longer(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -554,11 +560,12 @@ def test_the_maker_and_the_code_of_what_was_sold_stay_and_the_code_holds_no_long
         assert await code_of(shops, "LIN-S") is None
         assert await count_rows(shops.url, CODES_OF_M) == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_what_another_shop_of_the_merchant_uses_stays_until_that_goes_too(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The two carry one SKU, which gets the code of the product that is left."""
 
@@ -589,11 +596,12 @@ def test_what_another_shop_of_the_merchant_uses_stays_until_that_goes_too(
         async with await connect(shops.url) as conn:
             await check_forgotten(conn)
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_code_set_for_a_sku_by_itself_stays_but_an_older_one_does_not_hold_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -611,11 +619,12 @@ def test_a_code_set_for_a_sku_by_itself_stays_but_an_older_one_does_not_hold_aga
         assert await code_of(shops, "API-ONLY") == own
         assert await code_of(shops, "LIN-S") is None
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_person_who_decides_on_a_product_deleted_since_is_told_to_look_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
@@ -634,12 +643,12 @@ def test_a_person_who_decides_on_a_product_deleted_since_is_told_to_look_again(
             chosen = await choose_category(conn, product_id, None, 0, STAFF, now)
             assert chosen == ChosenSince()
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize("asked", [False, True])
 def test_the_database_lets_nothing_go_of_a_shop_that_is_connected_or_did_not_ask(
-    database_url: str, asked: bool
+    database_url: str, asked: bool, rng: random.Random
 ) -> None:
     """`asked`: it did, and has our app all the same."""
 
@@ -670,12 +679,12 @@ def test_the_database_lets_nothing_go_of_a_shop_that_is_connected_or_did_not_ask
                     async with transaction(conn):
                         await conn.execute(statement)
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize("about", ["customers/data_request", "customers/redact"])
 def test_a_webhook_about_a_customer_is_answered_and_kept_without_its_body(
-    database_url: str, about: str
+    database_url: str, about: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await _open(shops)
@@ -693,14 +702,14 @@ def test_a_webhook_about_a_customer_is_answered_and_kept_without_its_body(
                 {},
             )
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 @pytest.mark.parametrize(
     "about", ["customers/data_request", "customers/redact", "shop/redact"]
 )
 def test_a_badly_signed_privacy_webhook_is_refused(
-    database_url: str, about: str
+    database_url: str, about: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         answer = await shops.wired.control.post(
@@ -716,11 +725,12 @@ def test_a_badly_signed_privacy_webhook_is_refused(
         assert answer.status_code == 401
         assert await count_rows(shops.url, INBOX) == 0
 
-    _run(database_url, body)
+    _run(database_url, body, rng)
 
 
 def test_a_shop_that_left_sells_nothing_before_it_asks_for_deletion(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def lacks_its_shop() -> bool:
         async with await connect(database_url) as conn:
@@ -743,4 +753,4 @@ def test_a_shop_that_left_sells_nothing_before_it_asks_for_deletion(
         await _open(shops)
         assert not await lacks_its_shop()
 
-    _run(database_url, body)
+    _run(database_url, body, rng)

@@ -2,6 +2,7 @@
 (docs/design-in-shop.md §2), whatever the extension is."""
 
 import logging
+import random
 from collections.abc import Mapping
 from datetime import timedelta
 
@@ -108,6 +109,7 @@ async def _standing(shops: Shops, key: str, session_id: CheckoutSessionId) -> st
 
 def test_one_request_makes_one_checkout_however_often_it_is_sent(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -120,11 +122,12 @@ def test_one_request_makes_one_checkout_however_often_it_is_sent(
         await _started(shops, key, wanted("request-2"))
         assert await count_sessions(shops) == 2
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_refused_request_can_be_sent_again_once_it_can_be_sold(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -136,7 +139,7 @@ def test_a_refused_request_can_be_sent_again_once_it_can_be_sold(
         ]
         await _started(shops, key, wanted(quantity=1))
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize(
@@ -159,7 +162,7 @@ def test_a_refused_request_can_be_sent_again_once_it_can_be_sold(
     ],
 )
 def test_what_is_not_a_request_or_cannot_be_sold_makes_nothing(
-    change: Mapping[str, object], error: str, database_url: str
+    change: Mapping[str, object], error: str, database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -169,10 +172,12 @@ def test_what_is_not_a_request_or_cannot_be_sold_makes_nothing(
         assert refused.message
         assert await count_sessions(shops) == 0
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_only_the_shop_itself_is_answered(database_url: str) -> None:
+def test_only_the_shop_itself_is_answered(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -192,10 +197,12 @@ def test_only_the_shop_itself_is_answered(database_url: str) -> None:
         assert (await ask_standing(shops, key, "nonsense")).status_code == 404
         assert await count_sessions(shops) == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_two_shops_may_name_different_goods_alike(database_url: str) -> None:
+def test_two_shops_may_name_different_goods_alike(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -208,11 +215,12 @@ def test_two_shops_may_name_different_goods_alike(database_url: str) -> None:
         refused = await _error_of(shops, other, wanted())
         assert refused.error == "not_selling", "that merchant is not approved"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_buyer_pays_the_same_in_the_shop_as_at_our_storefront(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
@@ -244,10 +252,12 @@ def test_a_buyer_pays_the_same_in_the_shop_as_at_our_storefront(
             )
         assert len(totals) >= 2 and sorted(totals)[::2] == sorted(totals)[1::2], totals
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_the_storefront_we_host_says_nothing_about_the_shop(database_url: str) -> None:
+def test_the_storefront_we_host_says_nothing_about_the_shop(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -258,10 +268,12 @@ def test_the_storefront_we_host_says_nothing_about_the_shop(database_url: str) -
         await pay_in_full(shops, session_id)
         assert await _standing(shops, key, session_id) == "paid"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_checkout_past_its_time_is_over(database_url: str) -> None:
+def test_a_checkout_past_its_time_is_over(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -272,11 +284,12 @@ def test_a_checkout_past_its_time_is_over(database_url: str) -> None:
         # The same request still leads there: its page says so, with the way back.
         assert await _started(shops, key, wanted()) == session_id
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_shop_without_its_key_starts_nothing_and_finishes_what_it_started(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -287,10 +300,12 @@ def test_a_shop_without_its_key_starts_nothing_and_finishes_what_it_started(
         assert (await ask(shops, key, wanted("request-2"))).status_code == 401
         await pay_in_full(shops, session_id)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_checkout_of_a_shop_that_left_is_not_paid(database_url: str) -> None:
+def test_a_checkout_of_a_shop_that_left_is_not_paid(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -303,10 +318,12 @@ def test_a_checkout_of_a_shop_that_left_is_not_paid(database_url: str) -> None:
         assert ended == "no payment: its shop left"
         assert (await ask(shops, key, wanted("request-2"))).status_code == 401
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_shop_cannot_leave_or_lose_its_key_while_it_asks(database_url: str) -> None:
+def test_a_shop_cannot_leave_or_lose_its_key_while_it_asks(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         await new_key(shops)
@@ -320,11 +337,12 @@ def test_a_shop_cannot_leave_or_lose_its_key_while_it_asks(database_url: str) ->
 
         await second_waits(shops.url, asks, leaves)
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_request_sent_twice_at_once_waits_and_gets_the_same_checkout(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -350,7 +368,7 @@ def test_a_request_sent_twice_at_once_waits_and_gets_the_same_checkout(
         assert isinstance(given[0], Checkout) and given[0] == given[1]
         assert await count_sessions(shops) == 1
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def _request(request_id: ExtensionRequestId) -> ShopRequest:
@@ -366,7 +384,9 @@ def _request(request_id: ExtensionRequestId) -> ShopRequest:
     )
 
 
-def test_no_shop_sells_in_prod_until_merchants_are_emailed(database_url: str) -> None:
+def test_no_shop_sells_in_prod_until_merchants_are_emailed(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         await new_key(shops)
@@ -384,10 +404,12 @@ def test_no_shop_sells_in_prod_until_merchants_are_emailed(database_url: str) ->
             )
             assert started == NotSelling()
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_key_form_sent_twice_makes_one_key(database_url: str) -> None:
+def test_a_key_form_sent_twice_makes_one_key(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -408,11 +430,12 @@ def test_a_key_form_sent_twice_makes_one_key(database_url: str) -> None:
             )
         assert who == [ActorKind.MERCHANT_SHOP, ActorKind.MERCHANT_SHOP]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_goods_the_shop_took_away_are_named_as_the_shop_names_them(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT, goods("p-2", "SCARF"))
@@ -424,7 +447,7 @@ def test_goods_the_shop_took_away_are_named_as_the_shop_names_them(
             (SMALL, "not_sold")
         ]
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 DETAILS = {
@@ -443,7 +466,7 @@ async def _page(shops: Shops, session_id: CheckoutSessionId, query: str = "") ->
     return answer.text
 
 
-def test_a_shop_is_told_where_we_sell(database_url: str) -> None:
+def test_a_shop_is_told_where_we_sell(database_url: str, rng: random.Random) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -457,11 +480,12 @@ def test_a_shop_is_told_where_we_sell(database_url: str) -> None:
         none = await ask_countries(shops, key)
         assert msgspec.json.decode(none.content, type=CountriesOut).countries == ()
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_what_was_typed_in_the_shop_is_filled_in_where_it_fits_the_country(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -475,7 +499,7 @@ def test_what_was_typed_in_the_shop_is_filled_in_where_it_fits_the_country(
         assert page.count('aria-invalid="true"') == 1, "the postcode alone is marked"
         assert "a postcode for that country" in page
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 @pytest.mark.parametrize(
@@ -488,7 +512,7 @@ def test_what_was_typed_in_the_shop_is_filled_in_where_it_fits_the_country(
     ],
 )
 def test_no_details_are_a_reason_to_refuse(
-    details: Mapping[str, object], database_url: str
+    details: Mapping[str, object], database_url: str, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -498,10 +522,12 @@ def test_no_details_are_a_reason_to_refuse(
         assert "xxx" not in await _page(shops, session_id)
         assert await _started(shops, key, sent) == session_id
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_the_same_request_with_other_details_is_another_one(database_url: str) -> None:
+def test_the_same_request_with_other_details_is_another_one(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -509,11 +535,12 @@ def test_the_same_request_with_other_details_is_another_one(database_url: str) -
         other = {**wanted(), "details": {**DETAILS, "city": "Hue"}}
         assert (await _error_of(shops, key, other)).error == "request_reused"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_request_is_not_known_again_once_its_details_are_erased(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -529,11 +556,11 @@ def test_a_request_is_not_known_again_once_its_details_are_erased(
         async with await connect(shops.url) as conn:
             assert await find_details(conn, session_id) is None
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_no_details_get_into_a_log(
-    database_url: str, caplog: pytest.LogCaptureFixture
+    database_url: str, caplog: pytest.LogCaptureFixture, rng: random.Random
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -548,10 +575,12 @@ def test_no_details_get_into_a_log(
         for text in DETAILS.values():
             assert text not in caplog.text
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_buyer_who_paid_goes_to_the_shops_thank_you_page(database_url: str) -> None:
+def test_a_buyer_who_paid_goes_to_the_shops_thank_you_page(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
         key = await new_key(shops)
@@ -569,10 +598,12 @@ def test_a_buyer_who_paid_goes_to_the_shops_thank_you_page(database_url: str) ->
         assert landed.status_code == 303
         assert landed.headers["location"] == f"{there}?session_id={public}"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
-def test_a_checkout_keeps_the_origin_of_the_shops_page(database_url: str) -> None:
+def test_a_checkout_keeps_the_origin_of_the_shops_page(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, SHIRT)
         ours = await check_out(shops, await cart_with(shops, merchant_id, {S: 1}))
@@ -583,11 +614,12 @@ def test_a_checkout_keeps_the_origin_of_the_shops_page(database_url: str) -> Non
             session = await session_by_id(conn, made)
         assert session.framed_by == "https://linen.example"
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)
 
 
 def test_a_country_picked_since_shows_no_price_of_the_one_before(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(shops: Shops) -> None:
         await live_shop(shops, SHIRT)
@@ -604,4 +636,4 @@ def test_a_country_picked_since_shows_no_price_of_the_one_before(
         assert "Your price" not in nowhere
         assert "Please pick a country we deliver to." in nowhere
 
-    run_shops(database_url, body)
+    run_shops(database_url, body, rng)

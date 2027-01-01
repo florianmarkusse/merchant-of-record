@@ -233,7 +233,7 @@ def _shop_with(shop: _Fixed) -> Answer:
     return answer
 
 
-def _read(answer: Answer, key: str = "17") -> ProductResult:
+def _read(answer: Answer, rng: random.Random, key: str = "17") -> ProductResult:
     async def run() -> ProductResult:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
             return await registry.read_product(
@@ -244,34 +244,36 @@ def _read(answer: Answer, key: str = "17") -> ProductResult:
                 TOKEN,
                 ShopProductId(key),
                 NOW,
-                random.Random(1),
+                rng,
             )
 
     return asyncio.run(run())
 
 
-def _read_page(answer: Answer, page: str | None = None) -> PageResult:
+def _read_page(
+    answer: Answer, rng: random.Random, page: str | None = None
+) -> PageResult:
     async def run() -> PageResult:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
             return await registry.read_page(
-                http, Environment.TEST, APP, SHOP, TOKEN, page, NOW, random.Random(1)
+                http, Environment.TEST, APP, SHOP, TOKEN, page, NOW, rng
             )
 
     return asyncio.run(run())
 
 
-def _read_shop(answer: Answer, token: str = TOKEN) -> ProfileResult:
+def _read_shop(answer: Answer, rng: random.Random, token: str = TOKEN) -> ProfileResult:
     async def run() -> ProfileResult:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
             return await registry.read_shop(
-                http, Environment.TEST, APP, SHOP, token, NOW, random.Random(1)
+                http, Environment.TEST, APP, SHOP, token, NOW, rng
             )
 
     return asyncio.run(run())
 
 
-def _found(answer: Answer, key: str = "17") -> ShopProduct:
-    product = _read(answer, key)
+def _found(answer: Answer, rng: random.Random, key: str = "17") -> ShopProduct:
+    product = _read(answer, rng, key)
     assert isinstance(product, ShopProduct), product
     return product
 
@@ -279,8 +281,10 @@ def _found(answer: Answer, key: str = "17") -> ShopProduct:
 # --- the shop, and how a call ends ---------------------------------------------------
 
 
-def test_a_shop_says_where_it_is_and_whether_its_prices_include_tax() -> None:
-    assert _read_shop(_shop_with(_Fixed(products=()))) == ShopProfile(
+def test_a_shop_says_where_it_is_and_whether_its_prices_include_tax(
+    rng: random.Random,
+) -> None:
+    assert _read_shop(_shop_with(_Fixed(products=())), rng) == ShopProfile(
         name=SHOP,
         country=CountryCode("SG"),
         prices_include_tax=True,
@@ -288,37 +292,39 @@ def test_a_shop_says_where_it_is_and_whether_its_prices_include_tax() -> None:
     )
 
 
-def test_only_woocommerces_own_refusal_says_that_our_key_is_no_good() -> None:
+def test_only_woocommerces_own_refusal_says_that_our_key_is_no_good(
+    rng: random.Random,
+) -> None:
     """A firewall's would else close the storefront."""
     for status in (401, 403):
         refused = _error(status, "woocommerce_rest_cannot_view")
-        assert _read_shop(lambda _, refused=refused: refused) == AccessRefused(
+        assert _read_shop(lambda _, refused=refused: refused, rng) == AccessRefused(
             "woocommerce_rest_cannot_view"
         )
         for blocked in (
             httpx2.Response(status, content=b"<h1>Blocked</h1>"),
             _error(status, "rest_forbidden"),
         ):
-            assert _read_shop(lambda _, blocked=blocked: blocked) == UndecodableBody(
-                f"status {status}"
-            )
+            assert _read_shop(
+                lambda _, blocked=blocked: blocked, rng
+            ) == UndecodableBody(f"status {status}")
     assert isinstance(
-        _read_shop(_shop_with(_Fixed(products=())), "no key"), AccessRefused
+        _read_shop(_shop_with(_Fixed(products=())), rng, "no key"), AccessRefused
     )
 
 
-def test_a_product_is_gone_only_where_the_shop_says_so() -> None:
-    assert _read(_shop_with(_Fixed(products=(_shirt(),))), "99") == ProductGone()
+def test_a_product_is_gone_only_where_the_shop_says_so(rng: random.Random) -> None:
+    assert _read(_shop_with(_Fixed(products=(_shirt(),))), rng, "99") == ProductGone()
 
     def lost(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/17"):
             return _error(404, "rest_no_route")
         return _shop_with(_Fixed(products=()))(request)
 
-    assert _read(lost) == UndecodableBody("status 404")
+    assert _read(lost, rng) == UndecodableBody("status 404")
 
 
-def test_a_busy_or_broken_shop_is_asked_again() -> None:
+def test_a_busy_or_broken_shop_is_asked_again(rng: random.Random) -> None:
     def answer_with(last: httpx2.Response) -> Answer:
         def answer(request: httpx2.Request) -> httpx2.Response:
             if request.url.path.endswith("/variations"):
@@ -328,13 +334,15 @@ def test_a_busy_or_broken_shop_is_asked_again() -> None:
         return answer
 
     busy = httpx2.Response(429, headers={"Retry-After": "7"})
-    for result in (_read(answer_with(busy)), _read_page(answer_with(busy))):
+    for result in (_read(answer_with(busy), rng), _read_page(answer_with(busy), rng)):
         assert result == RateLimited(timedelta(seconds=7))
     broken = httpx2.Response(502)
-    assert isinstance(_read_page(answer_with(broken)), OutcomeUnknown)
+    assert isinstance(_read_page(answer_with(broken), rng), OutcomeUnknown)
 
 
-def test_a_page_lists_what_we_cannot_read_and_leaves_out_what_is_no_goods() -> None:
+def test_a_page_lists_what_we_cannot_read_and_leaves_out_what_is_no_goods(
+    rng: random.Random,
+) -> None:
     answer = _shop_with(
         _Fixed(
             products=(
@@ -344,24 +352,24 @@ def test_a_page_lists_what_we_cannot_read_and_leaves_out_what_is_no_goods() -> N
             ),
         )
     )
-    first, second = _read_page(answer), _read_page(answer, "2")
+    first, second = _read_page(answer, rng), _read_page(answer, rng, "2")
     assert isinstance(first, CatalogPage) and isinstance(second, CatalogPage)
     assert first.next_page == "2" and first.prices_include_tax
     assert first.media_origin == f"https://{SHOP}"
-    assert first.products[0].product == _found(answer, "10")
+    assert first.products[0].product == _found(answer, rng, "10")
     assert second.products[0].platform_product_id == "11"
     assert second.products[0].product is None
-    last = _read_page(answer, "3")
+    last = _read_page(answer, rng, "3")
     assert isinstance(last, CatalogPage)
     assert last.products == () and last.next_page is None
-    assert _read(answer, "16") == ProductGone()
+    assert _read(answer, rng, "16") == ProductGone()
 
 
 # --- one product ---------------------------------------------------------------------
 
 
-def test_a_simple_product_is_read_whole() -> None:
-    found = _found(_shop_with(_Fixed(products=(_simple(10),))), "10")
+def test_a_simple_product_is_read_whole(rng: random.Random) -> None:
+    found = _found(_shop_with(_Fixed(products=(_simple(10),))), rng, "10")
     assert found.active
     assert found.language == LanguageCode("en")
     assert found.title == "Linen scarf & band"
@@ -382,9 +390,11 @@ def test_a_simple_product_is_read_whole() -> None:
 @pytest.mark.parametrize(
     ("unit", "grams"), [("kg", 2000), ("g", 2), ("lbs", 908), ("oz", 57)]
 )
-def test_a_weight_is_in_the_shops_unit(unit: str, grams: int) -> None:
+def test_a_weight_is_in_the_shops_unit(
+    unit: str, grams: int, rng: random.Random
+) -> None:
     answer = _shop_with(_Fixed(products=(_simple(10, weight="2"),), unit=unit))
-    assert _found(answer, "10").variants[0].details.weight_g == grams
+    assert _found(answer, rng, "10").variants[0].details.weight_g == grams
 
 
 @pytest.mark.parametrize(
@@ -397,13 +407,15 @@ def test_a_weight_is_in_the_shops_unit(unit: str, grams: int) -> None:
     ],
 )
 def test_what_a_visitor_of_the_shop_does_not_find_is_inactive(
-    own: dict[str, object],
+    own: dict[str, object], rng: random.Random
 ) -> None:
-    assert not _found(_shop_with(_Fixed(products=(_simple(10, **own),))), "10").active
+    assert not _found(
+        _shop_with(_Fixed(products=(_simple(10, **own),))), rng, "10"
+    ).active
 
 
-def test_a_product_without_a_price_has_no_variant() -> None:
-    found = _found(_shop_with(_Fixed(products=(_simple(10, price=""),))), "10")
+def test_a_product_without_a_price_has_no_variant(rng: random.Random) -> None:
+    found = _found(_shop_with(_Fixed(products=(_simple(10, price=""),))), rng, "10")
     assert found.variants == () and found.pools == ()
 
 
@@ -420,16 +432,18 @@ def test_a_product_without_a_price_has_no_variant() -> None:
     ],
 )
 def test_stock_is_what_the_shop_would_send_now(
-    own: dict[str, object], count: int | None
+    own: dict[str, object], count: int | None, rng: random.Random
 ) -> None:
-    found = _found(_shop_with(_Fixed(products=(_simple(10, **own),))), "10")
+    found = _found(_shop_with(_Fixed(products=(_simple(10, **own),))), rng, "10")
     assert found.pools == (ShopPool(ShopItemId("10"), count),)
 
 
 # --- variations ----------------------------------------------------------------------
 
 
-def test_an_open_variation_becomes_each_choice_on_its_one_pool() -> None:
+def test_an_open_variation_becomes_each_choice_on_its_one_pool(
+    rng: random.Random,
+) -> None:
     answer = _shop_with(
         _Fixed(
             products=(_shirt(),),
@@ -446,7 +460,7 @@ def test_an_open_variation_becomes_each_choice_on_its_one_pool() -> None:
             ),
         )
     )
-    found = _found(answer)
+    found = _found(answer, rng)
     assert found.option_names == ("Colour", "Shirt Size")
     read: list[tuple[str, ...]] = []
     for variant in found.variants:
@@ -460,30 +474,34 @@ def test_an_open_variation_becomes_each_choice_on_its_one_pool() -> None:
         ("19&Shirt%20Size=L%20%26%20XL", "17", "Red", "L & XL"),
     ]
     assert found.pools == (ShopPool(ShopItemId("18"), 2), ShopPool(ShopItemId("17"), 7))
-    page = _read_page(answer)
+    page = _read_page(answer, rng)
     assert isinstance(page, CatalogPage) and page.products[0].product == found
 
 
-def test_a_shared_stock_that_the_product_no_longer_counts_is_read_again() -> None:
+def test_a_shared_stock_that_the_product_no_longer_counts_is_read_again(
+    rng: random.Random,
+) -> None:
     """It changed between the two calls."""
     shirt = _shirt(manage_stock=False, stock_quantity=None)
     answer = _shop_with(
         _Fixed(products=(shirt,), variations=(_variation(19, "Red", "S"),))
     )
-    assert isinstance(_read(answer), UndecodableBody)
+    assert isinstance(_read(answer, rng), UndecodableBody)
 
 
-def test_every_variation_of_a_long_list_is_read() -> None:
+def test_every_variation_of_a_long_list_is_read(rng: random.Random) -> None:
     sizes = [str(number) for number in range(150)]
     shirt = _shirt(attributes=[_attribute("Shirt Size", *sizes)])
     listed = [_variation(100 + number, "", size) for number, size in enumerate(sizes)]
-    found = _found(_shop_with(_Fixed(products=(shirt,), variations=listed)))
+    found = _found(_shop_with(_Fixed(products=(shirt,), variations=listed)), rng)
     assert [each.details.option_values for each in found.variants] == [
         (size,) for size in sizes
     ]
 
 
-def test_more_choices_than_we_hold_are_refused_before_they_are_made() -> None:
+def test_more_choices_than_we_hold_are_refused_before_they_are_made(
+    rng: random.Random,
+) -> None:
     options = [str(number) for number in range(100)]
     axes = [_attribute(name, *options) for name in ("A", "B", "C", "D", "E", "F")]
     answer = _shop_with(
@@ -491,7 +509,7 @@ def test_more_choices_than_we_hold_are_refused_before_they_are_made() -> None:
             products=(_shirt(attributes=axes),), variations=(_variation(19, "", ""),)
         )
     )
-    assert isinstance(_read(answer), UndecodableBody)
+    assert isinstance(_read(answer, rng), UndecodableBody)
 
 
 OPTIONS = ("S", "M", "L & XL", "a/b=c&d", "vừa")
@@ -503,9 +521,13 @@ def _axes(draw: strategies.DrawFn) -> Sequence[Sequence[str]]:
     return draw(strategies.lists(one, min_size=1, max_size=3))
 
 
-@given(axes=_axes(), data=strategies.data())
+@given(
+    axes=_axes(),
+    data=strategies.data(),
+    rng=strategies.randoms(use_true_random=True),
+)
 def test_a_variation_stands_for_just_the_choices_it_leaves_open(
-    axes: Sequence[Sequence[str]], data: strategies.DataObject
+    axes: Sequence[Sequence[str]], data: strategies.DataObject, rng: random.Random
 ) -> None:
     """Whatever it says, each choice of the product that agrees with it, once."""
     attributes = [
@@ -526,7 +548,7 @@ def test_a_variation_stands_for_just_the_choices_it_leaves_open(
             variations=(_variation(19, "", "", attributes=chosen),),
         )
     )
-    found = _found(answer)
+    found = _found(answer, rng)
     ids = {variant.platform_variant_id for variant in found.variants}
     assert len(ids) == len(found.variants)
     expected: list[tuple[str, ...]] = [()]

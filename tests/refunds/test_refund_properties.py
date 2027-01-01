@@ -267,35 +267,42 @@ def _add(sums: dict[Account, dict[Currency, int]], entry: JournalEntry) -> None:
     refunded_orders(),
     strategies.sampled_from(REASONS),
     strategies.fractions(Fraction(1, 1000), 20_000, max_denominator=10**6),
+    strategies.randoms(use_true_random=True),
 )
 def test_a_whole_refund_undoes_what_its_bearer_does_not_keep(
-    order: RefundedOrder, reason: OrderRefundReason, drawn_rate: Fraction
+    order: RefundedOrder,
+    reason: OrderRefundReason,
+    drawn_rate: Fraction,
+    rng: random.Random,
 ) -> None:
-    _check_entries(order, reason, drawn_rate)
+    _check_entries(order, reason, drawn_rate, rng)
 
 
 @given(
     refunded_orders(),
     strategies.fractions(Fraction(1, 1000), 20_000, max_denominator=10**6),
+    strategies.randoms(use_true_random=True),
 )
 def test_a_cancelled_order_gives_back_what_the_carrier_never_got(
-    order: RefundedOrder, drawn_rate: Fraction
+    order: RefundedOrder, drawn_rate: Fraction, rng: random.Random
 ) -> None:
     # A cancelled order goes back in one, whatever was refunded before: here all.
     units = [sold.quantity for sold in order.paid.lines]
     before = [RefundedLine(0, Share())] * len(units)
     parts = refund_parts(order.shares, order.paid.lines, before, units)
     whole = RefundedOrder(order.paid, order.shares, (parts,))
-    _check_entries(whole, RefundReason.CANCELLED, drawn_rate)
+    _check_entries(whole, RefundReason.CANCELLED, drawn_rate, rng)
 
 
 def _check_entries(
-    order: RefundedOrder, reason: OrderRefundReason, drawn_rate: Fraction
+    order: RefundedOrder,
+    reason: OrderRefundReason,
+    drawn_rate: Fraction,
+    rng: random.Random,
 ) -> None:
     """The balances after the capture and every refund, by the table of §4."""
     quote = order.paid.quote
     sold = order.paid.lines
-    rng = random.Random(0)
     sums: dict[Account, dict[Currency, int]] = {}
     captured = capture_entry(
         SCOPE.order_id,

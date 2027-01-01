@@ -6,6 +6,7 @@ buyer and address here is made up."""
 
 import asyncio
 import dataclasses
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -175,7 +176,7 @@ async def _fees(setup: Setup) -> _Fees:
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
 def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
-    database_url: str, mode: SettlementMode
+    database_url: str, mode: SettlementMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -216,7 +217,7 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
             == 3 + 3 + 1
         )
 
-    asyncio.run(with_setup(database_url, _wiring(mode), body))
+    asyncio.run(with_setup(database_url, _wiring(mode), body, rng))
 
 
 @pytest.mark.parametrize(
@@ -228,7 +229,7 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
     ],
 )
 def test_each_fault_in_a_batch_is_one_exception_and_the_rest_is_booked(
-    database_url: str, fault: str, kind: str
+    database_url: str, fault: str, kind: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -252,12 +253,12 @@ def test_each_fault_in_a_batch_is_one_exception_and_the_rest_is_booked(
         # The PSP paid what its lines say, the faulty one included.
         assert await _reconciliations(setup) == ["balanced"]
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
 def test_a_net_that_does_not_add_up_is_booked_as_paid_and_shown_open(
-    database_url: str, mode: SettlementMode
+    database_url: str, mode: SettlementMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -274,11 +275,12 @@ def test_a_net_that_does_not_add_up_is_booked_as_paid_and_shown_open(
         assert await _reconciliations(setup) == ["open"]
         assert await _differences(setup) == [-100]
 
-    asyncio.run(with_setup(database_url, _wiring(mode), body))
+    asyncio.run(with_setup(database_url, _wiring(mode), body, rng))
 
 
 def test_a_balance_transfer_holds_part_of_one_payout_for_the_next(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Adyen's shape: a batch pays less than its lines and carries the rest
     to the next batch; both add up, nothing is an exception."""
@@ -307,11 +309,12 @@ def test_a_balance_transfer_holds_part_of_one_payout_for_the_next(
         ]
         assert await _balance(setup, PspClearing) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Stripe's shape: a payout's lines can be listed once its
     reconciliation is complete. Read before, the payout is booked as paid
@@ -338,11 +341,12 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
         assert await _reconciliations(setup) == ["balanced"]
         assert await _balance(setup, PspClearing) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body, rng))
 
 
 def test_a_payment_settled_again_in_a_later_batch_is_an_exception(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -362,10 +366,12 @@ def test_a_payment_settled_again_in_a_later_batch_is_an_exception(
         paid_again = await _balance(setup, PayoutInTransit) - in_transit
         assert await _balance(setup, PspClearing) == -paid_again
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body, rng))
 
 
-def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) -> None:
+def test_settlement_ahead_of_our_books_waits_for_the_order(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         # A polled account: the PSP has the money before we have heard.
         await approve_at_the_psp(setup)
@@ -392,12 +398,12 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
         assert await _balance(setup, PspClearing) == 0
 
     wiring = _wiring(SettlementMode.FILE, StatusMode.POLL)
-    asyncio.run(with_setup(database_url, wiring, body))
+    asyncio.run(with_setup(database_url, wiring, body, rng))
 
 
 @pytest.mark.parametrize("later_stored_first", [False, True])
 def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
-    database_url: str, later_stored_first: bool
+    database_url: str, later_stored_first: bool, rng: random.Random
 ) -> None:
     """Found by the order fuzzer (20-Nov-2026): both lines of a paid payment
     the PSP settled twice were stored, the later line's delivery ran first
@@ -432,12 +438,12 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
         assert await _line_states(setup) == ["booked", "exception"]
         assert await _exceptions(setup) == ["settled_twice"]
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 @pytest.mark.parametrize("newest_first", [True, False])
 def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
-    database_url: str, newest_first: bool
+    database_url: str, newest_first: bool, rng: random.Random
 ) -> None:
     """Deliveries run in any order (design-messaging.md §4): a page of
     lines may be decoded before its payout, or before an earlier page.
@@ -474,7 +480,7 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
         assert await _reconciliations(setup) == ["balanced"]
         assert await _balance(setup, PspClearing) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body, rng))
 
 
 def _report(
@@ -504,7 +510,7 @@ def _report(
     ],
 )
 def test_a_line_for_a_payment_we_did_not_capture_books_nothing(
-    database_url: str, currency: str, kinds: list[str]
+    database_url: str, currency: str, kinds: list[str], rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         paid = await pay_on_page(setup)
@@ -548,10 +554,12 @@ def test_a_line_for_a_payment_we_did_not_capture_books_nothing(
             entries
         )
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
-def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> None:
+def test_a_line_and_a_payout_met_again_book_nothing_more(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
@@ -592,10 +600,12 @@ def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> N
             entries
         )
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
-def test_a_failing_read_is_tried_again_and_reads_once(database_url: str) -> None:
+def test_a_failing_read_is_tried_again_and_reads_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
@@ -610,10 +620,10 @@ def test_a_failing_read_is_tried_again_and_reads_once(database_url: str) -> None
         assert await _line_states(setup) == ["booked"]
         assert await _balance(setup, PspClearing) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body, rng))
 
 
-def test_reading_starts_once_per_account(database_url: str) -> None:
+def test_reading_starts_once_per_account(database_url: str, rng: random.Random) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
             account_id = setup.shop.account.id
@@ -631,7 +641,7 @@ def test_reading_starts_once_per_account(database_url: str) -> None:
             == 1
         )
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
 
 
 @pytest.mark.parametrize(
@@ -643,7 +653,7 @@ def test_reading_starts_once_per_account(database_url: str) -> None:
     ],
 )
 def test_an_undecodable_settlement_fails_its_delivery_and_writes_nothing(
-    database_url: str, mode: InboundMode
+    database_url: str, mode: InboundMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -664,4 +674,4 @@ def test_an_undecodable_settlement_fails_its_delivery_and_writes_nothing(
         )
         assert await rows_written(setup.url, decoder) == 0
 
-    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))

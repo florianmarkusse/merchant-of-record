@@ -4,6 +4,7 @@ and the rows out. Every merchant, buyer and
 address here is made up."""
 
 import asyncio
+import random
 import uuid
 
 from postgresql_kit.connection import transaction
@@ -65,6 +66,7 @@ async def _settled_with(setup: Setup, fault: str) -> None:
 
 def test_psp_accounts_are_listed_by_name_whatever_the_case(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -89,11 +91,12 @@ def test_psp_accounts_are_listed_by_name_whatever_the_case(
             text = words((await setup.wired.control.get(url)).text)
             assert text.index("Älfa") < text.index("alpha") < text.index("Beta"), url
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
 def test_the_staff_page_shows_an_exception_and_resolving_records_one_note(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         # An adjustment of -5.00 SGD the PSP took: an exception, the payout
@@ -149,10 +152,12 @@ def test_the_staff_page_shows_an_exception_and_resolving_records_one_note(
             == 0
         )
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
-def test_a_clean_settlement_leaves_nothing_to_resolve(database_url: str) -> None:
+def test_a_clean_settlement_leaves_nothing_to_resolve(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _settled_with(setup, "")
         page = await setup.wired.control.get(
@@ -163,11 +168,12 @@ def test_a_clean_settlement_leaves_nothing_to_resolve(database_url: str) -> None
         assert "clearing 0.00 SGD" in text
         assert "1 of 1" in text  # lines booked
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))
 
 
 def test_a_payout_that_does_not_add_up_is_shown_open_not_raised(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _settled_with(setup, "net_differs")
@@ -181,4 +187,4 @@ def test_a_payout_that_does_not_add_up_is_shown_open_not_raised(
         # How long it has been open depends on the clock; the gap does not.
         assert "open " in text and "off by -1.00 SGD" in text
 
-    asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(with_setup(database_url, WIRING, body, rng))

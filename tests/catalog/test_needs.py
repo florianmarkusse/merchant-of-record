@@ -1,6 +1,7 @@
 """What a variant still needs before it is sold (docs/design-storefront.md §4)."""
 
 import random
+import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
 from fractions import Fraction
@@ -51,9 +52,9 @@ from tests.catalog.support import LINEN_DRESS, MAILER, dress_size
 
 
 NOW = datetime(2026, 12, 26, 9, 30, tzinfo=UTC)
-MAKER = MakerId(new_uuid7(NOW, random.Random(1)))
-OTHER_MAKER = MakerId(new_uuid7(NOW, random.Random(2)))
-SHOP = ShopConnectionId(new_uuid7(NOW, random.Random(5)))
+MAKER = MakerId(uuid.UUID(int=1))
+OTHER_MAKER = MakerId(uuid.UUID(int=2))
+SHOP = ShopConnectionId(uuid.UUID(int=5))
 SKU = MerchantSku("DRESS-S")
 APPAREL = GoodsCategory("apparel")
 CERAMICS = GoodsCategory("ceramics")
@@ -78,10 +79,12 @@ SELLER = SellerFacts(
 SIZE_S = dress_size("S")
 
 
-def _of(details: ProductDetails, shop: ShopConnectionId | None = None) -> Product:
+def _of(
+    details: ProductDetails, rng: random.Random, shop: ShopConnectionId | None = None
+) -> Product:
     return Product(
-        id=ProductId(new_uuid7(NOW, random.Random(3))),
-        merchant_id=MerchantId(new_uuid7(NOW, random.Random(4))),
+        id=ProductId(new_uuid7(NOW, rng)),
+        merchant_id=MerchantId(new_uuid7(NOW, rng)),
         connection_id=shop,
         pools=(),
         details=details,
@@ -94,11 +97,12 @@ def _needs(
     product: Product,
     details: VariantDetails,
     chosen: GoodsCategory | None,
+    rng: random.Random,
     stock: int | None = 3,
 ) -> tuple[Need, ...]:
     """With as many for our buyers as the shop has."""
-    pool_id = StockPoolId(new_uuid7(NOW, random.Random(7)))
-    variant = Variant(VariantId(new_uuid7(NOW, random.Random(6))), pool_id, details)
+    pool_id = StockPoolId(new_uuid7(NOW, rng))
+    variant = Variant(VariantId(new_uuid7(NOW, rng)), pool_id, details)
     supply = Supply(
         variant_id=variant.id,
         stock_pool_id=pool_id,
@@ -114,8 +118,8 @@ def _needs(
     return needs_of(known, product, variant, chosen)
 
 
-def test_a_variant_with_everything_needs_nothing() -> None:
-    assert _needs(SELLER, _of(LINEN_DRESS), SIZE_S, None) == ()
+def test_a_variant_with_everything_needs_nothing(rng: random.Random) -> None:
+    assert _needs(SELLER, _of(LINEN_DRESS, rng), SIZE_S, None, rng) == ()
 
 
 @pytest.mark.parametrize(
@@ -178,9 +182,13 @@ def test_a_variant_with_everything_needs_nothing() -> None:
     ],
 )
 def test_each_thing_missing_is_the_one_need(
-    seller: SellerFacts, product: ProductDetails, variant: VariantDetails, need: Need
+    seller: SellerFacts,
+    product: ProductDetails,
+    variant: VariantDetails,
+    need: Need,
+    rng: random.Random,
 ) -> None:
-    assert _needs(seller, _of(product), variant, None) == (need,)
+    assert _needs(seller, _of(product, rng), variant, None, rng) == (need,)
 
 
 @pytest.mark.parametrize(
@@ -194,32 +202,37 @@ def test_each_thing_missing_is_the_one_need(
     ],
 )
 def test_a_price_that_may_include_tax_needs_the_merchants_answer(
-    include_tax: bool | None, answer: TaxAnswer | None, needs: tuple[Need, ...]
+    include_tax: bool | None,
+    answer: TaxAnswer | None,
+    needs: tuple[Need, ...],
+    rng: random.Random,
 ) -> None:
     prices = ShopPrices(include_tax=include_tax, setting_number=1, answer=answer)
     seller = replace(SELLER, shops={SHOP: prices})
-    assert _needs(seller, _of(LINEN_DRESS, SHOP), SIZE_S, None) == needs
+    assert _needs(seller, _of(LINEN_DRESS, rng, SHOP), SIZE_S, None, rng) == needs
 
 
-def test_stock_the_shop_does_not_count_is_in_stock() -> None:
-    assert _needs(SELLER, _of(LINEN_DRESS), SIZE_S, None, stock=None) == ()
+def test_stock_the_shop_does_not_count_is_in_stock(rng: random.Random) -> None:
+    assert _needs(SELLER, _of(LINEN_DRESS, rng), SIZE_S, None, rng, stock=None) == ()
     for none_left in (0, -1):
-        needs = _needs(SELLER, _of(LINEN_DRESS), SIZE_S, None, stock=none_left)
+        needs = _needs(
+            SELLER, _of(LINEN_DRESS, rng), SIZE_S, None, rng, stock=none_left
+        )
         assert needs == (Need.STOCK,)
 
 
-def test_without_a_sku_there_is_no_code_either() -> None:
+def test_without_a_sku_there_is_no_code_either(rng: random.Random) -> None:
     variant = replace(SIZE_S, merchant_sku=None)
-    assert _needs(SELLER, _of(LINEN_DRESS), variant, None) == (
+    assert _needs(SELLER, _of(LINEN_DRESS, rng), variant, None, rng) == (
         Need.SKU,
         Need.CLASSIFICATION,
     )
 
 
-def test_a_chosen_category_goes_before_the_codes() -> None:
+def test_a_chosen_category_goes_before_the_codes(rng: random.Random) -> None:
     unknown = replace(SELLER, codes={SKU: HsCode("847330")})
-    assert _needs(unknown, _of(LINEN_DRESS), SIZE_S, APPAREL) == ()
-    assert _needs(SELLER, _of(LINEN_DRESS), SIZE_S, CERAMICS) == (
+    assert _needs(unknown, _of(LINEN_DRESS, rng), SIZE_S, APPAREL, rng) == ()
+    assert _needs(SELLER, _of(LINEN_DRESS, rng), SIZE_S, CERAMICS, rng) == (
         Need.OFFERED_CATEGORY,
     )
 

@@ -108,9 +108,19 @@ def _on(entry: JournalEntry, account: Account, currency: Currency) -> int:
     return total
 
 
-@given(balances, held(), strategies.integers(0, 1000), strategies.integers(0, 5))
+@given(
+    balances,
+    held(),
+    strategies.integers(0, 1000),
+    strategies.integers(0, 5),
+    strategies.randoms(use_true_random=True),
+)
 def test_a_payout_takes_all_that_is_payable_and_sends_no_more_than_it_is_worth(
-    balance: list[CurrencyPayable], holds: list[Hold], bps: int, carried: int
+    balance: list[CurrencyPayable],
+    holds: list[Hold],
+    bps: int,
+    carried: int,
+    rng: random.Random,
 ) -> None:
     decision = decide(balance, holds, bps, IN_VND, RATES, carried, NOW)
     assert not isinstance(decision, RateMissing)
@@ -150,11 +160,16 @@ def test_a_payout_takes_all_that_is_payable_and_sends_no_more_than_it_is_worth(
             if carried >= PAID_ANYWAY_AFTER:
                 assert too_little.amount_minor <= IN_VND.transfer_fee.amount_minor
         case Pays():
-            _check_paid(decision, payable, bps, carried, value)
+            _check_paid(decision, payable, bps, carried, value, rng)
 
 
 def _check_paid(
-    pays: Pays, payable: dict[Currency, int], bps: int, carried: int, value: Fraction
+    pays: Pays,
+    payable: dict[Currency, int],
+    bps: int,
+    carried: int,
+    value: Fraction,
+    rng: random.Random,
 ) -> None:
     before_fee = pays.amount.amount_minor + pays.transfer_fee.amount_minor
     small = before_fee < IN_VND.minimum.amount_minor
@@ -166,7 +181,7 @@ def _check_paid(
     # Each currency is rounded by at most half a dong.
     assert abs(value - reserved - before_fee) <= Fraction(len(pays.parts), 2)
 
-    entry = payout_entry(RUN, MERCHANT, pays, SYSTEM, NOW, random.Random(1))
+    entry = payout_entry(RUN, MERCHANT, pays, SYSTEM, NOW, rng)
     for currency in RATES:
         assert _on(entry, MerchantPayable(MERCHANT), currency) == payable.get(
             currency, 0
@@ -174,9 +189,7 @@ def _check_paid(
     in_transit = _on(entry, MerchantPayoutInTransit(MERCHANT), Currency.VND)
     assert in_transit == -pays.amount.amount_minor
     if pays.uses:
-        given_back = reserve_entry(
-            RUN, MERCHANT, pays.uses, SYSTEM, NOW, random.Random(1)
-        )
+        given_back = reserve_entry(RUN, MERCHANT, pays.uses, SYSTEM, NOW, rng)
         for currency in RATES:
             assert _on(given_back, Reserve(MERCHANT), currency) == -_on(
                 given_back, MerchantPayable(MERCHANT), currency

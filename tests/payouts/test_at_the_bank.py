@@ -2,6 +2,7 @@
 and coming back and both sides of each conversion are matched by reference and clear
 what was in transit, and a movement that the rail never told us of makes us ask it."""
 
+import random
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -147,7 +148,7 @@ async def _link(
 
 @pytest.mark.parametrize("mode", [PUSH, POLL])
 def test_a_transfer_the_bank_shows_leaving_is_no_longer_in_transit(
-    database_url: str, mode: RailStatusMode
+    database_url: str, mode: RailStatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, mode=mode)
@@ -165,13 +166,13 @@ def test_a_transfer_the_bank_shows_leaving_is_no_longer_in_transit(
         assert "transfer 1 left" in shown
         assert "transfer 1 came back" not in shown
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 @pytest.mark.parametrize("outcomes", [("failed",), ("paid", "returned")])
 @pytest.mark.parametrize("bank_first", [False, True])
 def test_money_that_comes_back_clears_both_ways_whichever_we_hear_first(
-    database_url: str, outcomes: tuple[str, ...], bank_first: bool
+    database_url: str, outcomes: tuple[str, ...], bank_first: bool, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
@@ -193,11 +194,12 @@ def test_money_that_comes_back_clears_both_ways_whichever_we_hear_first(
         assert -await balance_of(setup, "merchant_payable") == PRICE  # once
         assert await _unmatched(setup) == []
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_money_back_long_after_a_polled_rail_was_last_asked_is_owed_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, mode=POLL)
@@ -213,11 +215,12 @@ def test_money_back_long_after_a_polled_rail_was_last_asked_is_owed_again(
         assert await _transit(setup) == []
         assert -await balance_of(setup, "merchant_payable") == PRICE
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_money_back_that_neither_the_rail_nor_the_bank_explains_is_found_by_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, mode=POLL)
@@ -243,11 +246,12 @@ def test_money_back_that_neither_the_rail_nor_the_bank_explains_is_found_by_a_pe
         assert "note=linked" in await _link(setup, start.bank.id, back.id, what)
         assert await _transit(setup) == []
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_transfer_a_person_gave_up_is_taken_again_once_the_bank_shows_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, UNKEYED)
@@ -268,11 +272,12 @@ def test_a_transfer_a_person_gave_up_is_taken_again_once_the_bank_shows_it(
         assert await balance_of(setup, "merchant_payable") == 0
         assert await _transit(setup) == []
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_transfer_given_up_and_made_after_all_is_found_by_looking_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The bank tells nothing where a person linked another entry to it before."""
 
@@ -294,7 +299,7 @@ def test_a_transfer_given_up_and_made_after_all_is_found_by_looking_again(
         assert await _transfer(setup, start.payout_id) == TransferState.PENDING
         assert await balance_of(setup, "merchant_payable") == 0
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- what the bank gets wrong --------------------------------------------------------
@@ -302,6 +307,7 @@ def test_a_transfer_given_up_and_made_after_all_is_found_by_looking_again(
 
 def test_a_charge_beside_a_transfer_stays_in_transit_and_is_shown(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
@@ -314,10 +320,12 @@ def test_a_charge_beside_a_transfer_stays_in_transit_and_is_shown(
         text = words(page.text)
         assert "In transit" in text and "Unexplained" in text and "15.00" in text
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_charge_never_takes_all_that_comes_back(database_url: str) -> None:
+def test_a_charge_never_takes_all_that_comes_back(
+    database_url: str, rng: random.Random
+) -> None:
     """Of the fake: the entry would be gone, with no fault to say so."""
 
     async def body(setup: Setup, _sold: Sold) -> None:
@@ -338,10 +346,12 @@ def test_a_charge_never_takes_all_that_comes_back(database_url: str) -> None:
         await bank_day(setup, start.bank)
         assert [each.amount_minor for each in await _unmatched(setup)] == [CHARGE]
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_transfer_listed_twice_by_the_bank_is_matched_once(database_url: str) -> None:
+def test_a_transfer_listed_twice_by_the_bank_is_matched_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
         await _bank_fault(setup, "listed_twice")
@@ -351,11 +361,12 @@ def test_a_transfer_listed_twice_by_the_bank_is_matched_once(database_url: str) 
         matches = "SELECT count(*) FROM bank_match WHERE instruction_id IS NOT NULL"
         assert await count_rows(setup.url, matches) == 1
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_transfer_sent_twice_by_the_rail_is_left_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup, UNKEYED)
@@ -373,11 +384,12 @@ def test_a_transfer_sent_twice_by_the_rail_is_left_for_a_person(
         note = await _link(setup, start.bank.id, other.id, f"transfer:{sent.id}")
         assert "not linked" in note
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_person_links_a_transfer_and_its_return_that_name_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
@@ -395,10 +407,12 @@ def test_a_person_links_a_transfer_and_its_return_that_name_nothing(
         page = f"http://mor/staff/bank/{start.bank.id}"
         assert what not in (await setup.wired.control.get(page)).text
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
-def test_a_person_links_a_transfer_that_names_nothing(database_url: str) -> None:
+def test_a_person_links_a_transfer_that_names_nothing(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
         await _bank_fault(setup, "no_reference")
@@ -416,11 +430,12 @@ def test_a_person_links_a_transfer_that_names_nothing(database_url: str) -> None
         shown = words((await setup.wired.control.get(page)).text)
         assert "transfer 1 of a merchant's payout" in shown
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_transfer_that_may_have_left_can_be_linked_after_a_resend_that_never_did(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
@@ -434,7 +449,7 @@ def test_a_transfer_that_may_have_left_can_be_linked_after_a_resend_that_never_d
             choices = await linkable(conn, start.bank.id)
         assert Transfer(sent.id) in [choice.named for choice in choices]
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- the rail's own id ---------------------------------------------------------------
@@ -442,6 +457,7 @@ def test_a_transfer_that_may_have_left_can_be_linked_after_a_resend_that_never_d
 
 def test_an_entry_with_the_rails_id_alone_matches_once_the_rail_told_us_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
@@ -459,7 +475,7 @@ def test_an_entry_with_the_rails_id_alone_matches_once_the_rail_told_us_it(
         assert await _unmatched(setup) == []
         assert await _transit(setup) == []
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- a conversion --------------------------------------------------------------------
@@ -496,7 +512,7 @@ async def _nothing_left(setup: Setup) -> None:
 
 @pytest.mark.parametrize("settles_later", [False, True])
 def test_after_a_payout_in_another_currency_nothing_is_in_transit(
-    database_url: str, settles_later: bool
+    database_url: str, settles_later: bool, rng: random.Random
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _in_vnd(setup, settles_later=settles_later)
@@ -519,11 +535,12 @@ def test_after_a_payout_in_another_currency_nothing_is_in_transit(
         assert "conversion 1: what it sold left" in shown
         assert "conversion 1: what it bought came in" in shown
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_conversion_a_person_gave_up_is_booked_once_the_bank_shows_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _in_vnd(setup, UNKEYED)
@@ -559,13 +576,15 @@ def test_a_conversion_a_person_gave_up_is_booked_once_the_bank_shows_it(
         )
         assert await count_rows(setup.url, entries) == 2
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 # --- a carrier -----------------------------------------------------------------------
 
 
-def test_a_person_links_a_debit_to_the_carrier_it_paid(database_url: str) -> None:
+def test_a_person_links_a_debit_to_the_carrier_it_paid(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         start = await _waiting(setup)
         await approve_payout(setup, start.payout_id)
@@ -589,7 +608,7 @@ def test_a_person_links_a_debit_to_the_carrier_it_paid(database_url: str) -> Non
         page = await setup.wired.control.get(f"http://mor/staff/bank/{start.bank.id}")
         assert f"paid to carrier {carrier}" in words(page.text)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 async def _debit(setup: Setup, amount_minor: int) -> None:

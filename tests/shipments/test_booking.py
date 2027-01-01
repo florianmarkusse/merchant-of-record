@@ -5,6 +5,7 @@ orders API. A payment in, the rows, the fake carrier's labels and the
 API's answer out. Every merchant, buyer and address here is made up."""
 
 import asyncio
+import random
 import uuid
 from dataclasses import replace
 
@@ -89,6 +90,7 @@ async def _book_again(setup: Setup, shipment: Shipment) -> str:
 
 def test_a_paid_order_gets_one_label_with_its_customs_and_documents(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -126,12 +128,12 @@ def test_a_paid_order_gets_one_label_with_its_customs_and_documents(
         await drain(setup)
         assert await count_rows(setup.url, "SELECT count(*) FROM shipment") == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("step", ["book", "poll"])
 def test_a_shipment_that_does_not_exist_is_not_found(
-    database_url: str, step: str
+    database_url: str, step: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         nobodys = shipment_public_id(ShipmentId(uuid.UUID(int=1)))
@@ -141,12 +143,12 @@ def test_a_shipment_that_does_not_exist_is_not_found(
         )
         assert response.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("guard", list(DuplicateGuard))
 def test_a_lost_booking_answer_leaves_one_live_label_under_each_guard(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL, guard)
@@ -169,11 +171,12 @@ def test_a_lost_booking_answer_leaves_one_live_label_under_each_guard(
                 # Sent again: a second label, cancelled.
                 assert len(labels) == 2
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_booking_lost_on_a_carrier_without_keys_waits_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL, DuplicateGuard.NONE)
@@ -192,11 +195,12 @@ def test_a_booking_lost_on_a_carrier_without_keys_waits_for_a_person(
         assert len(await labels_at_the_carrier(setup, booked)) == 1
         assert await _book_requests(setup, booked) == 2
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_refused_address_fails_the_label_and_booking_again_asks_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     buyer = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
 
@@ -214,11 +218,12 @@ def test_a_refused_address_fails_the_label_and_booking_again_asks_again(
         assert await _book_requests(setup, again) == 2
         assert await labels_at_the_carrier(setup, again) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, buyer=buyer))
 
 
 def test_a_ship_from_moved_after_the_quote_fails_without_asking_the_carrier(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -239,11 +244,12 @@ def test_a_ship_from_moved_after_the_quote_fails_without_asking_the_carrier(
         assert "not booked again" in note and "by hand" in note
         assert await _book_requests(setup, shipment) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_carrier_without_an_account_is_booked_once_it_has_one(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await _paid(setup)
@@ -260,10 +266,12 @@ def test_a_carrier_without_an_account_is_booked_once_it_has_one(
         assert booked.booking_state == BookingState.LABELLED
         assert booked.carrier_account_id is not None
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_cross_site_book_again_is_refused(database_url: str) -> None:
+def test_a_cross_site_book_again_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await _paid(setup)
         shipment = await shipment_of_session(setup)
@@ -274,11 +282,12 @@ def test_a_cross_site_book_again_is_refused(database_url: str) -> None:
         assert response.status_code == 403
         assert await _book_requests(setup, shipment) == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_merchant_gets_its_label_and_no_other_merchant_does(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -329,11 +338,12 @@ def test_the_merchant_gets_its_label_and_no_other_merchant_does(
         )
         assert foreign.status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_shipment_with_no_account_and_a_moved_ship_from_waits_for_the_account(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
@@ -351,11 +361,12 @@ def test_a_shipment_with_no_account_and_a_moved_ship_from_waits_for_the_account(
         note = await _book_again(setup, shipment)
         assert "by hand" in note
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """26 lost booking answers on a compensable carrier leave 26 extra labels,
     taking 54 prepare/call/complete steps to book and cancel them all (found by
@@ -397,4 +408,4 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
         assert live == [shipment.tracking_number]
         assert len(labels) == 27
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

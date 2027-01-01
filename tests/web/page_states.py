@@ -3,6 +3,7 @@ hold on all of them (tests/web/test_accessibility.py): one shop's sessions
 from the empty address form to the invoice, then the staff pages over what
 they left behind. Every merchant, buyer and address here is made up."""
 
+import random
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -1235,7 +1236,7 @@ async def _on_storefront(
     return _state(route, state, said, await visitor.get(f"/en/sg{path}"))
 
 
-async def storefront_pages(database_url: str) -> list[PageState]:
+async def storefront_pages(database_url: str, rng: random.Random) -> list[PageState]:
     """A live storefront with one product, from the country to a cart with a total and
     one that cannot be ordered; then a preview."""
     pages: list[PageState] = []
@@ -1301,7 +1302,7 @@ async def storefront_pages(database_url: str) -> list[PageState]:
         await work(shops)
         pages.extend(await _waiting_order_pages(shops, merchant_id))
 
-    await with_shops(database_url, "signed", body)
+    await with_shops(database_url, "signed", body, rng)
     return pages
 
 
@@ -1349,7 +1350,7 @@ async def _waiting_order_pages(
     return pages
 
 
-async def copied_order_pages(database_url: str) -> list[PageState]:
+async def copied_order_pages(database_url: str, rng: random.Random) -> list[PageState]:
     """Orders kept in their shop too: the choice before and after it is made, a copy
     that was refused, one nobody knows of, one the shop has, and one it lacks."""
     pages: list[PageState] = []
@@ -1396,11 +1397,11 @@ async def copied_order_pages(database_url: str) -> list[PageState]:
         )
         pages.append(_state(f"{SIGNED_IN}/keeping", "a shop", "Only here", signed_in))
 
-    await with_shops(database_url, "signed", body, kind)
+    await with_shops(database_url, "signed", body, rng, kind)
     return pages
 
 
-async def shop_selling_pages(database_url: str) -> list[PageState]:
+async def shop_selling_pages(database_url: str, rng: random.Random) -> list[PageState]:
     """Selling in the merchant's own shop: before it is approved, without a key, as one
     is made, with one, and a form that came too late."""
     pages: list[PageState] = []
@@ -1426,11 +1427,11 @@ async def shop_selling_pages(database_url: str) -> list[PageState]:
         )
         pages.append(_state(f"{SIGNED_IN}/selling", "a shop", "Stop", signed_in))
 
-    await with_shops(database_url, "signed", body)
+    await with_shops(database_url, "signed", body, rng)
     return pages
 
 
-async def own_address_pages(database_url: str) -> list[PageState]:
+async def own_address_pages(database_url: str, rng: random.Random) -> list[PageState]:
     """A merchant's own addresses: none, one refused, each way one can stand, and what
     staff and a merchant without a shop see."""
     pages: list[PageState] = []
@@ -1476,7 +1477,7 @@ async def own_address_pages(database_url: str) -> list[PageState]:
         )
         pages.append(_state(f"{SIGNED_IN}/address", "a shop", "In use", signed_in))
 
-    await with_shops(database_url, "signed", body)
+    await with_shops(database_url, "signed", body, rng)
     return pages
 
 
@@ -1886,14 +1887,14 @@ async def _page_states(setup: Setup) -> list[PageState]:
     return pages
 
 
-async def page_states(database_url: str) -> list[PageState]:
+async def page_states(database_url: str, rng: random.Random) -> list[PageState]:
     """Collect every state from an empty test database."""
     pages: list[PageState] = []
 
     async def collect(setup: Setup) -> None:
         pages.extend(await _page_states(setup))
 
-    await with_setup(database_url, WIRING, collect)
+    await with_setup(database_url, WIRING, collect, rng)
     for scenes in (
         storefront_pages,
         copied_order_pages,
@@ -1901,5 +1902,5 @@ async def page_states(database_url: str) -> list[PageState]:
         shop_selling_pages,
     ):
         await empty_tables(database_url)
-        pages.extend(await scenes(database_url))
+        pages.extend(await scenes(database_url, rng))
     return pages

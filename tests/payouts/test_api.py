@@ -1,5 +1,6 @@
 """A merchant's balance and payouts through its API (docs/design-payouts.md §12)."""
 
+import random
 from typing import Any
 
 import pytest
@@ -50,6 +51,7 @@ async def _payable(setup: Setup, reserve_bps: int = 0) -> None:
 
 def test_the_balance_is_held_then_payable_then_in_the_reserve(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         mine = await merchant_auth(setup)
@@ -74,11 +76,12 @@ def test_the_balance_is_held_then_payable_then_in_the_reserve(
         await next_month(setup)
         assert await balance() == row(0, 0, PRICE // 10)
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_payout_shows_its_orders_and_what_was_taken_off_them(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await made_refund(setup, sold.order_id, 1)
@@ -109,11 +112,12 @@ def test_a_payout_shows_its_orders_and_what_was_taken_off_them(
         assert part["paid"] == _sgd(left - left // 10)
         assert payout["amount"] == part["paid"]
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_a_deduction_after_the_payout_shows_and_counts_in_no_part_of_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         await _payable(setup)
@@ -129,11 +133,12 @@ def test_a_deduction_after_the_payout_shows_and_counts_in_no_part_of_it(
         owes = (await _get(setup, "balance", mine))["currencies"][0]["payable"]
         assert owes == order["movements"][1]["amount"]
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 def test_money_that_came_back_is_in_the_next_payout_as_earlier(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         await _payable(setup)
@@ -169,7 +174,7 @@ def test_money_that_came_back_is_in_the_next_payout_as_earlier(
             nobody = await setup.wired.control.get(f"http://mor/v1/{path}")
             assert nobody.status_code == 401
 
-    with_sold(database_url, None, body)
+    with_sold(database_url, None, body, rng)
 
 
 @pytest.mark.parametrize(

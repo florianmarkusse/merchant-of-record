@@ -4,6 +4,7 @@ decides, decides again, links a line that names nobody's label or takes it as ou
 and the ledger comes out."""
 
 import asyncio
+import random
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -222,6 +223,7 @@ async def _booking_unanswered(setup: Setup) -> _Unanswered:
 
 def test_a_decision_changed_twice_books_only_the_one_in_force(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
@@ -254,11 +256,12 @@ def test_a_decision_changed_twice_books_only_the_one_in_force(
         )
         assert entries == 3
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_merchant_priced_in_the_carriers_currency_bears_what_was_billed(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
@@ -274,11 +277,12 @@ def test_a_merchant_priced_in_the_carriers_currency_bears_what_was_billed(
             assert after[fx] == before[fx]
 
     price = Money(400_000, Currency.VND)
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=price))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=price))
 
 
 def test_a_credit_gives_the_merchant_back_at_most_what_it_was_charged(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
@@ -309,11 +313,12 @@ def test_a_credit_gives_the_merchant_back_at_most_what_it_was_charged(
         assert await _decide(desk, bill, 2, OURS) == "decided: ours"
         assert await balances(desk) == before
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_decision_that_cannot_be_is_refused_and_books_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
@@ -345,10 +350,12 @@ def test_a_decision_that_cannot_be_is_refused_and_books_nothing(
         )
         assert foreign.status_code == 403
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_two_people_deciding_one_case_make_one_decision(database_url: str) -> None:
+def test_two_people_deciding_one_case_make_one_decision(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
         desk, tracking_number = parcel.desk, parcel.tracking_number
@@ -398,11 +405,12 @@ def test_two_people_deciding_one_case_make_one_decision(database_url: str) -> No
         )
         assert entries == 2
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_small_ones_of_an_invoice_and_group_are_taken_together(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
@@ -438,10 +446,12 @@ def test_the_small_ones_of_an_invoice_and_group_are_taken_together(
         assert "501 VND" in listed and "10 VND" in listed
         assert "500 VND" not in listed
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_linked_line_clears_what_we_held(database_url: str) -> None:
+def test_a_linked_line_clears_what_we_held(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         desk = (await _paid_parcel(setup)).desk
         shipment = await shipment_of_session(setup)
@@ -463,10 +473,12 @@ def test_a_linked_line_clears_what_we_held(database_url: str) -> None:
         assert "explained already" in await _on_line(desk, "IN1", "take", take_form)
         assert await balances(desk) == after
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_nothing_is_linked_while_the_label_may_still_come(database_url: str) -> None:
+def test_nothing_is_linked_while_the_label_may_still_come(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         waiting = await _booking_unanswered(setup)
         desk, shipment = waiting.desk, waiting.shipment
@@ -474,11 +486,12 @@ def test_nothing_is_linked_while_the_label_may_still_come(database_url: str) -> 
         form = {"shipment": shipment_public_id(shipment.id)}
         assert "still being booked" in await _on_line(desk, "IN1", "link", form)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_line_linked_to_a_shipment_without_a_label_clears_nothing(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
@@ -497,10 +510,12 @@ def test_a_line_linked_to_a_shipment_without_a_label_clears_nothing(
         assert after[VARIANCE] == 90_000
         assert At(AccountKind.SHIPPING_PAYABLE, Currency.SGD) in after
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_line_of_nobody_is_taken_as_ours_for_good(database_url: str) -> None:
+def test_a_line_of_nobody_is_taken_as_ours_for_good(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
         desk, tracking_number = parcel.desk, parcel.tracking_number
@@ -532,10 +547,12 @@ def test_a_line_of_nobody_is_taken_as_ours_for_good(database_url: str) -> None:
             await balances(desk)
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_line_about_to_be_matched_is_left_to_the_match(database_url: str) -> None:
+def test_a_line_about_to_be_matched_is_left_to_the_match(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
         desk, tracking_number = parcel.desk, parcel.tracking_number
@@ -563,7 +580,7 @@ def test_a_line_about_to_be_matched_is_left_to_the_match(database_url: str) -> N
             assert linked.reason == "being_matched"
             tx.force_rollback = True
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _unmatched_copy(
@@ -585,7 +602,9 @@ async def _unmatched_copy(
     return line_id
 
 
-def test_a_line_is_linked_or_taken_never_both(database_url: str) -> None:
+def test_a_line_is_linked_or_taken_never_both(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         desk = (await _paid_parcel(setup)).desk
         shipment = await shipment_of_session(setup)
@@ -606,11 +625,12 @@ def test_a_line_is_linked_or_taken_never_both(database_url: str) -> None:
         assert results == [LineLinked(), NotTaken("not_in_suspense")]
         assert SUSPENSE not in await balances(desk)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_line_taken_while_its_label_is_booked_is_not_matched(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         waiting = await _booking_unanswered(setup)
@@ -643,11 +663,12 @@ def test_a_line_taken_while_its_label_is_booked_is_not_matched(
         assert SUSPENSE not in after
         assert after[VARIANCE] == 70_000
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_sandbox_bills_the_labels_and_hands_over_the_files(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         desk = (await _paid_parcel(setup)).desk
@@ -677,11 +698,12 @@ def test_the_sandbox_bills_the_labels_and_hands_over_the_files(
             answer = await desk.wired.control.post(address, data=data, headers=headers)
             assert answer.status_code == status
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_list_shows_what_is_not_explained_and_the_balances(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         parcel = await _paid_parcel(setup)
@@ -703,10 +725,12 @@ def test_the_list_shows_what_is_not_explained_and_the_balances(
         ):
             assert (await desk.wired.control.get(address)).status_code == 404
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_what_a_buyer_paid_is_listed_until_a_line_clears_it(database_url: str) -> None:
+def test_what_a_buyer_paid_is_listed_until_a_line_clears_it(
+    database_url: str, rng: random.Random
+) -> None:
     """The dear order: carriage, the fee for paying duties, and the border's."""
 
     async def body(setup: Setup) -> None:
@@ -740,4 +764,4 @@ def test_what_a_buyer_paid_is_listed_until_a_line_clears_it(database_url: str) -
         assert bad.status_code == 400
 
     price = Money(30_000, Currency.SGD)
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=price))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=price))

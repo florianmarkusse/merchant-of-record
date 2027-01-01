@@ -3,6 +3,7 @@ answers written as its REST V1 docs of 29-Dec-2026 say."""
 
 import asyncio
 import base64
+import copy
 import hashlib
 import hmac
 import itertools
@@ -199,18 +200,17 @@ def _client(handler: Answer) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
 
-def test_oauth_1a_signature_matches_rfc_5849() -> None:
-    rng = random.Random(42)
+def test_oauth_1a_signature_matches_rfc_5849(rng: random.Random) -> None:
     url = f"https://{SHOP}/rest/V1/products"
     params = (magento.QueryParam("searchCriteria[pageSize]", "50"),)
+    # Recompute the expected signature independently using the same nonce.
+    nonce = copy.deepcopy(rng).randbytes(16).hex()
     header = magento.oauth_header("GET", url, params, CREDS, NOW, rng)
     assert header.startswith("OAuth ")
     assert 'oauth_signature_method="HMAC-SHA256"' in header
     assert f'oauth_timestamp="{int(NOW.timestamp())}"' in header
     assert f'oauth_consumer_key="{CREDS.consumer_key}"' in header
     assert f'oauth_token="{CREDS.access_token}"' in header
-    # Recompute the expected signature independently using the same nonce.
-    nonce = random.Random(42).randbytes(16).hex()
     pairs = sorted(
         (
             (quote(k, safe="-._~"), quote(v, safe="-._~"))
@@ -256,7 +256,7 @@ def test_pure_helpers() -> None:
     )
 
 
-def test_probe_and_read_shop() -> None:
+def test_probe_and_read_shop(rng: random.Random) -> None:
     async def run() -> None:
         def ok(request: httpx2.Request) -> httpx2.Response:
             assert request.headers["authorization"].startswith("OAuth ")
@@ -271,14 +271,12 @@ def test_probe_and_read_shop() -> None:
                 SHOP,
                 StaticProbeRequest(ENCODED),
                 NOW,
-                random.Random(1),
+                rng,
             )
             assert probed == AccessGranted(
                 token=ENCODED, lasts=None, refresh_token=None
             )
-            profile = await magento.read_shop(
-                http, APP, SHOP, ENCODED, NOW, random.Random(2)
-            )
+            profile = await magento.read_shop(http, APP, SHOP, ENCODED, NOW, rng)
             assert profile == ShopProfile(
                 name=str(SHOP),
                 country=CountryCode("SG"),
@@ -286,7 +284,7 @@ def test_probe_and_read_shop() -> None:
                 media_origin="https://media.example.com",
             )
             brand = await registry.read_brand(
-                http, Environment.TEST, APP, SHOP, ENCODED, NOW, random.Random(3)
+                http, Environment.TEST, APP, SHOP, ENCODED, NOW, rng
             )
             assert brand == ShopBrand(logo_url=None, brand_color=None)
 
@@ -298,7 +296,7 @@ def test_probe_and_read_shop() -> None:
                 SHOP,
                 StaticProbeRequest(ENCODED),
                 NOW,
-                random.Random(1),
+                rng,
             )
             assert isinstance(refused, AccessRefused)
 
@@ -312,7 +310,7 @@ def test_probe_and_read_shop() -> None:
                 SHOP,
                 StaticProbeRequest(ENCODED),
                 NOW,
-                random.Random(1),
+                rng,
             )
             assert isinstance(limited, Unavailable)
 
@@ -324,7 +322,7 @@ def test_probe_and_read_shop() -> None:
                 SHOP,
                 StaticProbeRequest(ENCODED),
                 NOW,
-                random.Random(1),
+                rng,
             )
             assert isinstance(failed, OutcomeUnknown)
 
@@ -336,14 +334,14 @@ def test_probe_and_read_shop() -> None:
                 SHOP,
                 StaticProbeRequest(ENCODED),
                 NOW,
-                random.Random(1),
+                rng,
             )
             assert isinstance(bad, UndecodableBody)
 
     asyncio.run(run())
 
 
-def test_read_simple_product_with_msi_and_weight_units() -> None:
+def test_read_simple_product_with_msi_and_weight_units(rng: random.Random) -> None:
     async def run() -> None:
         def handler(request: httpx2.Request) -> httpx2.Response:
             path = request.url.path
@@ -363,7 +361,7 @@ def test_read_simple_product_with_msi_and_weight_units() -> None:
 
         async with _client(handler) as http:
             found = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(1)
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, rng
             )
         assert isinstance(found, ShopProduct), found
         assert found.platform_product_id == ShopProductId("10")
@@ -388,7 +386,9 @@ def test_read_simple_product_with_msi_and_weight_units() -> None:
     asyncio.run(run())
 
 
-def test_read_configurable_product_and_legacy_stock_fallback() -> None:
+def test_read_configurable_product_and_legacy_stock_fallback(
+    rng: random.Random,
+) -> None:
     async def run() -> None:
         configurable = {
             "id": 20,
@@ -464,7 +464,7 @@ def test_read_configurable_product_and_legacy_stock_fallback() -> None:
 
         async with _client(handler) as http:
             found = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("20"), NOW, random.Random(1)
+                http, APP, SHOP, ENCODED, ShopProductId("20"), NOW, rng
             )
         assert isinstance(found, ShopProduct), found
         assert found.option_names == ("Size",)
@@ -504,7 +504,7 @@ def _configurable(number: int, sku: str) -> dict[str, object]:
 
 @pytest.mark.parametrize("order", list(itertools.permutations(("10", "20", "30"))))
 def test_a_simple_product_alone_and_in_two_configurables_is_one_good_in_three_listings(
-    database_url: str, order: tuple[str, ...]
+    database_url: str, order: tuple[str, ...], rng: random.Random
 ) -> None:
     """Read in any order, each is written, and all draw on the one pool."""
     tee = _simple_product(10, qty=8)
@@ -567,10 +567,10 @@ def test_a_simple_product_alone_and_in_two_configurables_is_one_good_in_three_li
             )
         assert listings == "10 of 10: 8, 20-10 of 10: 8, 30-10 of 10: 8"
 
-    asyncio.run(with_shops(database_url, "signed", body))
+    asyncio.run(with_shops(database_url, "signed", body, rng))
 
 
-def test_read_page_skips_hidden_children_and_paginates() -> None:
+def test_read_page_skips_hidden_children_and_paginates(rng: random.Random) -> None:
     async def run() -> None:
         hidden_child = _simple_product(11, sku="CHILD-1", visibility=1)
         visible = _simple_product(10, sku="TEE-1", visibility=4)
@@ -599,9 +599,7 @@ def test_read_page_skips_hidden_children_and_paginates() -> None:
             return httpx2.Response(404)
 
         async with _client(handler) as http:
-            first = await magento.read_page(
-                http, APP, SHOP, ENCODED, None, NOW, random.Random(1)
-            )
+            first = await magento.read_page(http, APP, SHOP, ENCODED, None, NOW, rng)
             assert isinstance(first, CatalogPage), first
             assert len(first.products) == 1
             assert first.products[0].platform_product_id == ShopProductId("10")
@@ -609,18 +607,14 @@ def test_read_page_skips_hidden_children_and_paginates() -> None:
             assert first.prices_include_tax is True
             assert first.media_origin == "https://media.example.com"
 
-            second = await magento.read_page(
-                http, APP, SHOP, ENCODED, "2", NOW, random.Random(2)
-            )
+            second = await magento.read_page(http, APP, SHOP, ENCODED, "2", NOW, rng)
             assert isinstance(second, CatalogPage), second
             assert second.next_page is None
 
         async with _client(
             lambda _r: httpx2.Response(429, headers={"Retry-After": "15"})
         ) as http:
-            limited = await magento.read_page(
-                http, APP, SHOP, ENCODED, None, NOW, random.Random(3)
-            )
+            limited = await magento.read_page(http, APP, SHOP, ENCODED, None, NOW, rng)
             assert limited == RateLimited(timedelta(seconds=15))
 
         async with _client(
@@ -631,7 +625,7 @@ def test_read_page_skips_hidden_children_and_paginates() -> None:
             )
         ) as http:
             gone = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("999"), NOW, random.Random(4)
+                http, APP, SHOP, ENCODED, ShopProductId("999"), NOW, rng
             )
             assert isinstance(gone, ProductGone)
 
@@ -643,7 +637,7 @@ def test_read_page_skips_hidden_children_and_paginates() -> None:
     [ShopPlatform.MAGENTO, ShopPlatform.BIGCOMMERCE, ShopPlatform.WOOCOMMERCE],
 )
 def test_add_and_connect_static_shop_cli_functions(
-    database_url: str, platform: ShopPlatform
+    database_url: str, platform: ShopPlatform, rng: random.Random
 ) -> None:
     async def run() -> None:
         settings = Settings(
@@ -655,7 +649,6 @@ def test_add_and_connect_static_shop_cli_functions(
             egress_ips=("203.0.113.10",),
             fake_psp_origin="",
         )
-        rng = random.Random(7)
         async with await connect(database_url) as conn:
             async with transaction(conn):
                 app = await add_static_app(
@@ -730,7 +723,9 @@ def test_add_and_connect_static_shop_cli_functions(
     asyncio.run(run())
 
 
-def test_static_flavour_connect_revoke_and_polling_in_fake(database_url: str) -> None:
+def test_static_flavour_connect_revoke_and_polling_in_fake(
+    database_url: str, rng: random.Random
+) -> None:
     fake_domain = ShopDomain("linen.example")
 
     async def body(shops: Shops) -> None:
@@ -758,7 +753,7 @@ def test_static_flavour_connect_revoke_and_polling_in_fake(database_url: str) ->
         ended = await the_connection(shops)
         assert ended.state == ConnectionState.UNINSTALLED
 
-    asyncio.run(with_shops(database_url, "static", body))
+    asyncio.run(with_shops(database_url, "static", body, rng))
 
 
 # --- order copies & extension capabilities -------------------------------------------
@@ -907,7 +902,9 @@ def test_cancel_copy_sends_put_back_and_handles_204_and_404() -> None:
     )
 
 
-def test_read_product_fetches_stock_item_when_omitted_from_product() -> None:
+def test_read_product_fetches_stock_item_when_omitted_from_product(
+    rng: random.Random,
+) -> None:
     """Real Magento `/V1/products` omits `extension_attributes.stock_item`; we read
     `/V1/stockItems/{sku}` so `manage_stock = false` is untracked and `is_in_stock =
     false` is 0 even when MSI salable quantity is positive."""
@@ -943,21 +940,21 @@ def test_read_product_fetches_stock_item_when_omitted_from_product() -> None:
 
         async with _client(handler(False, True, 60)) as http:
             untracked = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(1)
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, rng
             )
         assert isinstance(untracked, ShopProduct), untracked
         assert untracked.pools[0].quantity is None
 
         async with _client(handler(True, False, 60)) as http:
             out = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(2)
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, rng
             )
         assert isinstance(out, ShopProduct), out
         assert out.pools[0].quantity == 0
 
         async with _client(handler(True, True, 55)) as http:
             tracked = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, random.Random(3)
+                http, APP, SHOP, ENCODED, ShopProductId("10"), NOW, rng
             )
         assert isinstance(tracked, ShopProduct), tracked
         assert tracked.pools[0].quantity == 55
@@ -965,7 +962,7 @@ def test_read_product_fetches_stock_item_when_omitted_from_product() -> None:
     asyncio.run(run())
 
 
-def test_read_configurable_skips_disabled_children() -> None:
+def test_read_configurable_skips_disabled_children(rng: random.Random) -> None:
     """`/V1/configurable-products/{sku}/children` includes disabled children (`status`
     2); we skip them so buyers never see disabled options."""
 
@@ -1000,7 +997,7 @@ def test_read_configurable_skips_disabled_children() -> None:
 
         async with _client(handler) as http:
             found = await magento.read_product(
-                http, APP, SHOP, ENCODED, ShopProductId("20"), NOW, random.Random(1)
+                http, APP, SHOP, ENCODED, ShopProductId("20"), NOW, rng
             )
         assert isinstance(found, ShopProduct), found
         assert [v.details.merchant_sku for v in found.variants] == [

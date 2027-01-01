@@ -2,6 +2,7 @@
 the PSP's reply, and refused before they start where the PSP would not take them."""
 
 import asyncio
+import random
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -101,7 +102,9 @@ async def _state(setup: Setup, theirs: PspDisputeId) -> DisputeStatus:
     return (await our_dispute(setup, theirs)).state
 
 
-def test_evidence_arrives_as_it_was_written_once(database_url: str) -> None:
+def test_evidence_arrives_as_it_was_written_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         assert await _decide(setup, theirs, 1) == AnswerDecided(1)
@@ -127,11 +130,12 @@ def test_evidence_arrives_as_it_was_written_once(database_url: str) -> None:
         assert await _decide(setup, theirs, 2) == AnswerNotDecided("answered")
         assert await _decide(setup, theirs, 2, None) == AnswerNotDecided("answered")
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_inquiry_and_the_dispute_it_becomes_are_answered_once_each(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup, "inquiry")
@@ -148,12 +152,12 @@ def test_an_inquiry_and_the_dispute_it_becomes_are_answered_once_each(
         stages = [each.of_inquiry for each in await _answers(setup, theirs)]
         assert stages == [True, False]
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("mode", list(StatusMode))
 def test_an_accepted_dispute_is_heard_of_in_every_wiring(
-    database_url: str, mode: StatusMode
+    database_url: str, mode: StatusMode, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await paid_order(setup)
@@ -173,14 +177,14 @@ def test_an_accepted_dispute_is_heard_of_in_every_wiring(
         assert await _decide(setup, theirs, 2) == AnswerNotDecided("over")
 
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body, rng)
     )
 
 
 @pytest.mark.parametrize("operation", ["evidence", "accept"])
 @pytest.mark.parametrize("fault", ["timeout_after_work", "fail_500_after_work"])
 def test_a_lost_reply_is_asked_again_with_the_same_key(
-    database_url: str, fault: str, operation: str
+    database_url: str, fault: str, operation: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
@@ -196,11 +200,12 @@ def test_a_lost_reply_is_asked_again_with_the_same_key(
         assert await count_rows(setup.url, sends) == 1
         assert await count_rows(setup.url, ARRIVED) == (operation == "evidence")
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_an_inquiry_s_evidence_told_of_after_its_dispute_was_lost_is_the_inquiry_s(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup, "inquiry")
@@ -217,12 +222,12 @@ def test_an_inquiry_s_evidence_told_of_after_its_dispute_was_lost_is_the_inquiry
         (sent,) = await _answers(setup, theirs)
         assert (sent.outcome, sent.of_inquiry) == (TAKEN, True)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("fault", ["fail_500", "fail_500_after_work"])
 def test_without_keys_a_lost_reply_waits_for_a_person_and_is_never_sent_again(
-    database_url: str, fault: str
+    database_url: str, fault: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup, "inquiry")
@@ -249,14 +254,14 @@ def test_without_keys_a_lost_reply_waits_for_a_person_and_is_never_sent_again(
             assert again.outcome == TAKEN
         assert await count_rows(setup.url, ARRIVED) == 1
 
-    asyncio.run(with_setup(database_url, PLAIN, body))
+    asyncio.run(with_setup(database_url, PLAIN, body, rng))
 
 
 @pytest.mark.parametrize(
     "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE]
 )
 def test_a_crash_between_the_mark_and_the_reply_follows_the_guard(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
@@ -269,10 +274,14 @@ def test_a_crash_between_the_mark_and_the_reply_follows_the_guard(
         assert sent.outcome == (TAKEN if keyed else NEEDS_PERSON)
         assert await count_rows(setup.url, ARRIVED) == int(keyed)
 
-    asyncio.run(with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body))
+    asyncio.run(
+        with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body, rng)
+    )
 
 
-def test_an_unreachable_psp_is_asked_again_in_any_wiring(database_url: str) -> None:
+def test_an_unreachable_psp_is_asked_again_in_any_wiring(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         setup.wired.network.refuse_next = 1
@@ -283,11 +292,12 @@ def test_an_unreachable_psp_is_asked_again_in_any_wiring(database_url: str) -> N
         assert (await _answers(setup, theirs))[0].outcome == TAKEN
         assert await count_rows(setup.url, ARRIVED) == 1
 
-    asyncio.run(with_setup(database_url, PLAIN, body))
+    asyncio.run(with_setup(database_url, PLAIN, body, rng))
 
 
 def test_an_answer_that_may_have_arrived_stays_sent_after_a_resend_that_never_left(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
@@ -301,10 +311,12 @@ def test_an_answer_that_may_have_arrived_stays_sent_after_a_resend_that_never_le
         assert (await _answers(setup, theirs))[0].outcome == TAKEN
         assert await count_rows(setup.url, ARRIVED) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_answer_that_comes_too_late_is_refused_by_the_psp(database_url: str) -> None:
+def test_an_answer_that_comes_too_late_is_refused_by_the_psp(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         respond_by = (await our_dispute(setup, theirs)).respond_by
@@ -319,10 +331,12 @@ def test_an_answer_that_comes_too_late_is_refused_by_the_psp(database_url: str) 
         late = AnswerNotDecided("past_deadline")
         assert await _decide(setup, theirs, 2) == late
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_evidence_without_an_explanation_is_refused(database_url: str) -> None:
+def test_evidence_without_an_explanation_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         theirs = await _disputed(setup)
         empty = replace(EVIDENCE, explanation=" \n")
@@ -330,7 +344,7 @@ def test_evidence_without_an_explanation_is_refused(database_url: str) -> None:
         assert await _decide(setup, theirs, 1, empty) == missing
         assert await count_rows(setup.url, "SELECT count(*) FROM dispute_answer") == 0
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- pure ---------------------------------------------------------------------------

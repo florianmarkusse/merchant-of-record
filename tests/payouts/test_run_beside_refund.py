@@ -3,6 +3,7 @@ refund a return holds the order, so what the run pays for the order has the refu
 off, wherever between the run's statements the refund commits."""
 
 import asyncio
+import random
 
 from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
@@ -102,6 +103,7 @@ async def _race(setup: Setup, sold: Sold, turn: int) -> list[int]:
 
 def test_a_run_never_pays_for_an_order_without_the_refund_that_released_it(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """Whole before the run or whole after it, as if one had waited for the other."""
     found: list[list[int]] = []
@@ -111,7 +113,7 @@ def test_a_run_never_pays_for_an_order_without_the_refund_that_released_it(
         async def body(setup: Setup, sold: Sold, turn: int = turn) -> None:
             found.append(await _race(setup, sold, turn))
 
-        with_sold(database_url, KeepIt(), body)
+        with_sold(database_url, KeepIt(), body, rng)
     refunded_first = found[0]
     assert len(refunded_first) == 1
     assert 0 < refunded_first[0] < PRICE

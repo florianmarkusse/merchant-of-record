@@ -4,6 +4,7 @@ once no label is live. A request in, the shipment, the carrier's labels and the
 refund out."""
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -65,7 +66,14 @@ from tests.payments.support import (
     try_then_refuse,
     with_setup,
 )
-from tests.races import Race, new_race, run_race, turns_from, waited_at_a_lock
+from tests.races import (
+    Race,
+    new_race,
+    run_race,
+    second_stops_at,
+    turns_from,
+    waited_at_a_lock,
+)
 from tests.refunds.support import balance_of, made_refund, only_order
 from tests.shipments.support import (
     Carrier,
@@ -199,7 +207,7 @@ async def _work_now(setup: Setup) -> None:
 
 @pytest.mark.parametrize("price", [SGD_PRICE, DUTIABLE])
 def test_the_label_is_cancelled_first_and_then_the_buyer_refunded(
-    database_url: str, price: Money
+    database_url: str, price: Money, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -231,14 +239,14 @@ def test_the_label_is_cancelled_first_and_then_the_buyer_refunded(
         await drain(setup)
         assert len(await _refunds(setup)) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=price))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=price))
 
 
 @pytest.mark.parametrize(
     "script", ["fail_500", "fail_500_after_work", "timeout_after_work"]
 )
 def test_a_lost_answer_to_the_cancelling_is_asked_for_again(
-    database_url: str, script: str
+    database_url: str, script: str, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -251,10 +259,12 @@ def test_a_lost_answer_to_the_cancelling_is_asked_for_again(
         await drain(setup)
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_answer_we_cannot_read_is_a_persons_to_find_out(database_url: str) -> None:
+def test_an_answer_we_cannot_read_is_a_persons_to_find_out(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -271,10 +281,12 @@ def test_an_answer_we_cannot_read_is_a_persons_to_find_out(database_url: str) ->
         await drain(setup)
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_scan_we_know_of_is_too_late_without_asking(database_url: str) -> None:
+def test_a_scan_we_know_of_is_too_late_without_asking(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
@@ -284,11 +296,12 @@ def test_a_scan_we_know_of_is_too_late_without_asking(database_url: str) -> None
         assert await _state(setup) is None
         assert await _live(setup) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_the_carrier_says_it_has_the_parcel_before_we_heard_of_a_scan(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """A polled carrier: our own tracking says nothing yet."""
 
@@ -304,11 +317,12 @@ def test_the_carrier_says_it_has_the_parcel_before_we_heard_of_a_scan(
         assert isinstance(again, Cancellation)
         assert again.state == CancellationState.TOO_LATE
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_cancelled_label_that_travels_all_the_same_is_a_person_s(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -341,11 +355,12 @@ def test_a_cancelled_label_that_travels_all_the_same_is_a_person_s(
         assert said not in page.text
 
     buyer = SG_ADDRESS | {"line1": f"RETURN {SG_ADDRESS['line1']}"}
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, buyer=buyer))
 
 
 def test_a_cancelled_label_without_news_is_polled_no_more_and_nobodys_to_look_into(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -361,10 +376,12 @@ def test_a_cancelled_label_without_news_is_polled_no_more_and_nobodys_to_look_in
         async with await connect(setup.url) as conn:
             assert await recent_shipments(conn, 0) == []
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_one_no_longer_polled_waits_on_nobody_once_cancelled(database_url: str) -> None:
+def test_one_no_longer_polled_waits_on_nobody_once_cancelled(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.POLL)
         await labelled_shipment(setup)
@@ -376,13 +393,15 @@ def test_one_no_longer_polled_waits_on_nobody_once_cancelled(database_url: str) 
         await drain(setup)
         assert (await _assert_cancelled(setup)).polling_state == PollingState.OVER
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- a carrier without the call -----------------------------------------------
 
 
-def test_a_person_cancels_with_a_carrier_that_has_no_call(database_url: str) -> None:
+def test_a_person_cancels_with_a_carrier_that_has_no_call(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
             setup, CarrierTrackingMode.PUSH_FAT, DuplicateGuard.NONE
@@ -405,10 +424,12 @@ def test_a_person_cancels_with_a_carrier_that_has_no_call(database_url: str) -> 
         await drain(setup)
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_a_person_hears_that_the_carrier_has_the_parcel(database_url: str) -> None:
+def test_a_person_hears_that_the_carrier_has_the_parcel(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
             setup, CarrierTrackingMode.POLL, DuplicateGuard.NONE
@@ -421,10 +442,12 @@ def test_a_person_hears_that_the_carrier_has_the_parcel(database_url: str) -> No
         await drain(setup)
         await _assert_stands(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
-def test_an_answer_we_cannot_read_goes_to_a_person(database_url: str) -> None:
+def test_an_answer_we_cannot_read_goes_to_a_person(
+    database_url: str, rng: random.Random
+) -> None:
     """An account said to have the call, at a carrier that has none."""
 
     async def body(setup: Setup) -> None:
@@ -443,13 +466,15 @@ def test_an_answer_we_cannot_read_goes_to_a_person(database_url: str) -> None:
         await drain(setup)
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- a booking still open -----------------------------------------------------
 
 
-def test_a_booking_never_sent_is_cancelled_without_a_call(database_url: str) -> None:
+def test_a_booking_never_sent_is_cancelled_without_a_call(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         await approve_at_the_psp(setup)
@@ -464,12 +489,12 @@ def test_a_booking_never_sent_is_cancelled_without_a_call(database_url: str) -> 
             await labels_at_the_carrier(setup, await shipment_of_session(setup)) == []
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("guard", list(DuplicateGuard))
 def test_a_label_whose_answer_comes_after_the_request_is_cancelled_at_once(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT, guard)
@@ -495,11 +520,12 @@ def test_a_label_whose_answer_comes_after_the_request_is_cancelled_at_once(
             await labels_at_the_carrier(setup, await shipment_of_session(setup))
         ) == (2 if guard == DuplicateGuard.COMPENSABLE else 1)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_booking_no_call_of_which_left_is_cancelled_without_one(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
@@ -516,14 +542,14 @@ def test_a_booking_no_call_of_which_left_is_cancelled_without_one(
             await labels_at_the_carrier(setup, await shipment_of_session(setup)) == []
         )
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize(
     "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.COMPENSABLE]
 )
 def test_a_booking_that_may_have_a_label_waits_for_it_after_a_resend_that_never_left(
-    database_url: str, guard: DuplicateGuard
+    database_url: str, guard: DuplicateGuard, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT, guard)
@@ -537,11 +563,12 @@ def test_a_booking_that_may_have_a_label_waits_for_it_after_a_resend_that_never_
         await drain(setup)
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 def test_a_booking_refused_after_the_request_is_cancelled_with_its_reason(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     buyer = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
 
@@ -557,7 +584,7 @@ def test_a_booking_refused_after_the_request_is_cancelled_with_its_reason(
         ended = await _assert_cancelled(setup)
         assert ended.failure == ShipmentFailure.ADDRESS_REFUSED
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, buyer=buyer))
 
 
 async def _book_again(setup: Setup) -> object:
@@ -568,6 +595,7 @@ async def _book_again(setup: Setup) -> object:
 
 def test_a_shipment_without_a_label_is_cancelled_at_once_and_not_booked_again(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -581,12 +609,12 @@ def test_a_shipment_without_a_label_is_cancelled_at_once_and_not_booked_again(
         await drain(setup)
         assert (await _assert_cancelled(setup)).failure == failed.failure
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("asked_first", [True, False])
 def test_a_booking_nobody_can_tell_of_waits_for_a_person(
-    database_url: str, asked_first: bool
+    database_url: str, asked_first: bool, rng: random.Random
 ) -> None:
     """Nobody was given a label, so the carrier cannot have the parcel; whether one
     is live there, a person asks."""
@@ -610,7 +638,7 @@ def test_a_booking_nobody_can_tell_of_waits_for_a_person(
         await drain(setup)
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- an extra label the carrier has the parcel under --------------------------
@@ -618,7 +646,7 @@ def test_a_booking_nobody_can_tell_of_waits_for_a_person(
 
 @pytest.mark.parametrize("both", [False, True])
 def test_an_extra_label_that_cannot_be_cancelled_is_the_one_we_keep(
-    database_url: str, both: bool
+    database_url: str, both: bool, rng: random.Random
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(
@@ -646,7 +674,7 @@ def test_an_extra_label_that_cannot_be_cancelled_is_the_one_we_keep(
         assert shipment.tracking_number == extra.tracking_number
         assert await _live(setup) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 # --- the money ----------------------------------------------------------------
@@ -658,6 +686,7 @@ def test_what_an_earlier_refund_gave_back_of_the_shipping_returns_to_who_bore_it
     database_url: str,
     reason: RefundReason,
     units: int,
+    rng: random.Random,
 ) -> None:
     """The merchant or we had borne it, as the carrier was still owed it."""
 
@@ -689,7 +718,7 @@ def test_what_an_earlier_refund_gave_back_of_the_shipping_returns_to_who_bore_it
             case _:
                 assert (merchant_back, ours_back) == (0, held)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=DUTIABLE))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=DUTIABLE))
 
 
 # --- at once ------------------------------------------------------------------
@@ -737,7 +766,9 @@ async def _work_once(order: Setup, race: Race) -> None:
         )
 
 
-def test_a_request_beside_the_booking_leaves_no_live_label(database_url: str) -> None:
+def test_a_request_beside_the_booking_leaves_no_live_label(
+    database_url: str, rng: random.Random
+) -> None:
     """Before the call no label is made; during it the label is cancelled once it
     comes; after it the label is ours to cancel."""
 
@@ -745,9 +776,9 @@ def test_a_request_beside_the_booking_leaves_no_live_label(database_url: str) ->
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         waited = 0
         made: set[int] = set()
-        for _ in range(RACES):
+        for stop in range(0, 20, 2):
             order = await _another_order(setup)
-            race = new_race(turns_from(setup.rng))
+            race = new_race(second_stops_at(stop))
             raced = _raced(order, race)
             await run_race(
                 setup.url,
@@ -765,7 +796,7 @@ def test_a_request_beside_the_booking_leaves_no_live_label(database_url: str) ->
         assert waited > 0
         assert made == {0, 1}
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 async def _assert_nothing_left(order: Setup) -> None:
@@ -789,6 +820,7 @@ async def _scan_some_turns_in(
 
 def test_a_request_beside_the_pickup_is_the_carriers_to_decide(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     """The label stands and nothing goes back, or it is cancelled first: a scan after
     that puts it on the staff list."""
@@ -830,12 +862,12 @@ def test_a_request_beside_the_pickup_is_the_carriers_to_decide(
                     raise AssertionError(after)
         assert {CancellationState.CANCELLED, CancellationState.TOO_LATE} <= ends
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
 
 
 @pytest.mark.parametrize("consumer", CANCEL_CONSUMERS)
 def test_a_cancellation_met_again_changes_nothing(
-    database_url: str, consumer: LocalConsumer
+    database_url: str, consumer: LocalConsumer, rng: random.Random
 ) -> None:
     """With an earlier refund, whose shipping was released."""
 
@@ -856,4 +888,4 @@ def test_a_cancellation_met_again_changes_nothing(
         assert len(await _refunds(setup)) == 2
         await _assert_cancelled(setup)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, price=DUTIABLE))
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng, price=DUTIABLE))

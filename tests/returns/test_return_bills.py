@@ -1,6 +1,7 @@
 """What the carrier bills for a return is the merchant's, decided as it is matched
 (docs/design-refunds.md §8); what cannot be passed on waits for a person."""
 
+import random
 from dataclasses import dataclass
 
 from postgresql_kit.rows import fetch_all, has_row
@@ -50,7 +51,9 @@ async def _cases(setup: Setup, shipment_id: ShipmentId) -> list[_Case]:
         )
 
 
-def test_a_returns_bill_is_charged_to_the_merchant(database_url: str) -> None:
+def test_a_returns_bill_is_charged_to_the_merchant(
+    database_url: str, rng: random.Random
+) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await asked(setup, sold)
         parcel = await sent_parcel(setup, return_id)
@@ -77,11 +80,12 @@ def test_a_returns_bill_is_charged_to_the_merchant(database_url: str) -> None:
         for case in await _cases(setup, outbound.id):
             assert case.cause != VarianceCause.RETURN_LABEL
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)
 
 
 def test_a_credit_above_what_the_merchant_was_charged_waits_for_a_person(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await asked(setup, sold)
@@ -94,4 +98,4 @@ def test_a_credit_above_what_the_merchant_was_charged_waits_for_a_person(
         cases = await _cases(setup, parcel.id)
         assert [(case.difference, case.bearer) for case in cases] == [(-50_000, None)]
 
-    with_sold(database_url, depot(), body)
+    with_sold(database_url, depot(), body, rng)

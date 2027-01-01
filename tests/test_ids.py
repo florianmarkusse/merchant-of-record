@@ -37,10 +37,10 @@ def test_an_id_keeps_every_random_bit_it_drew(
     assert high << 62 | low == drawn
 
 
-def test_the_same_source_makes_the_same_ids_again() -> None:
+def test_the_same_source_makes_the_same_ids_again(rng: random.Random) -> None:
     now = datetime(2043, 11, 18, 9, 30, tzinfo=UTC)
-    first = random.Random(7)
-    again = random.Random(7)
+    first = copy.deepcopy(rng)
+    again = copy.deepcopy(rng)
     ids = [new_uuid7(now, first) for _ in range(100)]
     assert ids == [new_uuid7(now, again) for _ in range(100)]
     assert len(set(ids)) == 100
