@@ -10,9 +10,9 @@ platforms, open in the visitor's likely country instead of asking first.
 ## Where this stands
 
 Agreed with the owner. The design is `design-in-shop.md` §2, and its three requests are built on
-our side, in the PHP client and in the fake shop; no shop's pages use the new parts yet.
-**Next: step 1c**, which has to be done before a shop on prod sends details: nothing deletes them
-until then. Step 2 may go before it, and step 5 depends on no other step.
+our side, in the PHP client and in the fake shop; no shop's pages use the new parts yet. What a
+buyer typed is deleted 7 days after its checkout ended. Deploying is step 6.
+**Next: step 2**. Step 5 depends on no other step.
 
 What runs today is the "Buy from abroad" form beside the shop's checkout button, which sends
 the buyer to our full page, and a storefront whose first page asks for the country.
@@ -126,20 +126,12 @@ Done.
 
 Tier: heavy — deletes personal data, and adds a fact to a flow that moves money.
 
-- `design-in-shop.md` §2, "How long a buyer's details are kept": the fact
-  `checkout_details_erasure_due`, scheduled 7 days on as a session ends. Sessions end in
-  `mor.checkout.flow` (`_expire`) and as an order is made (`mor.orders.flow`).
-- `checkout_details` has a trigger against changes alone, so its row can be deleted.
-  `erased_at` on `checkout_address` needs its CHECK, and its trigger has to allow that one
-  change; `shop_checkout.request_sha256` becomes nullable, and a repeat of an erased request is
-  `request_reused` (`_claim` in `mor.extension.checkouts`).
-- `read_address` returns fields that are never null today. Its callers in `mor.web.api`,
-  `mor.web.buyer` and `mor.payments.flow` can meet an erased row; those that read an order's
-  address cannot.
-- Sessions that ended before this is deployed have no such fact: schedule one for each, in the
-  migration or by a command.
-- Tests: deleted when due and not before, not while a payment is not final, an order's address
-  kept, and the fact late and twice. The quote and payment fuzzers then meet erased sessions.
+- `mor.checkout.erasure`: scheduled as a session ends, and carried out 7 days on. Checkouts that
+  ended before it was deployed get theirs from migration 0102.
+- An address may be gone: `find_address` says so, `address_country` stays, and `read_address`
+  is for an order's.
+
+Done.
 
 ### 2. Our checkout inside a shop's page
 
