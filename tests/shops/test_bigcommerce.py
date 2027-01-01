@@ -211,6 +211,82 @@ def test_store_and_catalog_use_entered_tax_and_tracking_mode(tracking: str) -> N
     asyncio.run(run())
 
 
+def _image(key: int, sort_order: int, *, is_thumbnail: bool) -> dict[str, object]:
+    return {
+        "id": key,
+        "sort_order": sort_order,
+        "is_thumbnail": is_thumbnail,
+        "url_standard": f"https://cdn11.bigcommerce.com/{key}.jpg",
+    }
+
+
+def test_pictures_have_one_order_whichever_call_brought_them() -> None:
+    """As on a real store on 01-Jan-2027: the list and a product alone give the same
+    pictures in another order, and a product then differed in each comparison."""
+
+    async def run() -> None:
+        rng = random.Random(3)
+        listed = [
+            _image(7, 1, is_thumbnail=False),
+            _image(6, 1, is_thumbnail=False),
+            _image(5, 0, is_thumbnail=False),
+            _image(8, 2, is_thumbnail=True),
+        ]
+        product: dict[str, object] = {
+            "id": 9,
+            "name": "Print",
+            "description": "",
+            "inventory_tracking": "none",
+            "is_visible": True,
+            "type": "physical",
+            "availability": "available",
+            "variants": [_variant(11, "Blue")],
+        }
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            path = request.url.path
+            if path == "/stores/abc123/v2/store":
+                return _reply(_store("KGS"))
+            if path == "/stores/abc123/v3/tax/settings":
+                return _reply({"data": {"tax_entered_with_prices": True}})
+            if path == "/stores/abc123/v3/catalog/products/9":
+                alone = [listed[3], listed[2], listed[0], listed[1]]
+                return _reply({"data": {**product, "images": alone}})
+            assert path == "/stores/abc123/v3/catalog/products"
+            return _reply(
+                {
+                    "data": [{**product, "images": listed}],
+                    "meta": {"pagination": {"total_pages": 1, "current_page": 1}},
+                }
+            )
+
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
+            page = await registry.read_page(
+                http, Environment.TEST, APP, SHOP, "test-token", None, NOW, rng
+            )
+            alone = await registry.read_product(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                "test-token",
+                ShopProductId("9"),
+                NOW,
+                rng,
+            )
+        assert isinstance(alone, ShopProduct)
+        assert alone.image_urls == (
+            "https://cdn11.bigcommerce.com/8.jpg",
+            "https://cdn11.bigcommerce.com/5.jpg",
+            "https://cdn11.bigcommerce.com/6.jpg",
+            "https://cdn11.bigcommerce.com/7.jpg",
+        )
+        assert isinstance(page, CatalogPage)
+        assert [each.product for each in page.products] == [alone]
+
+    asyncio.run(run())
+
+
 def test_unauthorized_throttled_and_unreadable_stores() -> None:
     async def run() -> None:
         replies = iter(

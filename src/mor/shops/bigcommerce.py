@@ -186,6 +186,47 @@ def _products_item(product_key: str) -> ShopItemId:
     return ShopItemId(f"product-{product_key}")
 
 
+# The main one first, then the shop's order, then its id.
+type _Rank = tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class _Picture:
+    rank: _Rank
+    url: str
+
+
+def _rank_of(picture: _Picture) -> _Rank:
+    return picture.rank
+
+
+def _pictures(images: list[object]) -> tuple[str, ...]:
+    """In the shop's own order, its main picture first. The list of products and a
+    product alone give them in different orders (seen on a real store on
+    01-Jan-2027), and a product has to read the same from both."""
+    found: list[_Picture] = []
+    for item in images:
+        image = json_utils.object_or_empty(item)
+        url = reading.picture(image.get("url_standard"))
+        if url is None or not re.fullmatch(
+            r"https://cdn[0-9]*\.bigcommerce\.com/.*", url
+        ):
+            continue
+        order = image.get("sort_order")
+        key = image.get("id")
+        rank = (
+            0 if image.get("is_thumbnail") is True else 1,
+            order if reading.is_count(order) else 0,
+            key if reading.is_count(key) else 0,
+        )
+        found.append(_Picture(rank, url))
+    found.sort(key=_rank_of)
+    urls: list[str] = []
+    for picture in found:
+        urls.append(picture.url)
+    return tuple(urls)
+
+
 def _product(raw: dict[str, object], config: _Config) -> ShopProduct | UndecodableBody:
     key = _identifier(raw.get("id"))
     title = reading.text(raw.get("name"))
@@ -209,13 +250,6 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
         if not reading.is_count(count):
             return UndecodableBody("product inventory")
         pools.append(ShopPool(_products_item(key), max(0, count)))
-    urls: list[str] = []
-    for image in images:
-        url = reading.picture(json_utils.object_or_empty(image).get("url_standard"))
-        if url is not None and re.fullmatch(
-            r"https://cdn[0-9]*\.bigcommerce\.com/.*", url
-        ):
-            urls.append(url)
     variants: list[ShopVariant] = []
     names: list[str] = []
     for item in listed:
@@ -288,7 +322,7 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
         description_html=description,
         product_type=None,
         option_names=tuple(names),
-        image_urls=tuple(urls),
+        image_urls=_pictures(images),
         variants=tuple(variants),
         pools=tuple(pools),
     )
