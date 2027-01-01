@@ -19,10 +19,12 @@ token's renewal or to the next night. The people open our app from a shop, also 
 once, classify a product some turns after they read its page, ask for a comparison,
 enter what a merchant does, some turns after they are shown the form, let its storefront
 go live or pause, and buy there: a cart, a checkout from it, the pay step, and what they
-do at the PSP. Where the shops do not leave, there is one of the goods that sell abroad
-for two buyers with a checkout each, by the merchant's number or by stock, which two
-variants may share, of one product or of two that list the same good. As staff
-they give it another address, some turns after they opened its page.
+do at the PSP. A shop that has just removed our app still gets an opening, from a page
+opened before or with the credential its merchant holds. Where the shops do not leave,
+there is one of the goods that sell abroad for two buyers with a checkout each, by the
+merchant's number or by stock, which two variants may share, of one product or of two
+that list the same good. As staff they give it another address, some turns after they
+opened its page.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
 nothing is left of a deleted shop, and those of storefront_checks.py,
@@ -343,6 +345,8 @@ class _World:
     last_ones: list[CheckoutSessionId]  # each for the only one there is
     leaving: bool  # both shops removed our app before the tasks start
     static_tokens: dict[ShopDomain, str]
+    # Of the page of ours a person last opened from each shop.
+    sessions: dict[ShopDomain, str]
 
 
 async def _install_shop(state: _World, shop: ShopDomain) -> None:
@@ -597,10 +601,10 @@ async def _check_told(state: _World) -> None:
 
 
 async def _open(state: _World, shop: ShopDomain) -> int | None:
-    """What we answer; None if the shop has not got our app to click on."""
+    """What we answer; None if the person has nothing to open our app with. A shop
+    that has just removed it gives no new session, but a page opened before sends its
+    own, and a merchant still has the credential to paste."""
     if state.shops.app.token_mode == TokenMode.STATIC_CREDENTIAL:
-        if shop not in state.installed:
-            return None
         return await connect_static(
             state.shops,
             shop,
@@ -609,19 +613,20 @@ async def _open(state: _World, shop: ShopDomain) -> int | None:
         )
     url = f"{state.shops.app.base_url}/{shop}/open"
     clicked = await state.shops.wired.control.post(url, json={"person": PERSON})
-    if clicked.status_code == NO_APP:
+    if clicked.status_code != NO_APP:
+        assert clicked.status_code == 200, clicked.text
+        state.sessions[shop] = clicked.json()["session_token"]
+    token = state.sessions.get(shop)
+    if token is None:
         return None
-    assert clicked.status_code == 200, clicked.text
-    token = clicked.json()["session_token"]
     return (await open_with(state.shops, token)).status_code
 
 
 async def _opens_our_app(state: _World, rng: random.Random) -> None:
     shop = rng.choice(SHOPS)
-    if shop in state.installed:
-        if rng.randrange(6) == 0:
-            state.network.crash_next = "before_send"  # this opening's call, mostly
-        await _try_to_open(state, shop)
+    if shop in state.installed and rng.randrange(6) == 0:
+        state.network.crash_next = "before_send"  # this opening's call, mostly
+    await _try_to_open(state, shop)
 
 
 async def _try_to_open(state: _World, shop: ShopDomain) -> None:
@@ -633,9 +638,9 @@ async def _try_to_open(state: _World, shop: ShopDomain) -> None:
         return
     finally:
         state.opening -= 1
-    # 401: the clock moved past the session's minute. 409: removed meanwhile.
+    # 401: the clock moved past the session's minute. 409: the shop removed our app.
     assert status in (None, 200, 401, 409, 503), status
-    if status in (None, 409):
+    if status == 409:
         state.met.add("opened while it was removed")
 
 
@@ -1007,6 +1012,7 @@ async def _one_run(seed: int) -> parallel_run.Ended:
             last_ones=[],
             leaving=False,
             static_tokens={},
+            sessions={},
         )
         await _start(state)
 
