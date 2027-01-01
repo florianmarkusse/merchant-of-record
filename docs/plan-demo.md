@@ -138,8 +138,9 @@ For step 7:
 - The landing page tells buyers to type test card numbers, but the demo checkouts go to the
   fake PSP's own page with Approve and Decline buttons. It also says BigCommerce is not
   live yet.
-- `bordertabby-dev.myshopify.com` asks visitors for a store password, so a prospect sees
-  neither the store nor its menu link.
+- `bordertabby-dev.myshopify.com` asks visitors for a store password, which Shopify does
+  not let a development store drop. It is `bordertabby`, meant to be public: show it beside
+  the store's link on the landing page.
 - The walk's BigCommerce order also shows whether making a copy sends mail to
   `orders@bordertabby.com`: for orders 100 to 102 the mailbox did not exist yet.
 - The Market Tote is for sale on none of the four: its HS code gives no category.
