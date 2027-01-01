@@ -5,7 +5,7 @@ hear of simple mistakes late. These steps build what they lack.
 
 ## Where this stands
 
-Nothing is built. All steps are agreed with the owner. **Next: step 1**, in the conventions.
+Structural tests run first. All steps are agreed with the owner. **Next: step 2**, in the conventions.
 Steps 1 to 3 come before 2a of `plan-one-checkout.md`, which changes the payment page and needs
 all three. Step 4a depends on no other step, and 4b builds on it.
 
@@ -42,21 +42,11 @@ Repo: conventions
 
 Tier: heavy — the shared hook, and every project's full checks.
 
-- A project lists its structural test files in `[tool.conventions]`. `agent_hook.py checks`
-  runs them after the fast checks and before the other tests, and stops when one fails.
-  `run_full_checks` and `tests_pass` in `hooks/agent_hook.py` are where that goes.
-- A subcommand of its own runs them alone, for use while building.
-- The rest of the suite leaves them out, so nothing runs twice. A pass of both is what the
-  commit gate records, and each has its own entry in the cache.
-- The list is refused when it names a file that does not exist. A project without one runs as
-  today.
-- Here the list is `tests/test_module_state.py`, `tests/test_typed_checks.py`,
-  `tests/row_order`, `tests/test_coverage_ledger.py`, `tests/test_soak_targets.py`,
-  `tests/db/test_schema.py` and `tests/web/test_accessibility.py`.
-  `.ai/rules/commands-and-tests.md` then says to run them before the full checks.
-- Time the full checks before and after, on an idle machine. Why the suite takes as long as it
-  does is not known: a run on a busy machine, without the hook's grouping of tests, took 23
-  minutes.
+The shared hook runs the paths in `[tool.conventions] structural-tests` after the fast checks
+and before the rest of pytest. Each group has its own cached pass. The standalone command is
+in `.ai/rules/commands-and-tests.md`. Only the full checks grant a commit pass.
+
+Done.
 
 ### 2. Side-by-side trials
 
