@@ -13,10 +13,11 @@ performance overhead (zero reduction in coverage or replay determinism).
 
 ## Where this stands
 
-Step 1 (`return-runs`) is done: rebalanced its skewed scenes so the rarest milestones
-are ~5.5%+, verified replay and full checks, and raised `return-runs` in
-`deploy/soak.toml` to `most_examples = 3000`, `guard_minutes = 480`. **Next: step 2**
-(`shop-runs`).
+Steps 1 (`return-runs`) and 2 (`shop-runs`) are done. In `shop-runs` a shop that removed
+our app now gets an opening that reaches our app, so `"opened while it was removed"` is
+at ~40%; the rarest is `"no payment: the storefront closed"` (3.4–5%), and the budget is
+`most_examples = 3500`, `guard_minutes = 900`. **Next: step 3** (`shipment-runs`,
+`catalog-flow`, `confirming-runs`).
 
 ## Steps
 
@@ -52,6 +53,8 @@ Tier: heavy — concurrent fuzzer reach and soak budget.
 - Measure reach on 200+ seeds to confirm no other milestone is thinned and update
   `shop-runs` in `deploy/soak.toml` from a timed run.
 - Verify replay and full checks.
+
+Done.
 
 ### 3. Tighten `shipment-runs`, `catalog-flow`, and `confirming-runs`
 
