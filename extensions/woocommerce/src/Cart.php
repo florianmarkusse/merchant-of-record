@@ -279,15 +279,7 @@ final class Cart
         if (!WC()->session) {
             return new SessionState();
         }
-        $raw = WC()->session->get(self::SESSION_KEY);
-        if (!is_array($raw)) {
-            return new SessionState();
-        }
-        return new SessionState(
-            isset($raw['pending_request']) && is_string($raw['pending_request']) ? $raw['pending_request'] : null,
-            isset($raw['pending_payload']) && is_string($raw['pending_payload']) ? $raw['pending_payload'] : null,
-            isset($raw['checkout_id']) && is_string($raw['checkout_id']) ? $raw['checkout_id'] : null,
-        );
+        return SessionState::fromArray(WC()->session->get(self::SESSION_KEY));
     }
 
     public static function saveState(SessionState $state): void
@@ -295,11 +287,7 @@ final class Cart
         if (!WC()->session) {
             return;
         }
-        WC()->session->set(self::SESSION_KEY, [
-            'pending_request' => $state->pendingRequest,
-            'pending_payload' => $state->pendingPayload,
-            'checkout_id' => $state->checkoutId,
-        ]);
+        WC()->session->set(self::SESSION_KEY, $state->toArray());
     }
 
     /**

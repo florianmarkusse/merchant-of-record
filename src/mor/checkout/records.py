@@ -105,6 +105,7 @@ class SessionDraft:
     storefront_id: StorefrontId | None  # the one we host, from its cart
     connection_id: ShopConnectionId | None  # the merchant's own shop, from its cart
     country: CountryCode | None  # where the buyer said to live, before an address
+    framed_by: str | None  # the origin of the shop's page that may frame it
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -121,6 +122,7 @@ class CheckoutSession:
     storefront_id: StorefrontId | None
     connection_id: ShopConnectionId | None
     country: CountryCode | None
+    framed_by: str | None
     created_at: datetime
     expires_at: datetime
     address_id: CheckoutAddressId | None  # the newest address given

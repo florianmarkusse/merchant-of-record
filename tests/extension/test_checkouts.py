@@ -1,6 +1,7 @@
 """What we answer an extension of ours in a merchant's shop, and the key it signs with
 (docs/design-in-shop.md §2), whatever the extension is."""
 
+import logging
 from collections.abc import Mapping
 
 import msgspec
@@ -23,12 +24,13 @@ from mor.ids import (
     MerchantSku,
     ShopDomain,
 )
+from mor.merchants.records import KybState
 from mor.public_ids import parse_session_id
 from mor.shops.store import lock_connection
 from mor.storefront.selling import NotSelling
 from mor.storefront.settings import pause
-from mor.web.extension import CheckoutOut, RefusedOut, StandingOut
-from tests.extension.support import ask, ask_standing, new_key
+from mor.web.extension import CheckoutOut, CountriesOut, RefusedOut, StandingOut
+from tests.extension.support import ask, ask_countries, ask_standing, new_key
 from tests.flow.catalog_actions import STAFF
 from tests.flow.storefront_actions import CART_URL, pay_for
 from tests.helpers import KEYS
@@ -50,7 +52,9 @@ from tests.storefront.support import (
     count_sessions,
     live_shop,
     pay_in_full,
+    psp_says,
     quote,
+    set_kyb,
 )
 
 
@@ -139,6 +143,9 @@ def test_a_refused_request_can_be_sent_again_once_it_can_be_sold(
         ({"request": "short"}, "unreadable"),
         ({"cart_url": "javascript:alert(1)"}, "unreadable"),
         ({"country": "Singapore"}, "unreadable"),
+        ({"cart_url": "https://a.example;script-src */cart"}, "unreadable"),
+        ({"thank_you_url": "javascript:alert(1)"}, "unreadable"),
+        ({"details": {"card": "4242"}}, "unreadable"),
         ({"extra": 1}, "unreadable"),
         ({"country": "US"}, "not_sold_there"),
         ({"lines": [{"variant": SMALL, "quantity": 100}]}, "too_many"),
@@ -349,6 +356,9 @@ def _request(request_id: ExtensionRequestId) -> ShopRequest:
         lines=(ShopLine(SMALL, 1),),
         country=SG,
         cart_url=CART_URL,
+        frame_origin="https://linen.shop.example",
+        thank_you_url=None,
+        details=None,
     )
 
 
@@ -409,5 +419,165 @@ def test_goods_the_shop_took_away_are_named_as_the_shop_names_them(
         assert [(line.variant, line.error) for line in refused.lines] == [
             (SMALL, "not_sold")
         ]
+
+    run_shops(database_url, body)
+
+
+DETAILS = {
+    "name": "Made-up Buyer",
+    "email": "buyer@example.com",
+    "phone": "+84 912 345 678",
+    "line1": "1 Example Street",
+    "city": "Ha Noi",
+    "postcode": "100000",
+}
+
+
+async def _page(shops: Shops, session_id: CheckoutSessionId, query: str = "") -> str:
+    answer = await shops.wired.control.get(f"http://mor/c/cs_{session_id.hex}{query}")
+    assert answer.status_code == 200, answer.text
+    return answer.text
+
+
+def test_a_shop_is_told_where_we_sell(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        merchant_id = await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        answer = await ask_countries(shops, key)
+        assert answer.status_code == 200, answer.text
+        covered = msgspec.json.decode(answer.content, type=CountriesOut).countries
+        assert SG in covered and list(covered) == sorted(covered)
+        place, _, _ = key.partition(".")
+        assert (await ask_countries(shops, f"{place}.wrong")).status_code == 401
+        await set_kyb(shops, merchant_id, KybState.SUSPENDED)
+        none = await ask_countries(shops, key)
+        assert msgspec.json.decode(none.content, type=CountriesOut).countries == ()
+
+    run_shops(database_url, body)
+
+
+def test_what_was_typed_in_the_shop_is_filled_in_where_it_fits_the_country(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        # A postcode of six digits is none of Thailand's.
+        sent = {**wanted(country="TH"), "details": DETAILS}
+        page = await _page(shops, await _started(shops, key, sent))
+        for text in ("Made-up Buyer", "buyer@example.com", "+84", "1 Example Street"):
+            assert f'value="{text}"' in page, text
+        assert 'value="100000"' not in page
+        assert page.count('aria-invalid="true"') == 1, "the postcode alone is marked"
+        assert "a postcode for that country" in page
+
+    run_shops(database_url, body)
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"name": "x" * 5000},
+        {"name": "a\x00b", "phone": "none", "email": "@", "postcode": "?"},
+        {"region": None},
+        {},
+    ],
+)
+def test_no_details_are_a_reason_to_refuse(
+    details: Mapping[str, object], database_url: str
+) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        sent = {**wanted(), "details": details}
+        session_id = await _started(shops, key, sent)
+        assert "xxx" not in await _page(shops, session_id)
+        assert await _started(shops, key, sent) == session_id
+
+    run_shops(database_url, body)
+
+
+def test_the_same_request_with_other_details_is_another_one(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        await _started(shops, key, {**wanted(), "details": DETAILS})
+        other = {**wanted(), "details": {**DETAILS, "city": "Hue"}}
+        assert (await _error_of(shops, key, other)).error == "request_reused"
+
+    run_shops(database_url, body)
+
+
+def test_no_details_get_into_a_log(
+    database_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        with caplog.at_level(logging.DEBUG):
+            made = await _started(shops, key, {**wanted(), "details": DETAILS})
+            await _page(shops, made)
+            too_many = {**wanted("request-2", 100), "details": DETAILS}
+            assert (await _error_of(shops, key, too_many)).error == "too_many"
+            unreadable = {**wanted("request-3"), "details": {**DETAILS, "card": "4"}}
+            assert (await _error_of(shops, key, unreadable)).error == "unreadable"
+        for text in DETAILS.values():
+            assert text not in caplog.text
+
+    run_shops(database_url, body)
+
+
+def test_a_buyer_who_paid_goes_to_the_shops_thank_you_page(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        there = "https://linen.shop.example/thank-you"
+        session_id = await _started(shops, key, {**wanted(), "thank_you_url": there})
+        await quote(shops, session_id)
+        async with await connect(shops.url) as conn:
+            assert (await session_by_id(conn, session_id)).cancel_url == CART_URL
+            await pay_for(conn, session_id, shops.clock[0], shops.rng)
+        assert await _standing(shops, key, session_id) == "paying"
+        await psp_says(shops, "paid")
+        assert await _standing(shops, key, session_id) == "paid"
+        public = f"cs_{session_id.hex}"
+        landed = await shops.wired.control.get(f"http://mor/c/{public}")
+        assert landed.status_code == 303
+        assert landed.headers["location"] == f"{there}?session_id={public}"
+
+    run_shops(database_url, body)
+
+
+def test_a_checkout_keeps_the_origin_of_the_shops_page(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        merchant_id = await live_shop(shops, SHIRT)
+        ours = await check_out(shops, await cart_with(shops, merchant_id, {S: 1}))
+        assert isinstance(ours, CheckoutSession) and ours.framed_by is None
+        cart = {"cart_url": "https://Linen.Example:443/gi\u1ecf?a=b"}
+        made = await _started(shops, await new_key(shops), {**wanted(), **cart})
+        async with await connect(shops.url) as conn:
+            session = await session_by_id(conn, made)
+        assert session.framed_by == "https://linen.example"
+
+    run_shops(database_url, body)
+
+
+def test_a_country_picked_since_shows_no_price_of_the_one_before(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        session_id = await _started(shops, await new_key(shops), wanted())
+        await quote(shops, session_id)
+        await work(shops)
+        assert "Your price" in await _page(shops, session_id)
+        assert "Your price" in await _page(shops, session_id, "?country=SG")
+        assert "Your price" in await _page(shops, session_id, "?country=nonsense")
+        moved = await _page(shops, session_id, "?country=TH")
+        assert "Your price" not in moved
+        assert '<option value="TH" selected' in moved
+        nowhere = await _page(shops, session_id, "?country=US")
+        assert "Your price" not in nowhere
+        assert "Please pick a country we deliver to." in nowhere
 
     run_shops(database_url, body)

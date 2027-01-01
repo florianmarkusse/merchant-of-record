@@ -9,10 +9,11 @@ declare(strict_types=1);
  * Commands from Python (stdin):
  *   {"op": "set_key", "key": "..."}
  *   {"op": "fill_cart", "lines": [{"variant": "...", "quantity": 1}]}
- *   {"op": "buy_abroad", "cart": "...", "country": "SG"}
+ *   {"op": "buy_abroad", "cart": "...", "country": "SG", "details": {"name": "..."}}
+ *   {"op": "countries", "now": 1700000000}
  *   {"op": "look_at_cart", "cart": "..."}
  *
- * While executing buy_abroad or look_at_cart, PHP may emit an HTTP request on stdout:
+ * While executing any but set_key and fill_cart, PHP may emit an HTTP request on stdout:
  *   {"http": {"method": "POST", "url": "...", "headers": {...}, "body": "..."}}
  * Python answers on stdin with:
  *   {"status": 200, "body": "...", "network_error": false}
@@ -26,12 +27,14 @@ require_once __DIR__ . '/../CheckoutClient.php';
 
 use BorderTabby\Protocol\CheckoutClient;
 use BorderTabby\Protocol\HttpResponse;
+use BorderTabby\Protocol\KeptCountries;
 use BorderTabby\Protocol\SessionState;
 
 $baseUrl = $argv[1] ?? 'http://mor';
 $cartBase = $argv[2] ?? 'https://linen.example/cart';
 $key = '';
 $nextCartId = 1;
+$kept = new KeptCountries();
 
 /** @var array<string, array{lines: list<array{variant: string, quantity: int}>, state: SessionState}> */
 $carts = [];
@@ -77,6 +80,7 @@ while (($cmd = $readLine()) !== null) {
     $op = $cmd['op'] ?? '';
     if ($op === 'set_key') {
         $key = (string) ($cmd['key'] ?? '');
+        $kept = new KeptCountries();
         $emit(['done' => true]);
     } elseif ($op === 'fill_cart') {
         $cartUrl = $cartBase . '/' . $nextCartId;
@@ -101,7 +105,9 @@ while (($cmd = $readLine()) !== null) {
             continue;
         }
         $saveState = static function (SessionState $newState) use (&$carts, $cartUrl): void {
-            $carts[$cartUrl]['state'] = $newState;
+            // Through what a platform's session holds.
+            $stored = json_decode(json_encode($newState->toArray(), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+            $carts[$cartUrl]['state'] = SessionState::fromArray($stored);
         };
         $result = CheckoutClient::buyAbroad(
             $key,
@@ -113,6 +119,8 @@ while (($cmd = $readLine()) !== null) {
             $sendHttp,
             $saveState,
             static fn (): string => CheckoutClient::randomRequestId(),
+            null,
+            (array) ($cmd['details'] ?? []),
         );
         $parts = array_filter(
             array_merge([$result->message], $result->lineMessages),
@@ -124,6 +132,12 @@ while (($cmd = $readLine()) !== null) {
                 'says' => implode("\n", $parts),
             ],
         ]);
+    } elseif ($op === 'countries') {
+        $saveKept = static function (KeptCountries $newKept) use (&$kept): void {
+            $kept = $newKept;
+        };
+        $countries = CheckoutClient::countries($key, $baseUrl, $kept, (int) $cmd['now'], $sendHttp, $saveKept);
+        $emit(['done' => ['countries' => $countries]]);
     } elseif ($op === 'look_at_cart') {
         $cartUrl = (string) ($cmd['cart'] ?? '');
         if (!isset($carts[$cartUrl])) {

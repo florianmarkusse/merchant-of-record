@@ -270,6 +270,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/shop_pages.py::post_ask": HTTP_DELEGATES,
         "web/extension.py::post_checkout": IN_SHOP,
         "web/extension.py::get_checkout": IN_SHOP,
+        "web/extension.py::get_countries": IN_SHOP,
         "web/shop_selling.py::post_step": IN_SHOP,
         "web/storefront.py::_work_out": HTTP_DELEGATES,
         "web/storefront.py::_change_line": HTTP_DELEGATES,

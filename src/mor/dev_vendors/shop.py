@@ -81,9 +81,13 @@ to. Forms and pages, as a browser asks for them:
     POST S/cart                 `variant` and `quantity`, repeated: 303 to the cart
     GET  S/carts/{cart}         the cart. One that went to our checkout is empty once
                                 that was paid, which the extension asks us
-    POST S/carts/{cart}/abroad  `country`: 303 to our checkout, or the cart again with
-                                our reason. Without an answer of ours the same request
-                                is sent by the next press, with the same id
+    POST S/carts/{cart}/abroad  `country`, and what the buyer typed in the shop's form
+                                (`name`, `email`, ...) if it did: 303 to our checkout,
+                                the one the cart has where it still serves, or the cart
+                                again with our reason. Without an answer of ours the
+                                same request is sent by the next press, with the same id
+    GET  S/countries            200 {"countries"}: where the extension would lead a
+                                buyer to us, as last heard; asked again after an hour
 
 `push` is how the webhook of a change goes out: once, twice, badly signed, or held
 until released. A webhook has one delivery id for good, and is signed with HMAC-SHA256
@@ -1207,8 +1211,35 @@ class CartLine(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     quantity: int
 
 
+class TypedDetails(
+    msgspec.Struct,
+    frozen=True,
+    forbid_unknown_fields=True,
+    kw_only=True,
+    omit_defaults=True,
+):
+    """What the buyer typed in the shop's own form."""
+
+    name: str = ""
+    email: str = ""
+    phone: str = ""
+    line1: str = ""
+    line2: str = ""
+    city: str = ""
+    region: str = ""
+    postcode: str = ""
+
+
+class KeptCountries(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    countries: list[str]
+
+
 class CheckoutAsk(
-    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+    msgspec.Struct,
+    frozen=True,
+    forbid_unknown_fields=True,
+    kw_only=True,
+    omit_defaults=True,
 ):
     """What the extension sends us."""
 
@@ -1216,6 +1247,7 @@ class CheckoutAsk(
     lines: list[CartLine]
     country: str
     cart_url: str
+    details: TypedDetails | None = None
 
 
 class CheckoutAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -1249,6 +1281,8 @@ class _Cart:
     request: str | None
     asked: str | None
     checkout: str | None
+    checkout_address: str | None
+    checkout_lines: str | None
 
 
 @dataclass(frozen=True)
@@ -1273,7 +1307,8 @@ async def handle_extension_key(
             return error_response(404, "unknown_shop")
         await conn.execute(
             """
-            UPDATE shop_fake_shop SET extension_key = %(key)s
+            UPDATE shop_fake_shop
+            SET extension_key = %(key)s, countries = '[]', countries_ask_at = NULL
             WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
             """,
             {"key": asked.key, "flavour": at.flavour, "app": at.app, "shop": at.shop},
@@ -1300,7 +1335,9 @@ async def _lock_cart(conn: FakeConnection, at: _At, token: str) -> _Cart | None:
     return await fetch_one(
         conn,
         """
-        SELECT id AS token, lines, request, asked, checkout FROM shop_fake_cart
+        SELECT id AS token, lines, request, asked, checkout, checkout_address,
+               checkout_lines
+        FROM shop_fake_cart
         WHERE id = %(id)s AND flavour = %(flavour)s AND app = %(app)s
           AND shop = %(shop)s
         FOR UPDATE
@@ -1491,11 +1528,13 @@ async def handle_cart(
                 standing = msgspec.json.decode(answer.content, type=StandingAnswer)
                 if standing.state == "paid":
                     lines, said = [], "Thank you: your order is paid."
-                if standing.state != "open":
+                if standing.state in ("paid", "over"):
                     async with transaction(conn):
                         await conn.execute(
                             """
-                            UPDATE shop_fake_cart SET lines = %(lines)s, checkout = NULL
+                            UPDATE shop_fake_cart
+                            SET lines = %(lines)s, checkout = NULL,
+                                checkout_address = NULL, checkout_lines = NULL
                             WHERE id = %(id)s AND checkout = %(checkout)s
                             """,
                             {
@@ -1505,6 +1544,33 @@ async def handle_cart(
                             },
                         )
     return _cart_page(cart_path, lines, 200, said, None)
+
+
+async def _stands(
+    extension: _Extension, checkout: str, outgoing: httpx2.AsyncClient
+) -> str | None:
+    """`over` for one we do not know; None: we did not say."""
+    path = f"/extension/v1/checkouts/{checkout}"
+    answer = await _ask_us(extension, "GET", path, b"", outgoing)
+    if answer is None:
+        return None
+    if answer.status_code == 404:
+        return "over"
+    if answer.status_code != 200:
+        return None
+    return msgspec.json.decode(answer.content, type=StandingAnswer).state
+
+
+def _asks_the_same(asked: str | None, wanted: CheckoutAsk) -> bool:
+    """A press that brings no details means those that were sent without an answer."""
+    if asked is None:
+        return False
+    before = msgspec.json.decode(asked, type=CheckoutAsk)
+    return wanted == msgspec.structs.replace(
+        before,
+        request=wanted.request,
+        details=None if wanted.details is None else before.details,
+    )
 
 
 async def handle_buy_abroad(
@@ -1518,32 +1584,63 @@ async def handle_buy_abroad(
         return error_response(404, "unknown_flavour")
     async with request.form() as sent:
         country = _field(sent, "country").strip().upper()
+        typed = TypedDetails(
+            name=_field(sent, "name"),
+            email=_field(sent, "email"),
+            phone=_field(sent, "phone"),
+            line1=_field(sent, "line1"),
+            line2=_field(sent, "line2"),
+            city=_field(sent, "city"),
+            region=_field(sent, "region"),
+            postcode=_field(sent, "postcode"),
+        )
+    details = None if typed == TypedDetails() else typed
     cart_path = request.url.path.removesuffix("/abroad")
+    cart_url = str(request.url).removesuffix("/abroad")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             cart = await _lock_cart(conn, at, request.path_params["cart"])
             if cart is None:
                 return error_response(404, "unknown_cart")
             extension = await _extension(conn, at)
-            lines = msgspec.json.decode(cart.lines, type=list[CartLine])
-            asks = CheckoutAsk(
-                request=cart.request or "",
-                lines=lines,
-                country=country,
-                cart_url=str(request.url).removesuffix("/abroad"),
-            )
-            asked = msgspec.json.encode(asks).decode()
-            if asked != cart.asked:  # another request than the one without an answer
-                asks = msgspec.structs.replace(
-                    asks, request=await new_id(conn, "request_")
-                )
+        lines = msgspec.json.decode(cart.lines, type=list[CartLine])
+        if cart.checkout is not None and cart.checkout_address is not None:
+            match await _stands(extension, cart.checkout, outgoing):
+                case "paying":
+                    return RedirectResponse(cart.checkout_address, status_code=303)
+                case "paid":  # the cart asks again, and is empty then
+                    return RedirectResponse(cart_url, status_code=303)
+                case "open":
+                    if details is None and cart.checkout_lines == cart.lines:
+                        there = (
+                            f"{cart.checkout_address}?{urlencode({'country': country})}"
+                        )
+                        return RedirectResponse(there, status_code=303)
+                case "over":
+                    pass
+                case _:
+                    return _cart_page(cart_path, lines, 503, NO_ANSWER, None)
+        asks = CheckoutAsk(
+            request="",
+            lines=lines,
+            country=country,
+            cart_url=cart_url,
+            details=details,
+        )
+        async with transaction(conn):
+            cart = await _lock_cart(conn, at, cart.token)
+            assert cart is not None, "no cart is ever deleted"
+            asked = cart.asked
+            if asked is None or not _asks_the_same(asked, asks):
+                request_id = await new_id(conn, "request_")
+                asks = msgspec.structs.replace(asks, request=request_id)
                 asked = msgspec.json.encode(asks).decode()
                 await conn.execute(
                     """
                     UPDATE shop_fake_cart SET request = %(request)s, asked = %(asked)s
                     WHERE id = %(id)s
                     """,
-                    {"request": asks.request, "asked": asked, "id": cart.token},
+                    {"request": request_id, "asked": asked, "id": cart.token},
                 )
         path = "/extension/v1/checkouts"
         answer = await _ask_us(extension, "POST", path, asked.encode(), outgoing)
@@ -1554,21 +1651,89 @@ async def handle_buy_abroad(
             made = msgspec.json.decode(answer.content, type=CheckoutAnswer)
         async with transaction(conn):
             await conn.execute(
-                """
-                UPDATE shop_fake_cart
-                SET asked = NULL, checkout = coalesce(%(checkout)s, checkout)
-                WHERE id = %(id)s AND asked = %(asked)s
-                """,
-                {
-                    "checkout": None if made is None else made.checkout,
-                    "id": cart.token,
-                    "asked": asked,
-                },
+                "UPDATE shop_fake_cart SET asked = NULL"
+                " WHERE id = %(id)s AND asked = %(asked)s",
+                {"id": cart.token, "asked": asked},
             )
+            if made is not None:
+                await conn.execute(
+                    """
+                    UPDATE shop_fake_cart
+                    SET checkout = %(checkout)s, checkout_address = %(address)s,
+                        checkout_lines = %(lines)s
+                    WHERE id = %(id)s
+                    """,
+                    {
+                        "checkout": made.checkout,
+                        "address": made.address,
+                        "lines": msgspec.json.encode(lines).decode(),
+                        "id": cart.token,
+                    },
+                )
     if made is not None:
         return RedirectResponse(made.address, status_code=303)
     refused = msgspec.json.decode(answer.content, type=RefusalAnswer)
     return _cart_page(cart_path, lines, 409, "", refused)
+
+
+@dataclass(frozen=True)
+class _CountriesRow:
+    countries: str
+    countries_ask_at: datetime | None
+
+
+async def handle_countries(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    outgoing: httpx2.AsyncClient,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return error_response(404, "unknown_flavour")
+    now = clock()
+    where = {"flavour": at.flavour, "app": at.app, "shop": at.shop}
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            kept = await fetch_one(
+                conn,
+                """
+                SELECT countries, countries_ask_at FROM shop_fake_shop
+                WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+                """,
+                where,
+                _CountriesRow,
+            )
+            extension = await _extension(conn, at)
+        if kept is None:
+            return error_response(404, "unknown_shop")
+        countries = msgspec.json.decode(kept.countries, type=list[str])
+        if kept.countries_ask_at is None or now >= kept.countries_ask_at:
+            path = "/extension/v1/countries"
+            answer = await _ask_us(extension, "GET", path, b"", outgoing)
+            again = timedelta(minutes=5)
+            if answer is not None and answer.status_code == 200:
+                heard = msgspec.json.decode(answer.content, type=KeptCountries)
+                countries, again = heard.countries, timedelta(hours=1)
+            elif answer is not None and answer.status_code == 401:
+                countries = []
+            async with transaction(conn):
+                await conn.execute(
+                    """
+                    UPDATE shop_fake_shop
+                    SET countries = %(countries)s, countries_ask_at = %(again)s
+                    WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+                      AND countries_ask_at IS NOT DISTINCT FROM %(seen)s
+                    """,
+                    {
+                        **where,
+                        "countries": msgspec.json.encode(countries).decode(),
+                        "again": now + again,
+                        "seen": kept.countries_ask_at,
+                    },
+                )
+    return json_answer(KeptCountries(countries))
 
 
 @dataclass(frozen=True)
@@ -2442,6 +2607,11 @@ def make_app(
     async def buy_abroad(request: Request) -> Response:
         return await handle_buy_abroad(request, database_url, open_connection, outgoing)
 
+    async def countries(request: Request) -> Response:
+        return await handle_countries(
+            request, database_url, open_connection, clock, outgoing
+        )
+
     async def create_order(request: Request) -> Response:
         return await handle_create_order(
             request, database_url, open_connection, outgoing, hang
@@ -2502,6 +2672,7 @@ def make_app(
             Route(f"{at}/cart", fill_cart, methods=["POST"]),
             Route(f"{at}/carts/{{cart}}", cart, methods=["GET"]),
             Route(f"{at}/carts/{{cart}}/abroad", buy_abroad, methods=["POST"]),
+            Route(f"{at}/countries", countries, methods=["GET"]),
             Route(f"{at}/orders", create_order, methods=["POST"]),
             Route(f"{at}/orders", find_orders, methods=["GET"]),
             Route(f"{at}/orders/{{order}}/cancel", cancel_order, methods=["POST"]),

@@ -21,6 +21,7 @@ from tests.shops.support import SHOP, Shops, at_the_platform
 
 
 CHECKOUTS = "/extension/v1/checkouts"
+COUNTRIES = "/extension/v1/countries"
 PHP_BRIDGE = (
     Path(__file__).resolve().parents[2] / "extensions" / "php" / "tests" / "bridge.php"
 )
@@ -40,8 +41,10 @@ class DrivenExtension:
 
     put_in_key: Callable[[str], Awaitable[None]]
     fill_cart: Callable[[Mapping[ShopVariantId, int]], Awaitable[str]]
-    buy_abroad: Callable[[str, CountryCode], Awaitable[Pressed]]
+    # With what the buyer typed in the shop's own form, by our names for the fields.
+    buy_abroad: Callable[[str, CountryCode, Mapping[str, str]], Awaitable[Pressed]]
     look_at_cart: Callable[[str], Awaitable[str]]
+    countries: Callable[[], Awaitable[list[str]]]  # where it would lead a buyer to us
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,14 +75,27 @@ async def _fill_cart(shops: Shops, quantities: Mapping[ShopVariantId, int]) -> s
     return f"{shops.app.base_url}/{SHOP}/{answer.headers['location']}"
 
 
-async def _buy_abroad(shops: Shops, cart: str, country: CountryCode) -> Pressed:
+async def _buy_abroad(
+    shops: Shops, cart: str, country: CountryCode, details: Mapping[str, str]
+) -> Pressed:
     answer = await shops.wired.control.post(
-        f"{cart}/abroad", data={"country": str(country)}
+        f"{cart}/abroad", data={"country": str(country), **details}
     )
     if answer.status_code == 303:
         return Pressed(answer.headers["location"], "")
     assert answer.status_code in (409, 503), answer.text
     return Pressed(None, answer.text)
+
+
+class _Countries(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    countries: list[str]
+
+
+async def _countries(shops: Shops) -> list[str]:
+    url = f"{shops.app.base_url}/{SHOP}/countries"
+    answer = await shops.wired.control.get(url)
+    assert answer.status_code == 200, answer.text
+    return msgspec.json.decode(answer.content, type=_Countries).countries
 
 
 async def _look_at_cart(shops: Shops, cart: str) -> str:
@@ -96,8 +112,13 @@ async def _open_fake(shops: Shops) -> AsyncGenerator[DrivenExtension]:
     async def fill_cart(quantities: Mapping[ShopVariantId, int]) -> str:
         return await _fill_cart(shops, quantities)
 
-    async def buy_abroad(cart: str, country: CountryCode) -> Pressed:
-        return await _buy_abroad(shops, cart, country)
+    async def buy_abroad(
+        cart: str, country: CountryCode, details: Mapping[str, str]
+    ) -> Pressed:
+        return await _buy_abroad(shops, cart, country, details)
+
+    async def countries() -> list[str]:
+        return await _countries(shops)
 
     async def look_at_cart(cart: str) -> str:
         return await _look_at_cart(shops, cart)
@@ -107,6 +128,7 @@ async def _open_fake(shops: Shops) -> AsyncGenerator[DrivenExtension]:
         fill_cart=fill_cart,
         buy_abroad=buy_abroad,
         look_at_cart=look_at_cart,
+        countries=countries,
     )
 
 
@@ -131,10 +153,18 @@ class _FillCartCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     lines: list[_BridgeLine]
 
 
-class _BuyAbroadCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+class _BuyAbroadCmd(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     op: str
     cart: str
     country: CountryCode
+    details: dict[str, str]
+
+
+class _CountriesCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    op: str
+    now: int
 
 
 class _LookAtCartCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -219,12 +249,21 @@ def php_extension(name: str, cart_base: str) -> Extension:
                 )
                 return str(done["cart"])
 
-            async def buy_abroad(cart: str, country: CountryCode) -> Pressed:
+            async def buy_abroad(
+                cart: str, country: CountryCode, details: Mapping[str, str]
+            ) -> Pressed:
                 done = json_utils.object_or_empty(
                     await _php_rpc(
                         process,
                         shops,
-                        msgspec.json.encode(_BuyAbroadCmd("buy_abroad", cart, country)),
+                        msgspec.json.encode(
+                            _BuyAbroadCmd(
+                                op="buy_abroad",
+                                cart=cart,
+                                country=country,
+                                details=dict(details),
+                            )
+                        ),
                     )
                 )
                 leads = done.get("leads_to")
@@ -242,11 +281,25 @@ def php_extension(name: str, cart_base: str) -> Extension:
                 )
                 return str(done.get("text", ""))
 
+            async def countries() -> list[str]:
+                now = int(shops.clock[0].timestamp())
+                done = json_utils.object_or_empty(
+                    await _php_rpc(
+                        process,
+                        shops,
+                        msgspec.json.encode(_CountriesCmd("countries", now)),
+                    )
+                )
+                return [
+                    str(each) for each in json_utils.list_or_empty(done["countries"])
+                ]
+
             yield DrivenExtension(
                 put_in_key=put_in_key,
                 fill_cart=fill_cart,
                 buy_abroad=buy_abroad,
                 look_at_cart=look_at_cart,
+                countries=countries,
             )
         finally:
             if process.stdin is not None:
@@ -285,6 +338,14 @@ async def ask(
         f"http://mor{CHECKOUTS}",
         content=raw,
         headers={SHOP_HEADER: shop, SIGNATURE_HEADER: signed},
+    )
+
+
+async def ask_countries(shops: Shops, key: str) -> httpx2.Response:
+    shop, _, secret = key.partition(".")
+    signed = signature(secret, "GET", COUNTRIES, b"")
+    return await shops.wired.control.get(
+        f"http://mor{COUNTRIES}", headers={SHOP_HEADER: shop, SIGNATURE_HEADER: signed}
     )
 
 

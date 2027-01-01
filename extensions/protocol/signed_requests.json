@@ -22,5 +22,21 @@
     "body": "",
     "shop": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
     "signature": "5c3966850026ed7643fee3b0e3d020b63f1d84773ec3de6897a7c9e9582b6201"
+  },
+  {
+    "key": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c.made-up-secret-for-the-examples-0123456789A",
+    "method": "GET",
+    "path": "/extension/v1/countries",
+    "body": "",
+    "shop": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
+    "signature": "76bff8f45f79868303425b15dd9034b7d6853f7b2e7f560a6dbb008fcd4eecce"
+  },
+  {
+    "key": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c.made-up-secret-for-the-examples-0123456789A",
+    "method": "POST",
+    "path": "/extension/v1/checkouts",
+    "body": "{\"request\":\"example-0003\",\"lines\":[{\"variant\":\"p-1-0\",\"quantity\":1}],\"country\":\"TH\",\"cart_url\":\"https://linen.example/cart\",\"thank_you_url\":\"https://linen.example/thank-you\",\"details\":{\"name\":\"Made-up Buyer\",\"email\":\"buyer@example.com\",\"phone\":\"+66 81 234 5678\",\"line1\":\"1 ถนนตัวอย่าง\",\"city\":\"Bangkok\",\"postcode\":\"10110\"}}",
+    "shop": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
+    "signature": "d09fa7637b5075adb5dc0f4868c78227743c0cb341807e789ea7e3f220ea82fc"
   }
 ]

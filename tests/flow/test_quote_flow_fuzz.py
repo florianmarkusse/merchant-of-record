@@ -522,6 +522,7 @@ class QuoteFlow(RuleBasedStateMachine):
                         storefront_id=None,
                         connection_id=None,
                         country=None,
+                        framed_by=None,
                     ),
                     ACTOR,
                     T0,

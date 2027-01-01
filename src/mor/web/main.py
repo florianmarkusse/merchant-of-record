@@ -301,6 +301,11 @@ def make_app(
             request, "remove", settings, open_connection, clock(), make_rng()
         )
 
+    async def extension_countries(request: Request) -> Response:
+        return await extension.get_countries(
+            request, settings, open_connection, clock()
+        )
+
     async def extension_checkout(request: Request) -> Response:
         return await extension.post_checkout(
             request, settings, open_connection, clock(), make_rng()
@@ -1485,6 +1490,7 @@ def make_app(
         _get("/v1/merchant/returns", api_get_returns),
         _post("/v1/merchant/returns", api_post_returns),
         # Our extension in a merchant's own shop.
+        _get("/extension/v1/countries", extension_countries),
         _post("/extension/v1/checkouts", extension_checkout),
         _get("/extension/v1/checkouts/{session_id}", extension_standing),
         *buyer_pages,

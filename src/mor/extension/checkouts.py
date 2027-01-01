@@ -10,6 +10,8 @@ from typing import Literal
 
 from postgresql_kit.rows import fetch_all, has_row, one_row
 
+from mor.checkout.countries import sold_into
+from mor.checkout.details import Details, store_details
 from mor.checkout.flow import shown_as_over
 from mor.checkout.records import CheckoutSession, SessionState
 from mor.checkout.sessions import find_session
@@ -24,6 +26,7 @@ from mor.ids import (
     VariantId,
     new_uuid7,
 )
+from mor.markets.store import market_in_force
 from mor.merchants.store import read_merchant, share_merchant
 from mor.storefront.records import MOST_LINES, MOST_OF_ONE, CartItem
 from mor.storefront.selling import (
@@ -57,6 +60,9 @@ class ShopRequest:
     lines: tuple[ShopLine, ...]
     country: CountryCode
     cart_url: str
+    frame_origin: str  # of the cart's page
+    thank_you_url: str | None  # None: a buyer who paid lands on our page
+    details: Details | None  # what the buyer had typed in the shop's form
 
 
 @dataclass(frozen=True)
@@ -208,12 +214,16 @@ async def start_in_shop(
             cart_url=request.cart_url,
             storefront_id=None,
             connection_id=shop.id,
+            thank_you_url=request.thank_you_url,
+            framed_by=request.frame_origin,
         ),
         now,
         rng,
     )
     match sold:
         case CheckoutSession(id=session_id):
+            if request.details is not None:
+                await store_details(conn, session_id, request.details, now)
             await conn.execute(
                 """
                 UPDATE shop_checkout SET session_id = %(session)s
@@ -244,7 +254,20 @@ def _as_the_shop_names_them(
     return ShopLinesRefused(tuple(refused))
 
 
-type CheckoutStanding = Literal["open", "paid", "over"]
+async def countries_covered(
+    conn: Connection, shop: SellingShop, environment: Environment, now: datetime
+) -> tuple[CountryCode, ...]:
+    """Where we sell at all, for the shop to know when our checkout takes the place of
+    its own; none while it may not sell. Whether a cart may go there is answered as its
+    checkout starts."""
+    seller = await read_merchant(conn, shop.merchant_id)
+    if selling_blocker(seller, environment) is not None:
+        return ()
+    market = await market_in_force(conn)
+    return () if market is None else sold_into(market, now.date())
+
+
+type CheckoutStanding = Literal["open", "paying", "paid", "over"]
 
 
 async def checkout_standing(
@@ -253,10 +276,13 @@ async def checkout_standing(
     session_id: CheckoutSessionId,
     now: datetime,
 ) -> CheckoutStanding | None:
-    """For the shop to empty the cart of a buyer who paid. None: not the shop's."""
+    """For the shop to empty the cart of a buyer who paid, and to lead one who comes
+    again to the checkout it has. None: not the shop's."""
     session = await find_session(conn, session_id)
     if session is None or session.connection_id != shop.id:
         return None
     if session.state == SessionState.COMPLETED:
         return "paid"
+    if session.state == SessionState.PAYING:
+        return "paying"
     return "over" if shown_as_over(session, now) else "open"

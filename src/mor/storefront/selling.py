@@ -219,6 +219,8 @@ class Wanted:
     cart_url: str  # where a buyer who turns back, or whose checkout is over, goes
     storefront_id: StorefrontId | None
     connection_id: ShopConnectionId | None
+    thank_you_url: str | None  # a shop's own page for who paid; None: ours
+    framed_by: str | None  # the origin of the page that may frame it
 
 
 async def sell(
@@ -242,6 +244,9 @@ async def sell(
     box = box_for(catalog.facts.boxes, goods.goods_g)
     if box is None:
         return TooHeavy(goods.goods_g)
+    return_url, after_payment = wanted.cart_url, AfterPayment.OUR_PAGE
+    if wanted.thank_you_url is not None:
+        return_url, after_payment = wanted.thank_you_url, AfterPayment.MERCHANT_PAGE
     return await create_session(
         conn,
         seller.id,
@@ -249,12 +254,13 @@ async def sell(
             lines=goods.lines,
             parcel=packed(box, goods.goods_g),
             merchant_reference=None,
-            return_url=wanted.cart_url,
+            return_url=return_url,
             cancel_url=wanted.cart_url,
-            after_payment=AfterPayment.OUR_PAGE,
+            after_payment=after_payment,
             storefront_id=wanted.storefront_id,
             connection_id=wanted.connection_id,
             country=wanted.country,
+            framed_by=wanted.framed_by,
         ),
         BUYER,
         now,
@@ -288,6 +294,8 @@ async def start_checkout(
             cart_url=cart_url,
             storefront_id=storefront.id,
             connection_id=None,
+            thank_you_url=None,
+            framed_by=None,
         ),
         now,
         rng,

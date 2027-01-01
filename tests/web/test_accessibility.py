@@ -32,6 +32,7 @@ CSS = REPO / "static" / "css"
 # What the route table answers with something other than a page.
 NOT_PAGES = frozenset(
     {
+        "/extension/v1/countries",
         "/extension/v1/checkouts/{session_id}",
         "/v1/checkout_sessions/{session_id}",
         "/v1/orders/{order_id}",

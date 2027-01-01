@@ -117,6 +117,28 @@ check($second->redirectTo === 'https://mor.example/c/cs_1', 'retry succeeds');
 check($seenIds[0] === $seenIds[1], 'retry reuses same request id');
 check($state->checkoutId === 'cs_1' && $state->pendingPayload === null, 'state stores checkout and clears pending');
 
+check($state->checkoutAddress === 'https://mor.example/c/cs_1' && $state->checkoutLines === $lines, 'state keeps the address and the lines');
+check(SessionState::fromArray($state->toArray()) == $state, 'state survives the platform session');
+check(SessionState::fromArray('nonsense') == new SessionState(), 'a session without a state gives an empty one');
+
+// 5. A second press, and the thank-you page
+$says = static fn (string $standing): callable =>
+    static fn (string $method, string $url, array $headers, string $body): HttpResponse =>
+        new HttpResponse(200, json_encode(['state' => $standing], JSON_THROW_ON_ERROR));
+$press = static fn (callable $send, array $details = []): ?string => CheckoutClient::buyAbroad(
+    $key, 'https://mor.example', $lines, 'th', 'https://shop/cart', $state, $send, $save, $nextId, 'https://shop/thanks', $details,
+)->redirectTo;
+check($press($says('open')) === 'https://mor.example/c/cs_1?country=TH', 'an open checkout is shown again');
+check($press($says('paying'), ['name' => 'A']) === 'https://mor.example/c/cs_1', 'a paying one is, whatever was typed');
+check($press($says('paid')) === 'https://shop/thanks', 'a paid one leads to the thank-you page');
+check($press($says('something new')) === null, 'an unknown standing makes no new checkout');
+
+$refuse = static fn (string $method, string $url, array $headers, string $body): HttpResponse => $method === 'GET'
+    ? new HttpResponse(404, '{}')
+    : new HttpResponse(422, '{"error":"too_heavy","message":"Too much.","lines":[]}');
+check($press($refuse, ['name' => 'Made-up Buyer']) === null, 'a refusal leads nowhere');
+check(!str_contains(json_encode($state->toArray(), JSON_THROW_ON_ERROR), 'Made-up'), 'nothing typed is kept after a refusal');
+
 if ($failures > 0) {
     fwrite(STDERR, "{$failures} failure(s) in PHP protocol tests\n");
     exit(1);

@@ -259,6 +259,7 @@ async def _new_session(setup: Setup, hs_code: HsCode) -> Setup:
                 storefront_id=None,
                 connection_id=None,
                 country=None,
+                framed_by=None,
             ),
             ACTOR,
             now,

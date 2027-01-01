@@ -8,6 +8,7 @@ The address is personal data: it is never logged.
 """
 
 import random
+import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -21,8 +22,9 @@ from sync_kit.wire import Reload, Update, encode, morph
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.quantities import SoldOut, supplies_of, to_take
-from mor.checkout.addresses import COUNTRY, AddressErrors, parse_address
+from mor.checkout.addresses import Address, AddressErrors, parse_address
 from mor.checkout.countries import countries_named, open_for
+from mor.checkout.details import Fitted, details_values, find_details, fitted
 from mor.checkout.flow import (
     Decided,
     NoSession,
@@ -109,6 +111,34 @@ def countries_for(
     return open_for(market, categories, now.date())
 
 
+_COUNTRY = re.compile(r"[A-Z]{2}")
+
+
+def _country_asked(request: Request) -> CountryCode | None:
+    """The one the buyer picked in its shop's page, which shows this one in a frame."""
+    given = request.query_params.get("country", "").upper()
+    return CountryCode(given) if _COUNTRY.fullmatch(given) else None
+
+
+async def _form(
+    conn: Connection,
+    session: CheckoutSession,
+    address: Address | None,
+    asked: CountryCode | None,
+    countries: frozenset[CountryCode],
+) -> Fitted:
+    """The address form as far as it is filled in: with the newest address, else with
+    what the buyer typed in the shop."""
+    if address is not None:
+        return fitted(address_values(address), asked or address.country, countries)
+    country = asked or session.country
+    if country is None:
+        return Fitted({}, {})
+    details = await find_details(conn, session.id)
+    values = {} if details is None else details_values(details)
+    return fitted(values, country, countries)
+
+
 async def _view(
     conn: Connection,
     settings: Settings,
@@ -116,14 +146,21 @@ async def _view(
     market: MarketSet,
     now: datetime,
     option_key: str,
+    asked: CountryCode | None = None,
     values: dict[str, str] | None = None,
     errors: AddressErrors | None = None,
     notice: str | None = None,
 ) -> BuyerView:
     seller = await read_merchant(conn, session.merchant_id)
+    countries = countries_for(market, session, now)
+    given: Address | None = None
+    if session.address_id is not None:
+        given = await read_address(conn, session.address_id)
     quote: MadeQuote | None = None
     refused: RefusedQuote | None = None
-    if session.quote_id is not None:
+    # A price, or none, for another country than the one picked since says nothing.
+    moved = asked is not None and given is not None and given.country != asked
+    if session.quote_id is not None and not moved:
         stored = await read_quote(conn, session.quote_id)
         if isinstance(stored, MadeQuote):
             quote = stored
@@ -136,12 +173,8 @@ async def _view(
         if routed is not None:
             methods = routed.account.methods
     if values is None:
-        values = {}
-        if session.address_id is not None:
-            address = await read_address(conn, session.address_id)
-            values = address_values(address)
-        elif session.country is not None:
-            values = {COUNTRY: str(session.country)}
+        form = await _form(conn, session, given, asked, countries)
+        values, errors = form.values, form.left_out
     still_sold = await may_be_paid(conn, session)
     # Only to show it: the pay step asks it under its locks.
     wanted = wanted_of(session.lines)
@@ -161,7 +194,7 @@ async def _view(
         session=session,
         public_id=session_public_id(session.id),
         merchant_name=seller.display_name,
-        countries=countries_named(market, countries_for(market, session, now)),
+        countries=countries_named(market, countries),
         values=values,
         errors=errors or {},
         notice=notice,
@@ -206,6 +239,7 @@ async def buyer_page(
             market,
             now,
             request.query_params.get("option", ""),
+            _country_asked(request),
         )
     return HTMLResponse(render_buyer_page(view).markup)
 
@@ -271,7 +305,7 @@ async def post_address(
             parsed = parse_address(values, countries_for(market, session, now))
             if isinstance(parsed, dict):
                 view = await _view(
-                    conn, settings, session, market, now, "", values, parsed
+                    conn, settings, session, market, now, "", None, values, parsed
                 )
                 return HTMLResponse(render_buyer_page(view).markup, status_code=400)
             # A refusal comes before its first write.
@@ -285,7 +319,16 @@ async def post_address(
                 return RedirectResponse(session.cancel_url, status_code=303)
             case TooManyAddresses():
                 view = await _view(
-                    conn, settings, session, market, now, "", values, None, TOO_MANY
+                    conn,
+                    settings,
+                    session,
+                    market,
+                    now,
+                    "",
+                    None,
+                    values,
+                    None,
+                    TOO_MANY,
                 )
                 return HTMLResponse(render_buyer_page(view).markup, status_code=429)
             case Decided() | Waiting():

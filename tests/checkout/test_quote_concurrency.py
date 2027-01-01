@@ -132,6 +132,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                         storefront_id=None,
                         connection_id=None,
                         country=None,
+                        framed_by=None,
                     ),
                     ACTOR,
                     NOW,

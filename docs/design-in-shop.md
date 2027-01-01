@@ -2,8 +2,9 @@
 
 Status: built (order copies, merchant's own address, extension protocol, WooCommerce and
 Magento PHP extensions, and BigCommerce Orders V2 REST order copies; revised with the
-owner's answers of 30-Dec-2026). Designed and not built: one checkout button and our
-checkout inside the shop's page (§2, `plan-one-checkout.md`). It adds to `design-storefront.md` (S).
+owner's answers of 30-Dec-2026). Of one checkout button and our
+checkout inside the shop's page (§2, `plan-one-checkout.md`) the requests are built. It adds to
+`design-storefront.md` (S).
 
 Decided with the owner: Haravan comes last; paid orders are written back to the shop, and
 stay on our platform too; the storefront we host stays; what varies is a small adapter on
@@ -43,9 +44,11 @@ its terms forbid.
 
 ## 2. One way into a checkout
 
-Built today: a "Buy from abroad" form beside the shop's checkout button, the two requests on
-checkouts, and our full page. The rest of this section is the design `plan-one-checkout.md`
-builds.
+Built today: a "Buy from abroad" form beside the shop's checkout button, the three requests
+(The protocol, below) with the client in `extensions/php/`, and our full page, which fills in
+what the buyer typed in the shop. The rest of this section is the design
+`plan-one-checkout.md` builds: no extension asks for the countries, or sends details or a
+thank-you page, until it has the pages for them.
 
 The storefront's cart, the API and the extension end in the same function that makes a
 session (`create_session`), and the storefront and the extension, which sell from our
@@ -125,9 +128,14 @@ checkouts.
 | `GET /extension/v1/checkouts/{id}` | `open`, `paying`, `paid` or `over` |
 
 `details` is an object of `name`, `email`, `phone`, `line1`, `line2`, `city`, `region` and
-`postcode`, each optional text of at most 200 characters. They are never a reason to refuse: a
-value that does not fit the country is left out, and its field is marked for the buyer. What an
-unreadable or refused request held is not logged, as no body is.
+`postcode`, each optional text. They are never a reason to refuse: they are kept as they came
+(`checkout_details`), and our form leaves out a value that does not fit the country it is shown
+for, or is over 200 characters, and marks its field. We can only tell by the form of a value
+whether it fits: a postcode of five digits passes in Malaysia and Thailand alike, and we have no
+list of provinces. What an unreadable or refused request held is not logged, as no body is.
+
+The thank-you page's address may be left out until every shop's extension has such a page. A
+buyer who paid then lands on our order page.
 
 An extension has to:
 
@@ -137,9 +145,10 @@ An extension has to:
   The hour only decides how fresh a list is: a country closed since is refused when a checkout
   starts;
 - **give each new checkout an id of its own**, and send the same id and the same body again
-  when no answer came. We keep each id for good (`shop_checkout`) and answer a repeat with the
-  same checkout. The same id with another body is refused. A refusal is not kept, so its id is
-  free;
+  when no answer came, also from a page loaded again, which brings no details: those in the
+  body would be lost otherwise. We keep each id for good (`shop_checkout`) and answer a repeat
+  with the same checkout. The same id with another body is refused. A refusal is not kept, so
+  its id is free;
 - **keep the body only until it is answered**, as it may hold details, and after that the
   checkout's id and address and the lines it was for;
 - **show our sentence as it is** when we refuse, the cart's and each line's, and leave the
@@ -153,7 +162,8 @@ An extension holds no rule of ours: no tax, fee, stock or country logic. If one 
 `if` about a price, it belongs in our answer.
 
 **A second press**, or the checkout page loaded again. The shop first asks how the last
-checkout stands:
+checkout stands. Without an answer it makes no new one, as the buyer may be paying, and says
+"try again":
 
 | It is | Then |
 |---|---|
@@ -184,7 +194,7 @@ name and the payment are ours, and themes and plugins change those fields from s
   so a browser that blocks them in frames changes nothing.
 - **The country comes from the shop's page**, as `?country=` in the frame's address, and is not
   a field in the frame. A code is no personal data. A country this cart may not go to gets
-  our sentence there.
+  our sentence there, and a price for another country is no longer shown.
 
 **The messages** between the two pages, by `postMessage`, each `{"bordertabby": 1, "type": …}`:
 

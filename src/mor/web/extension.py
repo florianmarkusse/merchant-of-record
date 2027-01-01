@@ -2,16 +2,22 @@
 host alone. Server to server: each request names its shop in `BorderTabby-Shop` and is
 signed in `BorderTabby-Signature` (`mor.extension.signing`), so there is no cookie.
 
+    GET  /extension/v1/countries      200 {"countries"}: where we sell, sorted; none
+                                      while the shop may not sell
     POST /extension/v1/checkouts      {"request", "lines": [{"variant", "quantity"}],
-                                      "country", "cart_url"}: a buyer goes on to pay.
+                                      "country", "cart_url", "thank_you_url",
+                                      "details"}: a buyer goes on to pay.
+                                      `details` is what it typed in the shop's form,
+                                      never a reason to refuse.
                                       200 {"checkout", "address"}, the same for the same
                                       request sent again
-    GET  /extension/v1/checkouts/{id}  200 {"state"}: "open", "paid" or "over"
+    GET  /extension/v1/checkouts/{id}  200 {"state"}: "open", "paying", "paid"
+                                      or "over"
 
 Any other answer is {"error", "message", "lines"}: `error` from a closed set, `message`
 for the buyer, which the extension shows as it is, and with `lines_refused` the lines
 that stand in the way, each with its own message. A buyer is never told what its
-merchant has yet to do."""
+merchant has yet to do. No body is logged: it may hold a buyer's details."""
 
 import hashlib
 import random
@@ -24,6 +30,8 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mor.checkout.addresses import MAX_FIELD
+from mor.checkout.details import Details
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.extension.checkouts import (
@@ -36,12 +44,14 @@ from mor.extension.checkouts import (
     ShopRequest,
     TooMany,
     checkout_standing,
+    countries_covered,
     start_in_shop,
 )
+from mor.extension.framing import origin_of
 from mor.extension.keys import SellingShop, share_selling_shop
 from mor.extension.signing import SHOP_HEADER, SIGNATURE_HEADER, is_signed
 from mor.hosts.serving import checkout_address
-from mor.ids import ExtensionRequestId, PublicSessionId, ShopVariantId
+from mor.ids import CountryCode, ExtensionRequestId, PublicSessionId, ShopVariantId
 from mor.public_ids import parse_session_id, parse_shop_id, session_public_id
 from mor.storefront.records import MOST_LINES, MOST_OF_ONE
 from mor.storefront.selling import NotSelling, NotSoldThere, TooHeavy
@@ -53,11 +63,37 @@ class LineIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     quantity: Annotated[int, Meta(ge=1, le=1_000_000)]
 
 
-class CheckoutIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+class DetailsIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+    name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    line1: str | None = None
+    line2: str | None = None
+    city: str | None = None
+    region: str | None = None
+    postcode: str | None = None
+
+
+class CheckoutIn(
+    msgspec.Struct,
+    frozen=True,
+    forbid_unknown_fields=True,
+    kw_only=True,
+    # What is hashed of a request is what it said.
+    omit_defaults=True,
+):
     request: Annotated[ExtensionRequestId, Meta(pattern="^[A-Za-z0-9_-]{8,64}$")]
     lines: Annotated[list[LineIn], Meta(min_length=1, max_length=1000)]
     country: Country
     cart_url: Url
+    # Transitional: required once both our extensions have a thank-you page and every
+    # shop on prod runs them (docs/plan-one-checkout.md, steps 3a and 4).
+    thank_you_url: Url | None = None
+    details: DetailsIn | None = None
+
+
+class CountriesOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    countries: tuple[CountryCode, ...]
 
 
 class CheckoutOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -128,7 +164,28 @@ async def _signed_by(
     return shop
 
 
-def _request_of(sent: CheckoutIn) -> ShopRequest:
+def _typed(text: str | None) -> str | None:
+    """One letter more than fits stays of a longer one, so the form still marks it. NUL
+    is the one character PostgreSQL stores none of."""
+    if text is None:
+        return None
+    return " ".join(text.replace("\x00", "").split())[: MAX_FIELD + 1] or None
+
+
+def _details_of(sent: DetailsIn) -> Details:
+    return Details(
+        name=_typed(sent.name),
+        email=_typed(sent.email),
+        phone=_typed(sent.phone),
+        line1=_typed(sent.line1),
+        line2=_typed(sent.line2),
+        city=_typed(sent.city),
+        region=_typed(sent.region),
+        postcode=_typed(sent.postcode),
+    )
+
+
+def _request_of(sent: CheckoutIn, frame_origin: str) -> ShopRequest:
     lines: list[ShopLine] = []
     for line in sent.lines:
         lines.append(ShopLine(line.variant, line.quantity))
@@ -138,6 +195,9 @@ def _request_of(sent: CheckoutIn) -> ShopRequest:
         lines=tuple(lines),
         country=sent.country,
         cart_url=sent.cart_url,
+        frame_origin=frame_origin,
+        thank_you_url=sent.thank_you_url,
+        details=None if sent.details is None else _details_of(sent.details),
     )
 
 
@@ -199,9 +259,11 @@ async def post_checkout(
             sent = msgspec.json.decode(body, type=CheckoutIn)
         except msgspec.DecodeError:
             return _faulty(400, "unreadable")
-        started = await start_in_shop(
-            conn, shop, _request_of(sent), settings.environment, now, rng
-        )
+        frame_origin = origin_of(sent.cart_url)
+        if frame_origin is None:
+            return _faulty(400, "unreadable")
+        asked = _request_of(sent, frame_origin)
+        started = await start_in_shop(conn, shop, asked, settings.environment, now, rng)
         match started:
             case Checkout(session_id=session_id):
                 public_id = session_public_id(session_id)
@@ -219,6 +281,20 @@ async def post_checkout(
                 return _refusal(started)
     answer = CheckoutOut(public_id, f"{origin}/c/{public_id}")
     return json_response(200, msgspec.json.encode(answer))
+
+
+async def get_countries(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        shop = await _signed_by(conn, request, await request.body(), settings)
+        if shop is None:
+            return _faulty(401, "not_signed")
+        covered = await countries_covered(conn, shop, settings.environment, now)
+    return json_response(200, msgspec.json.encode(CountriesOut(covered)))
 
 
 async def get_checkout(

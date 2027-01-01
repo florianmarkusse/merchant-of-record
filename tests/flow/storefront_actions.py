@@ -584,6 +584,9 @@ async def _check_out_in_shop(
         lines=tuple(ShopLine(row.platform_variant_id, row.quantity) for row in held),
         country=SG,
         cart_url=CART_URL,
+        frame_origin="https://linen.shop.example",
+        thank_you_url=None,
+        details=None,
     )
     async with transaction(conn) as tx:
         shop = await share_selling_shop(conn, KEYS, connection_id)
