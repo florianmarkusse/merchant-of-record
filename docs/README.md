@@ -47,10 +47,12 @@ lock, a deadlock, a webhook landing inside a worker's step.
 
 Then, in this order:
 
-1. **One checkout button** (`plan-one-checkout.md`): our checkout inside a WooCommerce or
+1. **Tools that make sessions shorter** (`plan-session-tools.md`): structural tests first,
+   side-by-side trials and screenshots of pages.
+2. **One checkout button** (`plan-one-checkout.md`): our checkout inside a WooCommerce or
    Magento shop's own page, chosen by delivery country, and hosted storefronts that open in
    the visitor's likely country.
-2. **The first real carrier module**, once the quotes decide which
+3. **The first real carrier module**, once the quotes decide which
    (`plan-logistics-next.md`).
 
 Slices of their own, placed when needed:
@@ -133,6 +135,7 @@ Slices of their own, placed when needed:
 
 **Active plans**:
 
+- `plan-session-tools.md`: tools that make sessions shorter.
 - `plan-one-checkout.md`: one checkout button, routed by delivery country.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 

@@ -12,7 +12,8 @@ platforms, open in the visitor's likely country instead of asking first.
 Agreed with the owner. The design is `design-in-shop.md` §2, and its three requests are built on
 our side, in the PHP client and in the fake shop; no shop's pages use the new parts yet. What a
 buyer typed is deleted 7 days after its checkout ended. Deploying is step 6.
-**Next: step 2**. Step 5 depends on no other step.
+**Next: step 2a**, after steps 1 to 3 of `plan-session-tools.md`. Step 5 depends on no other
+step.
 
 What runs today is the "Buy from abroad" form beside the shop's checkout button, which sends
 the buyer to our full page, and a storefront whose first page asks for the country.
@@ -133,7 +134,7 @@ Tier: heavy — deletes personal data, and adds a fact to a flow that moves mone
 
 Done.
 
-### 2. Our checkout inside a shop's page
+### 2a. Our checkout in a frame
 
 Tier: heavy — the payment page and its framing policy.
 
@@ -142,8 +143,7 @@ Tier: heavy — the payment page and its framing policy.
   does for a shop's admin; every other one keeps `'none'`. Checkout's pages use no cookies, so a
   browser that blocks them in frames does not matter.
 - `in_frame` or `full_window` per method of a provider account; the fake offers one of each.
-- The frame's height, filling in and handing back the details with the origin checked on both
-  sides, the confirmation, and our full page as the fallback.
+- Our full page as the fallback, without JavaScript or when the frame fails.
 - The fake's card form posts to the PSP's top-level page, which ends at `return_url`
   (`design-payments.md`, Card fields): from inside a frame that has to end on the shop's
   thank-you page, not on our page. Stripe's own stays on the page (`redirect: "if_required"`),
@@ -151,6 +151,16 @@ Tier: heavy — the payment page and its framing policy.
 - Browser tests in `tests_browser/` with the fake's three test cards, and one that another
   site cannot frame it. A page whose card form did not load still shows "Continue to
   payment", so a paid order alone does not prove the form.
+
+### 2b. What the frame and the shop's page tell each other
+
+Tier: heavy — personal data crosses between two sites.
+
+- The frame's height, filling in and handing back the details with the origin checked on both
+  sides, and the confirmation.
+- The fake shop's page is the other side, as the example the extensions follow.
+- Browser tests: details go both ways between the frame and that shop's page alone, a message
+  from another origin is ignored in both, and card details are in none.
 
 ### 3a. WooCommerce: classic cart and checkout
 

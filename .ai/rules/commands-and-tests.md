@@ -1,5 +1,13 @@
 # Commands and tests
 
+## Reading code
+
+Reading fills a session before its first edit. For a file over 20,000 characters, run
+`ast-grep outline <file>` or `rg -n` for the names first, then read the functions needed; read
+one whole only to change most of it. A plan step names the files and functions it touches.
+
+## Commands
+
 ```
 uv run python -m mor.db.migrate          # apply migrations/ to DATABASE_URL (default mor_dev)
 uv run python -m mor.dev_vendors.migrate  # apply migrations_fake/ (schema fake_vendor); refused in prod
