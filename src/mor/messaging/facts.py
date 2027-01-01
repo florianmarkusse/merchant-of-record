@@ -137,6 +137,7 @@ class MessageType(StrEnum):
     QUOTE_INPUTS_ARRIVED = "quote_inputs_arrived"
     CHECKOUT_SESSION_EXPIRY_DUE = "checkout_session_expiry_due"
     CHECKOUT_SESSION_EXPIRED = "checkout_session_expired"
+    CHECKOUT_DETAILS_ERASURE_DUE = "checkout_details_erasure_due"
     PAYMENT_ATTEMPT_CREATED = "payment_attempt_created"
     PAYMENT_ACTION_REQUIRED = "payment_action_required"
     PAYMENT_AUTHORISED = "payment_authorised"
@@ -483,6 +484,17 @@ class HostDoubtedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class CheckoutSessionExpiredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     message_type: ClassVar[MessageType] = MessageType.CHECKOUT_SESSION_EXPIRED
+    schema_version: ClassVar[int] = 1
+
+    checkout_session_id: CheckoutSessionId
+
+
+class CheckoutDetailsErasureDueV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """Delivered 7 days after the session ended: delete what its buyer told us."""
+
+    message_type: ClassVar[MessageType] = MessageType.CHECKOUT_DETAILS_ERASURE_DUE
     schema_version: ClassVar[int] = 1
 
     checkout_session_id: CheckoutSessionId
@@ -1748,6 +1760,7 @@ type Fact = (
     | QuoteInputsArrivedV1
     | CheckoutSessionExpiryDueV1
     | CheckoutSessionExpiredV1
+    | CheckoutDetailsErasureDueV1
     | PaymentAttemptCreatedV1
     | PaymentActionRequiredV1
     | PaymentAuthorisedV1
@@ -1897,6 +1910,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | QuoteInputsArrivedV1(checkout_session_id=session_id)
             | CheckoutSessionExpiryDueV1(checkout_session_id=session_id)
             | CheckoutSessionExpiredV1(checkout_session_id=session_id)
+            | CheckoutDetailsErasureDueV1(checkout_session_id=session_id)
             | CheckoutSessionCompletedV1(checkout_session_id=session_id)
         ):
             return Aggregate(AggregateType.CHECKOUT_SESSION, session_id)
@@ -2127,6 +2141,8 @@ def decode(
             decoded = decode_payload(payload, CheckoutSessionExpiryDueV1)
         case MessageType.CHECKOUT_SESSION_EXPIRED:
             decoded = decode_payload(payload, CheckoutSessionExpiredV1)
+        case MessageType.CHECKOUT_DETAILS_ERASURE_DUE:
+            decoded = decode_payload(payload, CheckoutDetailsErasureDueV1)
         case MessageType.PAYMENT_ATTEMPT_CREATED:
             decoded = decode_payload(payload, PaymentAttemptCreatedV1)
         case MessageType.PAYMENT_ACTION_REQUIRED:

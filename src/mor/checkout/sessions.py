@@ -6,7 +6,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import one_row, one_value
+from postgresql_kit.rows import fetch_one, one_value
 from psycopg.rows import class_row
 from sync_kit.postgresql import notify_topic
 
@@ -405,16 +405,40 @@ async def address_count(conn: Connection, session_id: CheckoutSessionId) -> int:
     )
 
 
-async def read_address(conn: Connection, address_id: CheckoutAddressId) -> Address:
-    return await one_row(
+async def find_address(
+    conn: Connection, address_id: CheckoutAddressId
+) -> Address | None:
+    """None: erased since its checkout ended (`mor.checkout.erasure`)."""
+    return await fetch_one(
         conn,
         """
         SELECT name, email, phone_dial_code, phone_number, line1, line2, city,
                region, postcode, country
-        FROM checkout_address WHERE id = %(address_id)s
+        FROM checkout_address WHERE id = %(address_id)s AND erased_at IS NULL
         """,
         {"address_id": address_id},
         Address,
+    )
+
+
+async def read_address(conn: Connection, address_id: CheckoutAddressId) -> Address:
+    """An order's, which is never erased. Another's: `find_address`, or its country."""
+    found = await find_address(conn, address_id)
+    assert found is not None, address_id
+    return found
+
+
+async def address_country(
+    conn: Connection, address_id: CheckoutAddressId
+) -> CountryCode:
+    """It stays when the address is erased."""
+    return CountryCode(
+        await one_value(
+            conn,
+            "SELECT country FROM checkout_address WHERE id = %(address_id)s",
+            {"address_id": address_id},
+            str,
+        )
     )
 
 

@@ -37,7 +37,7 @@ from mor.checkout.flow import (
 )
 from mor.checkout.quotes import MadeQuote, RefusedQuote, read_quote
 from mor.checkout.records import AfterPayment, CheckoutSession, SessionState
-from mor.checkout.sessions import find_session, read_address
+from mor.checkout.sessions import address_country, find_address, find_session
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CheckoutSessionId, CountryCode
@@ -155,7 +155,7 @@ async def _view(
     countries = countries_for(market, session, now)
     given: Address | None = None
     if session.address_id is not None:
-        given = await read_address(conn, session.address_id)
+        given = await find_address(conn, session.address_id)
     quote: MadeQuote | None = None
     refused: RefusedQuote | None = None
     # A price, or none, for another country than the one picked since says nothing.
@@ -168,8 +168,8 @@ async def _view(
             refused = stored
     methods: tuple[PaymentMethod, ...] = ()
     if quote is not None:
-        address = await read_address(conn, quote.address_id)
-        routed = await route_for(conn, session.merchant_id, address.country, now)
+        country = await address_country(conn, quote.address_id)
+        routed = await route_for(conn, session.merchant_id, country, now)
         if routed is not None:
             methods = routed.account.methods
     if values is None:

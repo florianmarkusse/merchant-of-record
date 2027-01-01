@@ -122,7 +122,8 @@ async def _unmatched(setup: Setup) -> list[_Seen]:
         return await fetch_all(
             conn,
             "SELECT e.id, e.amount_minor FROM bank_entry e WHERE NOT EXISTS"
-            " (SELECT 1 FROM bank_match m WHERE m.entry_id = e.id) ORDER BY e.id",
+            " (SELECT 1 FROM bank_match m WHERE m.entry_id = e.id)"
+            " ORDER BY e.amount_minor, e.id",
             {},
             _Seen,
         )

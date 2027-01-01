@@ -35,7 +35,7 @@ from mor.audit import Actor
 from mor.catalog.quantities import SoldOut, hold_goods, take
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.records import SessionState, SoldLine
-from mor.checkout.sessions import lock_session, read_address, set_session_state
+from mor.checkout.sessions import address_country, lock_session, set_session_state
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
@@ -173,8 +173,8 @@ async def pay(
             option_no = number
     if option_no is None:
         return NotPayable("unknown_option")
-    address = await read_address(conn, quote.address_id)
-    routed = await route_for(conn, session.merchant_id, address.country, now)
+    country = await address_country(conn, quote.address_id)
+    routed = await route_for(conn, session.merchant_id, country, now)
     if routed is None:
         return NotPayable("no_route")
     method: PaymentMethod | None = None

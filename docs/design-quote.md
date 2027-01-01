@@ -750,7 +750,8 @@ any state but completed ──expiry due, under the lock──▶ expired
 - `paying` and `completed` are `design-payments.md` §4.
 
 **The buyer's address** is a new row, `checkout_address`, one per address
-given. They are never changed, and the session points at the newest.
+given. They are never changed, only erased (`design-in-shop.md` §2), and the
+session points at the newest.
 - Fields: name, email, phone, address lines, city, region, postcode,
   country (below).
 - This is personal data. It is never logged, only synthetic in tests and

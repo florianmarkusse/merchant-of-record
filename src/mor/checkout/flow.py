@@ -28,6 +28,7 @@ from postgresql_kit.rows import fetch_all, one_value
 from mor.audit import Actor, ActorKind
 from mor.carriers.records import Parcel
 from mor.checkout.addresses import Address
+from mor.checkout.erasure import schedule_erasure
 from mor.checkout.quotes import (
     MadeQuote,
     QuoteInputs,
@@ -47,8 +48,8 @@ from mor.checkout.records import (
 from mor.checkout.sessions import (
     add_address,
     address_count,
+    address_country,
     lock_session,
-    read_address,
     set_session_state,
 )
 from mor.config import Environment
@@ -425,9 +426,9 @@ async def refresh_quote(
     stored = await read_quote(conn, session.quote_id)
     if not isinstance(stored, MadeQuote) or now < stored.valid_until:
         return NotRefreshable()
-    address = await read_address(conn, session.address_id)
+    country = await address_country(conn, session.address_id)
     return await _attempt(
-        conn, session, session.address_id, address.country, environment, now, rng
+        conn, session, session.address_id, country, environment, now, rng
     )
 
 
@@ -519,8 +520,8 @@ async def build_waiting(
         or _over(session, now)
     ):
         return Stale()
-    address = await read_address(conn, address_id)
-    await _attempt(conn, session, address_id, address.country, environment, now, rng)
+    country = await address_country(conn, address_id)
+    await _attempt(conn, session, address_id, country, environment, now, rng)
     return Applied()
 
 
@@ -533,6 +534,7 @@ async def _expire(
     await append_fact(
         conn, CheckoutSessionExpiredV1(checkout_session_id=session.id), FLOW, now, rng
     )
+    await schedule_erasure(conn, session, now, rng)
     return Applied()
 
 

@@ -13,8 +13,8 @@ way, answers at the PSP; the PSP pushes again every event, newest first;
 run a delivery; the worker catches up; crash after an effect's `prepare`,
 or after its call, or inside a local step before its commit; script a PSP
 fault; refuse the next connection; move the clock, now and then past a
-QR's life, and once a payment was tried past a quote's hold or a
-session's life.
+QR's life, and once a payment was tried past a quote's hold, a
+session's life or, after that, the day its buyer's details go.
 
 After every action, the rules in payment_checks.py: a session's state
 matches its attempts; each order has its one capture entry and
@@ -47,6 +47,7 @@ from postgresql_kit.rows import (
     maybe_value,
 )
 
+from mor.checkout.erasure import DETAILS_KEPT_FOR
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
@@ -62,6 +63,7 @@ from mor.payments.flow import Paying, pay, pay_another_way
 from mor.psp.port import CaptureMode, StatusMode
 from tests.budget import Profile, examples
 from tests.flow import reach
+from tests.flow.erasure_checks import any_erased
 from tests.flow.payment_checks import (
     PlannedFault,
     catch_up,
@@ -102,6 +104,7 @@ OPERATIONS = ("create", "capture", "cancel", "get")
 # drain, and what its actions met. Several orders at once are the order
 # machine's.
 DOUBLE_PAY_WAITED = "one press of a double pay waited while the other paid"
+ERASED = "an address was erased"
 MILESTONES = (
     "payment_attempt_created",
     "payment_action_required",
@@ -113,6 +116,7 @@ MILESTONES = (
     "order_paid",
     "invoice_issued",
     "checkout_session_expired",
+    ERASED,
     DOUBLE_PAY_WAITED,
     "a payment left open ended",
 )
@@ -442,6 +446,11 @@ class PaymentFlow(RuleBasedStateMachine):
     def clock_passes_the_sessions_life(self) -> None:
         self.now = T0 + SESSION_LIFETIME
 
+    @precondition(lambda self: self.now >= T0 + SESSION_LIFETIME)
+    @rule()
+    def clock_passes_the_day_details_go(self) -> None:
+        self.now += DETAILS_KEPT_FOR
+
     # --- checks after every action ---------------------------------------
 
     @invariant()
@@ -478,6 +487,8 @@ class PaymentFlow(RuleBasedStateMachine):
     async def _reached(self) -> set[str]:
         reached = await reach.facts_sent(self.worker) & set(MILESTONES)
         reached |= await takings_reached(self.worker) & set(MILESTONES)
+        if await any_erased(self.worker):
+            reached.add(ERASED)
         if self.double_pay_waited:
             reached.add(DOUBLE_PAY_WAITED)
         return reached
@@ -491,6 +502,9 @@ class PaymentFlow(RuleBasedStateMachine):
         for _ in range(20):
             self.now += timedelta(minutes=5)
             await catch_up(self.worker, self.http, self.now, self.rng)
+        self.now += DETAILS_KEPT_FOR
+        await catch_up(self.worker, self.http, self.now, self.rng)
+        await check_every_action(self.worker)
         await check_drained(self.worker)
         await check_none_left_open(self.worker, self.now)
         await check_moments(self.worker, T0, self.now)

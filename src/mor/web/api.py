@@ -24,7 +24,12 @@ from mor.audit import Actor, ActorKind
 from mor.checkout.countries import sold_into
 from mor.checkout.flow import quote_request
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
-from mor.checkout.sessions import create_session, read_address, read_session
+from mor.checkout.sessions import (
+    address_country,
+    create_session,
+    read_address,
+    read_session,
+)
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.disputes.answers import StatementAdded, add_statement
@@ -303,8 +308,7 @@ async def get_checkout_session(
             return error_response(not_found)
         country: CountryCode | None = None
         if session.address_id is not None:
-            address = await read_address(conn, session.address_id)
-            country = address.country
+            country = await address_country(conn, session.address_id)
         quote: StoredQuote | None = None
         if session.quote_id is not None:
             quote = await read_quote(conn, session.quote_id)

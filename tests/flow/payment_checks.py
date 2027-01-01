@@ -42,6 +42,7 @@ from mor.messaging.facts import AggregateType, MessageType, decode
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Local, consumer_kind
 from mor.messaging.worker import handle_delivery
+from tests.flow.erasure_checks import check_details_go_when_due
 from tests.helpers import ENV, TEST_URL, crash, local_consumer, run_all_but
 
 
@@ -576,6 +577,7 @@ async def check_every_moment(conn: Connection) -> None:
     await check_one_psp_payment_per_attempt(conn)
     await check_each_attempt_moves_once(conn)
     await check_invoice_numbers(conn)
+    await check_details_go_when_due(conn)
     await check_settlement_is_booked_once(conn)
     await check_bank_is_booked_once(conn)
 

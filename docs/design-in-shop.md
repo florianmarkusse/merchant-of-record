@@ -279,8 +279,8 @@ redirects, the whole page goes to our checkout first, and from there to the bank
 
 ### How long a buyer's details are kept
 
-**7 days after a checkout ended**, decided with the owner and not built. It holds for every
-checkout, from a shop, a storefront or the API, and nothing deletes them today.
+**7 days after a checkout ended** (`mor.checkout.erasure`), decided with the owner. It holds for
+every checkout, from a shop, a storefront or the API.
 
 - **What goes**: the details a shop sent, and each address the buyer gave, without the one its
   order was made with. So a checkout nobody paid keeps none, and a paid one keeps the order's.

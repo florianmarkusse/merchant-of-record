@@ -3,6 +3,7 @@
 
 import logging
 from collections.abc import Mapping
+from datetime import timedelta
 
 import msgspec
 import pytest
@@ -11,7 +12,9 @@ from postgresql_kit.rows import all_values
 
 from mor.audit import ActorKind
 from mor.catalog.entering import lock_entry_by_hand
-from mor.checkout.records import CheckoutSession
+from mor.checkout.details import find_details
+from mor.checkout.erasure import DETAILS_KEPT_FOR
+from mor.checkout.records import SESSION_LIFETIME, CheckoutSession
 from mor.checkout.sessions import session_by_id
 from mor.config import Environment
 from mor.db.connect import Connection, connect
@@ -45,6 +48,7 @@ from tests.shops.support import (
     the_connection,
     uninstall,
     work,
+    work_after,
 )
 from tests.storefront.support import (
     cart_with,
@@ -504,6 +508,26 @@ def test_the_same_request_with_other_details_is_another_one(database_url: str) -
         await _started(shops, key, {**wanted(), "details": DETAILS})
         other = {**wanted(), "details": {**DETAILS, "city": "Hue"}}
         assert (await _error_of(shops, key, other)).error == "request_reused"
+
+    run_shops(database_url, body)
+
+
+def test_a_request_is_not_known_again_once_its_details_are_erased(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        await live_shop(shops, SHIRT)
+        key = await new_key(shops)
+        sent = {**wanted(), "details": DETAILS}
+        session_id = await _started(shops, key, sent)
+        await work_after(shops, SESSION_LIFETIME)
+        await work_after(shops, DETAILS_KEPT_FOR - timedelta(minutes=1))
+        assert await _started(shops, key, sent) == session_id
+        await work_after(shops, timedelta(minutes=1))
+        assert (await _error_of(shops, key, sent)).error == "request_reused"
+        assert await _standing(shops, key, session_id) == "over"
+        async with await connect(shops.url) as conn:
+            assert await find_details(conn, session_id) is None
 
     run_shops(database_url, body)
 

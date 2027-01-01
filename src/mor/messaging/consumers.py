@@ -21,6 +21,7 @@ import mor.bank.matching
 import mor.carrier_invoices.inbound
 import mor.carrier_invoices.matching
 import mor.carriers.prices
+import mor.checkout.erasure
 import mor.checkout.flow
 import mor.disputes.answering
 import mor.disputes.inbound
@@ -80,6 +81,7 @@ from mor.messaging.facts import (
     CartExpiryDueV1,
     CatalogPageDueV1,
     CatalogRunDueV1,
+    CheckoutDetailsErasureDueV1,
     CheckoutSessionExpiryDueV1,
     DisputeAnswerDecidedV1,
     DisputeEndedV1,
@@ -523,6 +525,10 @@ async def run_local(
             due = expect(fact, CheckoutSessionExpiryDueV1)
             session = await lock_session(conn, due.checkout_session_id)
             return await mor.checkout.flow.expire_session(conn, session, due, now, rng)
+        case ConsumerName.CHECKOUT_DETAILS_ERASE:
+            erasure_due = expect(fact, CheckoutDetailsErasureDueV1)
+            session = await lock_session(conn, erasure_due.checkout_session_id)
+            return await mor.checkout.erasure.erase_details(conn, session, now)
         case ConsumerName.PSP_INBOX_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
             # event's fact goes to a consumer that locks its attempt.

@@ -365,6 +365,25 @@
     },
     "$ref": "#/$defs/CatalogRunDueV1"
   },
+  "checkout_details_erasure_due/v1": {
+    "$defs": {
+      "CheckoutDetailsErasureDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "checkout_session_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkout_session_id"
+        ],
+        "title": "CheckoutDetailsErasureDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CheckoutDetailsErasureDueV1"
+  },
   "checkout_session_completed/v1": {
     "$defs": {
       "CheckoutSessionCompletedV1": {

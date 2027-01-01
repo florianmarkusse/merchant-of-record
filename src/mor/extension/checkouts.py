@@ -74,7 +74,8 @@ class Checkout:
 
 @dataclass(frozen=True)
 class RequestReused:
-    """The id was used for another request: a fault of the extension."""
+    """The id was used for another request, a fault of the extension, or for a checkout
+    whose details are erased, so that we cannot tell."""
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,7 @@ type InShopRefusal = NotSelling | NotSoldThere | TooHeavy | TooMany | ShopLinesR
 
 @dataclass(frozen=True)
 class _ClaimRow:
-    request_sha256: bytes
+    request_sha256: bytes | None  # None: erased with the buyer's details
     session_id: CheckoutSessionId | None
 
 

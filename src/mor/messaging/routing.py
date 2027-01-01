@@ -15,6 +15,7 @@ class ConsumerName(StrEnum):
     QUOTE_WAIT_NOTIFY = "quote_wait_notify"
     QUOTE_BUILD = "quote_build"
     CHECKOUT_SESSION_EXPIRE = "checkout_session_expire"
+    CHECKOUT_DETAILS_ERASE = "checkout_details_erase"
     PSP_PAYMENT_CREATE = "psp_payment_create"
     PSP_PAYMENT_CAPTURE = "psp_payment_capture"
     PSP_PAYMENT_CANCEL = "psp_payment_cancel"
@@ -91,6 +92,7 @@ type LocalConsumer = Literal[
     ConsumerName.QUOTE_WAIT_NOTIFY,
     ConsumerName.QUOTE_BUILD,
     ConsumerName.CHECKOUT_SESSION_EXPIRE,
+    ConsumerName.CHECKOUT_DETAILS_ERASE,
     ConsumerName.PSP_INBOX_DECODE,
     ConsumerName.PAYMENT_EVENT_APPLY,
     ConsumerName.ORDER_CREATE,
@@ -204,6 +206,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.QUOTE_BUILD,)
         case MessageType.CHECKOUT_SESSION_EXPIRY_DUE:
             return (ConsumerName.CHECKOUT_SESSION_EXPIRE,)
+        case MessageType.CHECKOUT_DETAILS_ERASURE_DUE:
+            return (ConsumerName.CHECKOUT_DETAILS_ERASE,)
         # Payments (docs/design-payments.md §4).
         case MessageType.PAYMENT_ATTEMPT_CREATED:
             return (ConsumerName.PSP_PAYMENT_CREATE,)

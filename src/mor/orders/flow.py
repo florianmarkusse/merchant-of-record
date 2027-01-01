@@ -18,9 +18,10 @@ from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import has_row, one_value
 
 from mor.audit import Actor, ActorKind
+from mor.checkout.erasure import schedule_erasure
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.records import LockedSession, SessionState
-from mor.checkout.sessions import read_address, set_session_state
+from mor.checkout.sessions import address_country, set_session_state
 from mor.db.connect import Connection
 from mor.ids import ActorId, CarrierCode, MarketLoadId, OrderId, ServiceCode, new_uuid7
 from mor.ledger.store import record_entry
@@ -117,7 +118,7 @@ async def create_order(
             deliver_at=expires_at,
         )
     await ask_copies(conn, order_id, attempt.id, ACTOR, now, rng)
-    address = await read_address(conn, quote.address_id)
+    country = await address_country(conn, quote.address_id)
     option = quote.options[attempt.option_no]
     entry = capture_entry(
         order_id,
@@ -127,7 +128,7 @@ async def create_order(
         session.lines,
         session.merchant_id,
         attempt.psp_account_id,
-        address.country,
+        country,
         await service_carrier(conn, quote.load_id, option.service),
         now,
         ACTOR,
@@ -138,6 +139,7 @@ async def create_order(
     await set_session_state(
         conn, session, SessionState.COMPLETED, session.address_id, session.quote_id
     )
+    await schedule_erasure(conn, session, now, rng)
     await append_fact(
         conn,
         CheckoutSessionCompletedV1(checkout_session_id=session.id, order_id=order_id),

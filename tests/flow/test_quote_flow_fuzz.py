@@ -6,7 +6,8 @@ Actions: a buyer gives an address (again, or another; also a step that
 crashes before it commits); asks for the current price; run a delivery;
 the worker catches up; crash after an effect's `prepare`; script a
 carrier fault; refuse the next connection; move the clock, now and then
-past a quote's hold or across a session's expiry on the buyer page.
+past a quote's hold, across a session's expiry on the buyer page, or past the day an
+ended session's details go.
 
 After every action: each session points at its newest address, and its
 state matches that address and its quote;
@@ -22,7 +23,7 @@ import asyncio
 import random
 import uuid
 from collections.abc import Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from fuzz_check import replay
@@ -45,6 +46,8 @@ from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, Parcel, PriceExpiry
 from mor.checkout.addresses import Address
+from mor.checkout.details import NO_DETAILS, store_details
+from mor.checkout.erasure import DETAILS_KEPT_FOR
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote, submit_address
 from mor.checkout.records import (
     MAX_ADDRESSES,
@@ -82,6 +85,7 @@ from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import session_public_id
 from tests.budget import Profile, examples
+from tests.flow.erasure_checks import check_details_go_when_due
 from tests.flow.payment_checks import catch_up, check_no_advisory_lock_is_held
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
@@ -324,7 +328,23 @@ class QuoteFlow(RuleBasedStateMachine):
 
         self.run(step())
 
+    @precondition(lambda self: self.now >= T0 + SESSION_LIFETIME)
+    @rule()
+    def clock_passes_the_day_details_go(self) -> None:
+        self.now += DETAILS_KEPT_FOR
+
+    @rule(session=strategies.integers(0, 1))
+    def the_buyer_opens_the_page(self, session: int) -> None:
+        url = f"http://mor/c/{session_public_id(self.sessions[session])}"
+        page = self.run(self.control.get(url))
+        over = self.now >= T0 + SESSION_LIFETIME
+        assert page.status_code == (303 if over else 200), page.text
+
     # --- checks after every action ---------------------------------------
+
+    @invariant()
+    def details_go_when_due(self) -> None:
+        self.run(check_details_go_when_due(self.worker))
 
     @invariant()
     def every_stored_moment_lies_within_the_run(self) -> None:
@@ -374,7 +394,9 @@ class QuoteFlow(RuleBasedStateMachine):
             all_values(
                 self.worker,
                 "SELECT s.id FROM checkout_session s"
-                " WHERE s.address_id IS DISTINCT FROM"
+                " WHERE NOT EXISTS (SELECT 1 FROM checkout_address e"
+                "  WHERE e.session_id = s.id AND e.erased_at IS NOT NULL)"
+                " AND s.address_id IS DISTINCT FROM"
                 " (SELECT a.id FROM checkout_address a"
                 "  WHERE a.session_id = s.id"
                 "  ORDER BY substring(a.name FROM '[0-9]+')::int DESC, a.id LIMIT 1)"
@@ -528,6 +550,9 @@ class QuoteFlow(RuleBasedStateMachine):
                     T0,
                     self.rng,
                 )
+                # As a shop would send them, of a buyer who came from its form.
+                typed = replace(NO_DETAILS, name="Typed Buyer")
+                await store_details(conn, session.id, typed, T0)
                 sessions.append(session.id)
         return sessions
 
@@ -557,8 +582,11 @@ class QuoteFlow(RuleBasedStateMachine):
             int,
         )
         assert quoting == 0, "a session is still quoting after the drain"
-        self.now = T0 + SESSION_LIFETIME * 3
+        self.now = max(self.now, T0 + SESSION_LIFETIME * 3)
         await self._catch_up()
+        self.now += DETAILS_KEPT_FOR
+        await self._catch_up()
+        await check_details_go_when_due(self.worker)
         open_deliveries = await one_value(
             self.worker,
             "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL",
