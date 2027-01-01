@@ -2,6 +2,7 @@
 (docs/design-in-shop.md §3)."""
 
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
@@ -9,14 +10,21 @@ import httpx2
 from postgresql_kit.rows import one_value
 
 import tests.people.support
+from mor.config import Environment
 from mor.db.connect import Connection, connect
 from mor.hosts.flow import Ended, end_host
-from mor.hosts.looking import LeadsElsewhere, Look, Opens, on_this_machine
+from mor.hosts.looking import (
+    LeadsElsewhere,
+    Look,
+    Opens,
+    asks_the_network,
+    on_this_machine,
+)
 from mor.hosts.records import HostFinding, HostState, HostUse, MerchantHost
-from mor.hosts.store import HeldBy, hold, lock_host, note_look
+from mor.hosts.store import HeldBy, answered_names, hold, lock_host, note_look
 from mor.ids import DnsLabel, HostName, MerchantSku
 from mor.public_ids import merchant_public_id
-from tests.helpers import NO_HTTP, count_rows
+from tests.helpers import NO_HTTP, count_rows, settings_at
 from tests.hosts.support import (
     ABROAD,
     OWNER,
@@ -405,15 +413,25 @@ def test_a_certificate_is_only_for_a_name_whose_record_leads_to_us(
         await _own(shops, Names(), ABROAD, STOREFRONT)
         async with await connect(shops.url) as conn:
             await ask(conn, seller, PAY, CHECKOUT, shops.clock[0], shops.rng)
-        ask_at = "http://mor/hosts/certificate?domain="
-        assert (await _get(shops, f"{ask_at}{ABROAD}")).status_code == 200
-        for name in (PAY, "never.asked.example", "", "%00"):
-            assert (await _get(shops, f"{ask_at}{name}")).status_code == 404
+            assert await answered_names(conn) == [ABROAD]
 
     run_shops(database_url, body)
 
 
-def test_outside_prod_only_this_machines_names_lead_here() -> None:
+def test_a_server_asks_the_network_and_a_laptop_does_not() -> None:
+    for environment, self_url, asks in (
+        (Environment.PROD, "https://bordertabby.example", True),
+        (Environment.TEST, "https://sandbox.bordertabby.example", True),
+        (Environment.TEST, "http://127.0.0.1:8741", False),
+        (Environment.DEV, "http://127.0.0.1:8741", False),
+    ):
+        settings = dataclasses.replace(
+            settings_at("postgresql:///none", environment), self_url=self_url
+        )
+        assert asks_the_network(settings) == asks, (environment, self_url)
+
+
+def test_on_a_laptop_only_this_machines_names_lead_here() -> None:
     label = DnsLabel("to-x")
 
     async def body() -> None:

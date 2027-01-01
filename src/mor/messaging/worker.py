@@ -30,7 +30,12 @@ from watchfiles.main import FileChange
 
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
-from mor.hosts.looking import LookAtHost, on_this_machine, over_network
+from mor.hosts.looking import (
+    LookAtHost,
+    asks_the_network,
+    on_this_machine,
+    over_network,
+)
 from mor.messaging import consumers
 from mor.messaging.delivery import Candidate, EffectRun
 from mor.messaging.facts import decode
@@ -89,8 +94,8 @@ async def run_one(
     delivery's row lock and locks the rows it changes. An effect consumer
     spans commits, so it also holds the aggregate's advisory lock: without
     it a second worker's `prepare` would take a call still in flight for a
-    dead one. `conn` is the worker's own connection, held for its life. Only the
-    worker of prod looks at merchants' own addresses over the network."""
+    dead one. `conn` is the worker's own connection, held for its life. Only a
+    server's worker looks at merchants' own addresses over the network."""
     match consumer_kind(candidate.consumer):
         case Local(consumer=local):
             try:
@@ -171,11 +176,9 @@ async def run_worker(settings: Settings, fallback_poll: timedelta) -> None:
     """Drain until nothing runs, then wait for a notification, the next
     retry or the fallback poll. Runs until cancelled or killed: a step in
     flight rolls back, and its advisory lock goes with the connection."""
-    match settings.environment:
-        case Environment.PROD:
-            look_at_host = over_network(settings)
-        case Environment.DEV | Environment.TEST:
-            look_at_host = on_this_machine
+    look_at_host = on_this_machine
+    if asks_the_network(settings):
+        look_at_host = over_network(settings)
     async with (
         await connect(settings.database_url) as conn,
         httpx2.AsyncClient() as http,

@@ -1,0 +1,10 @@
+[Unit]
+Description=Look each minute for a merchant's address without a certificate
+
+[Timer]
+# A merchant that just set its record sits waiting.
+OnCalendar=*:*:30
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

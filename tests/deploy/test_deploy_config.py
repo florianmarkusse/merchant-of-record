@@ -67,7 +67,7 @@ def test_bootstrap_includes_weasyprint_packages() -> None:
         assert pkg in cmd
 
 
-def test_nginx_templates_render_and_hide_internal_certificate_route() -> None:
+def test_nginx_templates_render_for_every_domain() -> None:
     config = deploy.deploy.server_config()
     for name in (config.nginx_config, config.nginx_stub_config):
         rendered = nginx_text((DEPLOY_DIR / name).read_text(), config)
@@ -75,8 +75,18 @@ def test_nginx_templates_render_and_hide_internal_certificate_route() -> None:
         for domain in config.domains:
             assert domain in rendered
     live = nginx_text((DEPLOY_DIR / config.nginx_config).read_text(), config)
-    assert "location = /hosts/certificate" in live
     assert "Content-Security-Policy" not in live
+
+
+def test_nginx_reads_merchants_certificates_where_the_job_puts_them() -> None:
+    config = deploy.deploy.server_config()
+    live = (DEPLOY_DIR / config.nginx_config).read_text()
+    job = (DEPLOY_DIR / "mor-merchant-certs.service").read_text()
+    folder = job.partition("--folder ")[2].partition(" ")[0]
+    assert f"ssl_certificate {folder}/$ssl_server_name.pem;" in live
+    assert f"ssl_certificate_key {folder}/$ssl_server_name.pem;" in live
+    webroot = job.partition("--webroot ")[2].partition(" ")[0]
+    assert f"root {webroot};" in live
 
 
 def test_sql_checks_run_against_migrated_database(database_url: str) -> None:

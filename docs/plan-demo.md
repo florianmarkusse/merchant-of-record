@@ -45,7 +45,7 @@ end-to-end orders, and stand up live demos of all four supported ecommerce platf
 Optional custom-domain demos (`design-in-shop.md` §3), if enabled:
 `abroad-shopify.demo.bordertabby.com` (custom storefront host) and
 `woo-checkout.demo.bordertabby.com` / `magento-checkout.demo.bordertabby.com` (custom
-checkout hosts), each via CNAME to `to-<random>.bordertabby.com`.
+checkout hosts), each via CNAME to `to-<random>.sandbox.bordertabby.com`.
 
 ## Where this stands
 
@@ -296,9 +296,9 @@ Done.
 
 Tier: standard — wiring on-demand TLS for custom hosts and proving DNS verification end-to-end.
 
-- Enable on-demand TLS certificates on the BorderTabby VPS gated by internal-only
-  `GET /hosts/certificate?domain=` (and wildcard `*.bordertabby.com` A/AAAA records for
-  `to-<random>.bordertabby.com` CNAME targets).
+- Certificates for merchants' own names on the BorderTabby VPS, by certbot and a job each
+  minute (`deploy/merchant_certs.py`), with wildcard `*.sandbox.bordertabby.com` A/AAAA
+  records for the `to-<random>.sandbox.bordertabby.com` CNAME targets.
 - Attach custom domains to at least one hosted storefront demo (e.g.
   `abroad-shopify.demo.bordertabby.com`) and one in-shop checkout demo (e.g.
   `woo-checkout.demo.bordertabby.com`), verify DNS verification (`host_look`), automatic

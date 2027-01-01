@@ -18,7 +18,7 @@ from mor.hosts.flow import ask_for_host
 from mor.hosts.looking import Look, LookAtHost, NoAnswer, NoSuchName, over_network
 from mor.hosts.names import record_target
 from mor.hosts.records import HostState, HostUse, MerchantHost
-from mor.hosts.store import hosts_of
+from mor.hosts.store import answered_names, hosts_of
 from mor.ids import ActorId, DnsLabel, HostName, MerchantId
 from mor.messaging.worker import drain_once
 from tests.helpers import ENV, KEYS, Wired, settings_at
@@ -47,15 +47,15 @@ class _Authority(httpx2.AsyncBaseTransport):
     """A name opens once whoever fetches our certificates may have one for it. Inherits
     because httpx2 transports must."""
 
-    def __init__(self, names: Names, wired: Wired) -> None:
+    def __init__(self, url: str, names: Names, wired: Wired) -> None:
+        self.url = url
         self.names = names
         self.wired = wired
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        may = await self.wired.control.get(
-            f"http://mor/hosts/certificate?domain={request.url.host}"
-        )
-        if may.status_code != 200 or not self.names.gives_certificates:
+        async with await connect(self.url) as conn:
+            may = request.url.host in await answered_names(conn)
+        if not may or not self.names.gives_certificates:
             raise httpx2.ConnectError("no certificate", request=request)
         return await httpx2.ASGITransport(app=self.wired.app).handle_async_request(
             request
@@ -64,7 +64,7 @@ class _Authority(httpx2.AsyncBaseTransport):
 
 def looking_at(url: str, names: Names, wired: Wired) -> LookAtHost:
     look = over_network(settings_at(url), names.final_name)
-    browser = httpx2.AsyncClient(transport=_Authority(names, wired))
+    browser = httpx2.AsyncClient(transport=_Authority(url, names, wired))
 
     async def through_the_authority(
         _http: httpx2.AsyncClient, host: HostName, dns_label: DnsLabel

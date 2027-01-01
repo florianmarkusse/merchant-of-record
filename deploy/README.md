@@ -15,6 +15,8 @@ encrypted nightly backups, Telegram/Healthchecks alerts).
    - `bigcommerce-demo.sandbox.bordertabby.com`
    - `woo-demo.sandbox.bordertabby.com`
    - `magento-demo.sandbox.bordertabby.com`
+   And a wildcard, A and AAAA, for `*.sandbox.bordertabby.com`: a merchant's own address
+   is a CNAME to `to-<random>.sandbox.bordertabby.com` (`docs/design-in-shop.md` §3).
 3. Ensure `.env` in the main checkout holds the required keys listed in
    `deploy/deploy.py` (`TELEGRAM_BOT_API_TOKEN`, `TELEGRAM_CHAT_ID_SENSITIVE`,
    `HEALTHCHECKS_PING_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
@@ -48,6 +50,13 @@ uv run python deploy/deploy.py enroll-staff you@bordertabby.com
 # 7. Verify everything end-to-end
 uv run python deploy/deploy.py status
 ```
+
+## Merchants' own addresses
+
+`mor-merchant-certs.timer` gets their certificates each minute (`merchant_certs.py`) and
+keeps them in `/etc/nginx/merchant-certs/`. Why one is missing: `journalctl -u
+mor-merchant-certs` and `/var/log/letsencrypt/`. To try a name again at once, delete its file
+in `/etc/nginx/merchant-certs/failures/`.
 
 ## Day-to-day commands
 

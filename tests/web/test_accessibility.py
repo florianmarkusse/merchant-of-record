@@ -52,7 +52,6 @@ NOT_PAGES = frozenset(
         "/o/{token}/credit-notes/{number}.pdf",
         "/brand/{color}.css",
         "/healthz",
-        "/hosts/certificate",
         "/.well-known/merchant-address",
         "/shops/{app_id}/orders/{order_id}/label",
         "/merchant/{place}/orders/{order_id}/label",

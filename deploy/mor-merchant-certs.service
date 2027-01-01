@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificates for merchants' own addresses
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root: certbot and its keys. merchant_certs.py, installed by every config sync; the
+# app itself, asked as its own user, says which names may have one.
+WorkingDirectory=/opt/mor
+EnvironmentFile=/etc/mor/mor.env
+ExecStart=/usr/local/bin/mor-merchant-certs --folder /etc/nginx/merchant-certs --group www-data --letsencrypt /etc/letsencrypt --certbot /usr/bin/certbot --webroot /var/www/letsencrypt -- /usr/sbin/runuser -u mor -- /usr/bin/env HOME=/home/mor /usr/local/bin/uv run --frozen --no-sync python -m mor.hosts

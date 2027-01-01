@@ -137,6 +137,7 @@ def server_config() -> VpsDeployConfig:
         timer_units=(
             "mor-backup.timer",
             "mor-checks.timer",
+            "mor-merchant-certs.timer",
         ),
         unit_files=(
             "mor.service",
@@ -145,6 +146,8 @@ def server_config() -> VpsDeployConfig:
             "mor-backup.timer",
             "mor-checks.service",
             "mor-checks.timer",
+            "mor-merchant-certs.service",
+            "mor-merchant-certs.timer",
         ),
         healthz_path="/healthz",
         env=EnvSpec(
@@ -216,6 +219,11 @@ def server_config() -> VpsDeployConfig:
             "fonts-dejavu-core",
         ),
         extra_files=(
+            InstalledFile(
+                source="merchant_certs.py",
+                target="/usr/local/bin/mor-merchant-certs",
+                mode="755",
+            ),
             InstalledFile(
                 source="journald-retention.conf",
                 target="/etc/systemd/journald.conf.d/mor-retention.conf",

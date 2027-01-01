@@ -13,7 +13,7 @@ from datetime import datetime
 
 import psycopg.errors
 from postgresql_kit.connection import savepoint
-from postgresql_kit.rows import fetch_all, fetch_one, one_value
+from postgresql_kit.rows import all_values, fetch_all, fetch_one, one_value
 
 from mor.audit import Actor
 from mor.db.connect import Connection
@@ -56,6 +56,22 @@ async def host_named(conn: Connection, host: HostName) -> MerchantHost | None:
         {"host": host},
         MerchantHost,
     )
+
+
+async def answered_names(conn: Connection) -> list[HostName]:
+    """Each name we answer at, which alone may have a certificate: its record leads
+    here, so nobody makes us ask an authority for one that does not."""
+    found = await all_values(
+        conn,
+        "SELECT host FROM merchant_host WHERE state IN ('pointing', 'serving')"
+        " ORDER BY host, id",
+        {},
+        str,
+    )
+    names: list[HostName] = []
+    for name in found:
+        names.append(HostName(name))
+    return names
 
 
 async def served_host(

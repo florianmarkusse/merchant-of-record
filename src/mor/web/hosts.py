@@ -82,22 +82,6 @@ async def open_page(request: Request) -> Response:
     return PlainTextResponse(OPEN_BODY, headers={"Cache-Control": "no-store"})
 
 
-async def may_have_certificate(
-    request: Request, settings: Settings, open_connection: Connect
-) -> Response:
-    """`?domain=`: whether whoever fetches our certificates may ask for one of that
-    name. It says no more than visiting the name does."""
-    domain = without_port(request.query_params.get("domain", ""))
-    if "\x00" in domain:  # PostgreSQL stores it in no text
-        return Response(status_code=404)
-    async with await connect(
-        settings.database_url, open_connection=open_connection
-    ) as conn:
-        named = await host_named(conn, HostName(domain))
-    may = named is not None and _is_answered(named)
-    return Response(status_code=200 if may else 404)
-
-
 async def _merchant_of_page(conn: Connection, request: Request) -> MerchantId | None:
     if "token" in request.path_params:
         order = await order_by_token(conn, request.path_params["token"])

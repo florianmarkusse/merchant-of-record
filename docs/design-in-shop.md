@@ -134,7 +134,9 @@ another: `abroad.fruit.vn`, `www.fruit-global.com`. It never needs one to sell: 
 its buyers are at an address of ours.
 
 **One record.** Its page names one CNAME record, from the name to
-`to-<random>.bordertabby.com`, made for that merchant and use alone. A target shared by all
+`to-<random>.bordertabby.com`, made for that merchant and use alone. The target is below
+our storefronts' domain (`to-<random>.sandbox.bordertabby.com` in the sandbox), whose
+wildcard A and AAAA records lead every such name to the server. A target shared by all
 would let anyone take over a name whose record its owner forgot to remove. The domain itself
 (`fruit.vn`) cannot have a CNAME, so we refuse it and ask for a word before it; the merchant
 can forward the one to the other at its registrar.
@@ -162,11 +164,20 @@ can forward the one to the other at its registrar.
 - **The checkout's** answers that merchant's checkouts and orders alone, and no other page
   of ours. New links go there, the API's too; our own host keeps answering every link,
   so one sent before still opens. It names us as the seller, as on our host.
-- **Certificates.** `GET /hosts/certificate?domain=` says whether a name may have one: only
-  while `pointing` or `serving`, so nobody makes us ask an authority for names that do not
-  lead here. What fetches them is chosen with the server (`README.md`, Deploy).
-- **In dev** there is no DNS: a name below `localhost` is taken as leading here, and no
-  other (`on_this_machine`).
+- **Certificates.** A name may have one only while `pointing` or `serving`
+  (`python -m mor.hosts` lists them), so nobody makes us ask an authority for names that do
+  not lead here. Each minute a job on the server (`deploy/merchant_certs.py`) has certbot
+  get those that are missing, and nginx finds each by the name the browser asks for, without
+  a reload. A name that gets none is tried again after an hour, then two, up to a day, each
+  time with an alert; so is one not renewed 14 days before its end. An ended name's
+  certificate goes once it runs out. Not Caddy, which gets one as a browser asks: it would
+  have to stand before nginx, for all our traffic.
+- **nginx** refuses a request whose `Host` is not the name of its certificate. The app
+  answers a host it does not know as ours, so such a one would reach our sign-in past its
+  rate limit.
+- **On a laptop** there is no DNS: a name below `localhost` is taken as leading here, and no
+  other (`on_this_machine`). A server asks the network, the sandbox's too
+  (`asks_the_network`).
 
 **Tested** by a state machine (`tests/flow/test_merchant_host_fuzz.py`): two merchants, the
 same names, records that change, a resolver and an authority that fail. It has no concurrent

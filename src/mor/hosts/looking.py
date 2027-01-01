@@ -1,6 +1,7 @@
 """Whether a name leads to us, and opens there (docs/design-in-shop.md §3): one look at
 its DNS record, then one at its page over https. Which way a worker looks is its entry
-point's choice: over the network in prod, and outside it a stand-in that asks nobody."""
+point's choice (`asks_the_network`): over the network on a server, and on a laptop a
+stand-in that asks nobody."""
 
 import asyncio
 import socket
@@ -9,7 +10,7 @@ from dataclasses import dataclass
 
 import httpx2
 
-from mor.config import Settings
+from mor.config import Environment, Settings
 from mor.hosts.names import origin_at, record_target
 from mor.ids import DnsLabel, HostName
 
@@ -106,9 +107,21 @@ def over_network(settings: Settings, name_of: FinalName = final_name) -> LookAtH
     return look
 
 
+def asks_the_network(settings: Settings) -> bool:
+    """The sandbox is a server too: its names are https, and merchants' records lead to
+    it."""
+    match settings.environment:
+        case Environment.PROD:
+            return True
+        case Environment.TEST:
+            return settings.self_url.startswith("https://")
+        case Environment.DEV:
+            return False
+
+
 async def on_this_machine(
     _http: httpx2.AsyncClient, host: HostName, _dns_label: DnsLabel
 ) -> Look:
-    """Outside prod: a browser finds every name under `localhost` here, without a
+    """On a laptop: a browser finds every name under `localhost` here, without a
     record, and no other."""
     return Opens() if host.endswith(".localhost") else LeadsElsewhere(None)

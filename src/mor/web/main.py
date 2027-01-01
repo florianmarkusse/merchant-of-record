@@ -74,7 +74,6 @@ from mor.web.hosts import (
     Endpoint,
     HostApps,
     by_host,
-    may_have_certificate,
     of_its_merchant,
     open_page,
 )
@@ -277,9 +276,6 @@ def make_app(
         return await shop_address.post_step(
             request, "remove", settings, open_connection, clock(), make_rng()
         )
-
-    async def host_certificate(request: Request) -> Response:
-        return await may_have_certificate(request, settings, open_connection)
 
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok\n", headers={"Cache-Control": "no-store"})
@@ -1449,8 +1445,6 @@ def make_app(
         _post("/webhooks/carrier/{account_id}", carrier_webhook),
         _post("/webhooks/rail/{account_id}", rail_webhook),
         _post("/webhooks/shop/{app_id}", shop_webhook),
-        # Asked by what fetches the certificates of merchants' own addresses.
-        _get("/hosts/certificate", host_certificate),
         # A merchant that signs in to us.
         _get("/sign-in", sign_in_page),
         _post("/sign-in", sign_in_ask),

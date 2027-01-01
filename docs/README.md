@@ -68,8 +68,7 @@ Slices of their own, placed when needed:
 - **Prod deploy** (builds on the sandbox deploy from `plan-demo.md`): `ENVIRONMENT=prod`
   with live accounts, prod `SECRET_KEYS` with a copy apart from backups, prod database role
   without `TRUNCATE` on ledger tables, and wildcard `*.bordertabby.com` A/AAAA records +
-  on-demand certificates via `GET /hosts/certificate?domain=` for merchants' custom domains
-  (`design-in-shop.md` §3).
+  the certificate job for merchants' custom domains (`design-in-shop.md` §3).
 - **Merchant surfaces**: payment links and products, the rest of the API,
   the dashboard (`design-merchant-surfaces.md`).
 - **Market data in the database**, after staff sign-in, designed first: staff
