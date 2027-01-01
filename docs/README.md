@@ -134,6 +134,7 @@ Slices of their own, placed when needed:
 
 **Active plans**:
 
+- `plan-soak-reach-and-speed.md`: nightly soak milestone reach and fuzzer speed.
 - `plan-session-tools.md`: tools that make sessions shorter.
 - `plan-one-checkout.md`: one checkout button, routed by delivery country.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
