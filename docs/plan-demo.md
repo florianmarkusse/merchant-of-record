@@ -146,8 +146,8 @@ What is as it is on the demos:
 - BigCommerce's own store shows visitors "coming soon" and asks for a preview code. The
   landing page says so; its storefront with us is open.
 - The Market Tote is for sale on none of the four: its HS code gives no category.
-- Whether BigCommerce mails `orders@bordertabby.com` when a copy is made is for the user to
-  see in that mailbox: order 103, made 01-Jan-2027 13:15 UTC.
+- BigCommerce sends `orders@bordertabby.com` no mail when a copy is made (order 103) or
+  cancelled (order 102).
 
 For step 8:
 
