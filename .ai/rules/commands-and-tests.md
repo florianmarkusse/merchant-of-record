@@ -201,8 +201,8 @@ What a change to one of these takes, beyond the full checks:
   `uv run python -m scripts.screenshots '/c/{session_id}' --output "$TMPDIR/checkout" --against HEAD`.
   Omit `--against` for current styles only. Add a state name after the route
   (for example `'card form'`) to capture just that state. Use the route pattern
-  as written in the route table. The test cluster supplies synthetic page states
-  and Playwright captures them at 390 and 1200 pixels in light and dark modes.
+  as written in the route table. Playwright captures the synthetic, server-rendered
+  pages at 390 and 1200 pixels in light and dark modes, with JavaScript disabled.
   For `'/o/{token}/invoice'` the command also writes PDFs with 1 and 100 item lines
   under the same output directory. Both versions use the current HTML.
 - `deploy/soak.toml` is tried on the commit, beside the real soak:

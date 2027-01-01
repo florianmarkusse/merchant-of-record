@@ -47,16 +47,15 @@ lock, a deadlock, a webhook landing inside a worker's step.
 
 Then, in this order:
 
-1. **Tools that make sessions shorter** (`plan-session-tools.md`): structural tests first,
-   side-by-side trials and screenshots of pages.
-2. **One checkout button** (`plan-one-checkout.md`): our checkout inside a WooCommerce or
+1. **One checkout button** (`plan-one-checkout.md`): our checkout inside a WooCommerce or
    Magento shop's own page, chosen by delivery country, and hosted storefronts that open in
    the visitor's likely country.
-3. **The first real carrier module**, once the quotes decide which
+2. **The first real carrier module**, once the quotes decide which
    (`plan-logistics-next.md`).
 
 Slices of their own, placed when needed:
 
+- **Browser sign-in tools** (`plan-session-tools.md`): local sign-in first, then sandbox sign-in.
 - **Apple Pay and Google Pay** (`design-wallets.md`): once Stripe has answered its §5.
 - **Haravan**: read-only platform adapter (`design-storefront.md` §12), not started.
 - **Notify**: buyer emails and merchant webhooks together, with a fake

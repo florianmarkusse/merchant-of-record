@@ -5,12 +5,12 @@ hear of simple mistakes late. These steps build what they lack.
 
 ## Where this stands
 
-Structural tests run first and `fuzz-trial` compares isolated copies on the same seeds.
-Both are local tools in conventions and need no deployment. All steps are agreed with the
-owner. **Next: step 3**, screenshots in merchant-of-record. Start with
-`tests/web/page_states.py` and the browser setup in `tests_browser/`.
-Steps 1 to 3 come before 2a of `plan-one-checkout.md`, which changes the payment page and needs
-all three. Step 4a depends on no other step, and 4b builds on it.
+Structural tests run first, `fuzz-trial` compares isolated copies on the same seeds, and
+`scripts/screenshots.py` captures the synthetic page states and invoice PDFs. These tools run
+locally and need no deployment. Step 2a of `plan-one-checkout.md` has the three tools it needs.
+
+**Next in this plan: step 4a**, local sign-in. Start with `tests_browser/signing_in.py`.
+Step 4b builds on 4a.
 
 Waiting on the owner, for step 4b: a mailbox that gets nothing but the sign-in codes, and
 enrolling its staff person on the sandbox.
@@ -86,6 +86,8 @@ Tier: standard — joins `tests/web/page_states.py` and Playwright, which both e
 - It uses made-up data only, and writes to a folder that is given to it.
 - The invoice is also written as a PDF, with 1 and 100 lines.
 - `.ai/rules/commands-and-tests.md` names the command instead of describing the work.
+
+Done.
 
 ### 4a. Signed in on the local server
 
