@@ -56,7 +56,7 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: the rest of step 6** (what is left is below).
+**Next: the one open answer of step 6** (below), then step 7.
 
 Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
 `https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
@@ -109,8 +109,8 @@ label booking), cancellation + MSI stock compensation (`HOOD-FOR-M` 24 → 25), 
 sign-in access at `https://sandbox.bordertabby.com/merchant/`
 (`florian.markusse@bordertabby.com`).
 
-Step 6 is under way. Both shops are connected, approved, set up as the Magento demo (VN
-origin, maker, boxes) and live, each with the 4 products / 19 variants of
+Step 6 is done but for one answer. Both shops are connected, approved, set up as the
+Magento demo (VN origin, maker, boxes) and live, each with the 4 products / 19 variants of
 `deploy/demo_shops/shared/products.json` beside the store's own samples, which stay
 unclassified:
 
@@ -124,18 +124,25 @@ unclassified:
   15-Jan-2027, with a read-only key, a write key and `once_confirmed` order copies. The
   copies were tried through the adapter alone (orders 100 and 101, both cancelled).
 
-Left in step 6. The user approved the deploy, the menu link and the sign-in access below:
+Verified end-to-end on both: stock to storefront, a paid checkout to SG, merchant sign-in
+(`florian.markusse@bordertabby.com`), and confirming with its label as a PDF, for Shopify
+inside its admin. At BigCommerce the order copy (order 102, EUR 19.95 exactly) followed the
+order's cancellation, and a comparison differs in 0 of 17 products. Shopify's main menu
+links to the hosted storefront ("Buy from abroad").
 
-- Deploy `8b3e35d` (a BigCommerce product's pictures in one order) with
-  `deploy/deploy.py`, then see the comparison of `9xjtaim6qy` differ in 0 products
-  (`catalog_run.differing`): it was 11 of 17 in every hourly run before.
-- Add a link to `https://shopify-demo.sandbox.bordertabby.com` to the Shopify store's main
-  menu (Content → Menus → Main menu). Nothing is changed there yet.
-- Give `florian.markusse@bordertabby.com` merchant sign-in to both merchants and verify it.
-- A checkout on both hosted storefronts. The agent prepares it up to the payment and the
-  user pays, as the agent may not pay on a hosted site. Then the label download in
-  Shopify's admin, and at BigCommerce the order copy, its confirming and its cancellation.
-- The user looks that `orders@bordertabby.com` got no mail about orders 100 and 101.
+Left in step 6: the user looks whether `orders@bordertabby.com`, which exists since order
+102 was made and confirmed, got a mail when that order was cancelled.
+
+For step 7:
+
+- The landing page tells buyers to type test card numbers, but the demo checkouts go to the
+  fake PSP's own page with Approve and Decline buttons. It also says BigCommerce is not
+  live yet.
+- `bordertabby-dev.myshopify.com` asks visitors for a store password, so a prospect sees
+  neither the store nor its menu link.
+- The walk's BigCommerce order also shows whether making a copy sends mail to
+  `orders@bordertabby.com`: for orders 100 to 102 the mailbox did not exist yet.
+- The Market Tote is for sale on none of the four: its HS code gives no category.
 
 How it is done, and what went wrong before:
 
