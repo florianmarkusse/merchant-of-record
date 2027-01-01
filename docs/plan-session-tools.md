@@ -5,9 +5,9 @@ hear of simple mistakes late. These steps build what they lack.
 
 ## Where this stands
 
-Nothing is built. All steps are agreed with the owner. Steps 1 to 3 come before 2a of
-`plan-one-checkout.md`, which changes the payment page and needs the first three. Step 4a
-depends on no other step, and 4b builds on it.
+Nothing is built. All steps are agreed with the owner. **Next: step 1**, in the conventions.
+Steps 1 to 3 come before 2a of `plan-one-checkout.md`, which changes the payment page and needs
+all three. Step 4a depends on no other step, and 4b builds on it.
 
 Waiting on the owner, for step 4b: a mailbox that gets nothing but the sign-in codes, and
 enrolling its staff person on the sandbox.
@@ -44,6 +44,7 @@ Tier: heavy — the shared hook, and every project's full checks.
 
 - A project lists its structural test files in `[tool.conventions]`. `agent_hook.py checks`
   runs them after the fast checks and before the other tests, and stops when one fails.
+  `run_full_checks` and `tests_pass` in `hooks/agent_hook.py` are where that goes.
 - A subcommand of its own runs them alone, for use while building.
 - The rest of the suite leaves them out, so nothing runs twice. A pass of both is what the
   commit gate records, and each has its own entry in the cache.
