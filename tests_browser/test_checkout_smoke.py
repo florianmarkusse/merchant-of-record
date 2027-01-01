@@ -11,7 +11,7 @@ import postgresql_kit.rows_sync
 from playwright.sync_api import Browser, expect
 
 from tests.cluster import connect_sync
-from tests_browser.conftest import DATABASE_URL, Smoke
+from tests_browser.conftest import DATABASE_URL, Smoke, enroll_staff
 from tests_browser.paying import (
     DECIDED_WITHIN_MS,
     give_address,
@@ -205,7 +205,9 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
 ) -> None:
     """The sandbox's carrier bills the parcels of the journeys above, by its own
     prices; the staff pages take its file, and a person takes a difference as ours."""
-    watched = sign_in_staff(smoke, browser, "carrier-staff@example.com")
+    email = "carrier-staff@example.com"
+    secret = enroll_staff(email)
+    watched = sign_in_staff(browser, smoke.self_url, email, secret)
     page = watched.page
     page.goto(f"{smoke.self_url}/_fake/")
     with connect_sync(DATABASE_URL) as conn:
@@ -242,7 +244,9 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
 def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -> None:
     """Each staff page, the quote's share bar among them, with rows from
     the journeys above."""
-    watched = sign_in_staff(smoke, browser, "policy-staff@example.com")
+    email = "policy-staff@example.com"
+    secret = enroll_staff(email)
+    watched = sign_in_staff(browser, smoke.self_url, email, secret)
     for link in (
         "/staff/markets",
         "/staff/markets?country=SG&goods=500.00&currency=SGD&hs=610910"

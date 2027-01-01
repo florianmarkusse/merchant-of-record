@@ -173,6 +173,32 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   (the suite truncates between tests). The prod database role must not be
   granted `TRUNCATE` on ledger tables: to be done in the deploy slice.
 
+## Browser sign-in
+
+- For our local pages, start the seeded test server from this checkout on
+  `127.0.0.1:8741` with `mor_sandbox` and the main checkout's `.env.sandbox`
+  (see `docs/design-test-setup.md`). Confirm it bound before using it. The
+  server must use offline email previews. Run
+  `uv run python -m scripts.local_sign_in staff` or replace `staff` with
+  `merchant` for Sandbox Shop. The command creates synthetic people and
+  signs in through Playwright. It prints the path to the saved storage state
+  in `$CONVENTIONS_SESSION_DISK`.
+- To continue in Playwright MCP, open a tab in a new isolated context, then
+  use `browser_run_code_unsafe` with this function and the printed state path.
+  Keep the state file in the session folder and pass its path without reading
+  its cookies into chat.
+  ```js
+  async (page) => {
+    await page.context().setStorageState("/absolute/path/to/state.json")
+    await page.goto("http://127.0.0.1:8741/staff/merchants")
+  }
+  ```
+  For the merchant state, navigate to `http://127.0.0.1:8741/merchant`.
+- Use the owner's Chrome for real shop platform admins so the owner can
+  handle their passwords and passkeys. At the start of the step, open every
+  site it needs and ask once for all missing sign-ins and a visible Chrome
+  window. The local fake shop admins can be opened in Playwright.
+
 ## Trying a change
 
 What a change to one of these takes, beyond the full checks:

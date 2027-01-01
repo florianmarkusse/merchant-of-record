@@ -24,6 +24,7 @@ from postgresql_kit.administration import replace_database
 
 import tests.cluster
 from mor.config import DEV_SECRET_KEYS
+from tests_browser.signing_in import enrollment_secret
 
 
 # Every test fails on a thread started outside `thread_audit_allowed`
@@ -75,6 +76,10 @@ def run_command(*args: str) -> str:
     )
     assert done.returncode == 0, f"{args}: {done.stdout}\n{done.stderr}"
     return done.stdout
+
+
+def enroll_staff(email: str) -> str:
+    return enrollment_secret(run_command("python", "-m", "mor.staff", "enroll", email))
 
 
 def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:

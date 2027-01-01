@@ -163,6 +163,7 @@ candidates = [
 entry-points = [
     "deploy/deploy.py",
     "deploy/demo_shops/shops.py",
+    "scripts/local_sign_in.py",
     "scripts/markets.py",
     "scripts/shop_gateway.py",
     "deploy/merchant_certs.py",

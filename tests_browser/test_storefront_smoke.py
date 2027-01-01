@@ -7,7 +7,7 @@ import re
 
 from playwright.sync_api import Browser, expect
 
-from tests_browser.conftest import PORT, Smoke
+from tests_browser.conftest import PORT, Smoke, enroll_staff
 from tests_browser.paying import (
     DECIDED_WITHIN_MS,
     give_address,
@@ -15,7 +15,11 @@ from tests_browser.paying import (
     reload_until,
     type_card,
 )
-from tests_browser.signing_in import sign_in
+from tests_browser.signing_in import (
+    grant_merchant_access,
+    sign_in_merchant,
+    sign_in_staff,
+)
 from tests_browser.watched import open_page
 
 
@@ -103,7 +107,13 @@ def _pay_and_confirm(smoke: Smoke, browser: Browser, checkout: str) -> None:
 def _label_signed_in(smoke: Smoke, browser: Browser) -> None:
     """The same order, for a person who signed in to us with a browser that runs no
     script: a form we refuse keeps what was typed, and the label is a plain link."""
-    opened = sign_in(smoke, browser, "Sandbox Shop", "smoke@example.com")
+    email = "smoke@example.com"
+    staff_email = "staff-for-smoke@example.com"
+    secret = enroll_staff(staff_email)
+    staff = sign_in_staff(browser, smoke.self_url, staff_email, secret).page
+    grant_merchant_access(staff, "Sandbox Shop", email)
+    staff.context.close()
+    opened = sign_in_merchant(browser, smoke.self_url, email)
     page = opened.page
     page.get_by_role("link", name="sandbox-shop.example").first.click()
     page.get_by_role("link", name="Boxes").click()
