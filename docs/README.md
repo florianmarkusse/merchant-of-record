@@ -45,9 +45,12 @@ The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step.
 
-Then the slice next in line:
+Then, in this order:
 
-1. **The first real carrier module**, once the quotes decide which
+1. **One checkout button** (`plan-one-checkout.md`): our checkout inside a WooCommerce or
+   Magento shop's own page, chosen by delivery country, and hosted storefronts that open in
+   the visitor's likely country.
+2. **The first real carrier module**, once the quotes decide which
    (`plan-logistics-next.md`).
 
 Slices of their own, placed when needed:
@@ -126,6 +129,7 @@ Slices of their own, placed when needed:
 
 **Active plans**:
 
+- `plan-one-checkout.md`: one checkout button, routed by delivery country.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 
 **Input for slices not built yet**:
