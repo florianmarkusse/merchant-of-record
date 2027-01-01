@@ -13,11 +13,18 @@ performance overhead (zero reduction in coverage or replay determinism).
 
 ## Where this stands
 
-Steps 1 (`return-runs`) and 2 (`shop-runs`) are done. In `shop-runs` a shop that removed
-our app now gets an opening that reaches our app, so `"opened while it was removed"` is
-at ~40%; the rarest is `"no payment: the storefront closed"` (3.4–5%), and the budget is
-`most_examples = 3500`, `guard_minutes = 900`. **Next: step 3** (`shipment-runs`,
-`catalog-flow`, `confirming-runs`).
+Steps 1 (`return-runs`), 2 (`shop-runs`) and 3 (`shipment-runs`, `catalog-flow`,
+`confirming-runs`) are done. **Next: step 4** (`payout-flow`, `payout-runs`,
+`refund-flow`).
+
+Reach after step 3, on 252–304 runs against the soak of `01-Jan-2027`:
+`"a label cancelled by a person"` 3.5% to 7.9%, and `"waits though its merchant wants
+its label at once"` 2.0% to 4.6% (`catalog-flow`) and 4.2% to 6.7% (`confirming-runs`).
+The rarest now set these budgets: about 4.5% in `shipment-runs` (`most_examples` stays
+3500), 2.8% in `catalog-flow` (stays 6000), 5.5% in `confirming-runs` (3000, was 4500).
+
+A reach baseline for step 4 is the night's own logs (`~/.local/state/soak/mor/logs/`),
+beside `fuzz-trial` runs on 6 seeds, which is enough to see a rare milestone move.
 
 ## Steps
 
@@ -69,6 +76,8 @@ Tier: heavy — concurrent and serial fuzzers, reach verification on 200–300 r
   confirmation occurs reliably.
 - Measure reach on 200+ runs (checking no other milestone is thinned), update
   `deploy/soak.toml` budgets/guards from timed runs, and verify replay and full checks.
+
+Done.
 
 ### 4. Tighten `payout-flow`, `payout-runs`, and `refund-flow`
 
