@@ -5,7 +5,10 @@ hear of simple mistakes late. These steps build what they lack.
 
 ## Where this stands
 
-Structural tests run first. All steps are agreed with the owner. **Next: step 2**, in the conventions.
+Structural tests run first and `fuzz-trial` compares isolated copies on the same seeds.
+Both are local tools in conventions and need no deployment. All steps are agreed with the
+owner. **Next: step 3**, screenshots in merchant-of-record. Start with
+`tests/web/page_states.py` and the browser setup in `tests_browser/`.
 Steps 1 to 3 come before 2a of `plan-one-checkout.md`, which changes the payment page and needs
 all three. Step 4a depends on no other step, and 4b builds on it.
 
@@ -71,6 +74,8 @@ One command in `fuzz-check` for what sessions script by hand
   ends, stopped halfway included. It limits how many run at once by the machine's load.
 - Try it on a bug an earlier session planted and caught, one that was missed, a text that
   does not match and a copy that imports the wrong code.
+
+Done.
 
 ### 3. Screenshots of pages
 

@@ -205,9 +205,15 @@ What a change to one of these takes, beyond the full checks:
 - `deploy/soak.toml` is tried on the commit, beside the real soak:
   `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 uv run soak run
   --ref <commit>` (15 minutes), then its worktree removed.
-- A planted bug takes Hypothesis up to five minutes a seed to shrink: in the copy,
-  leave `Phase.shrink` out of the test's phases. A run cut off by a time limit
-  says nothing.
+- For one fuzzer use `uv run fuzz-trial TEST --seed N --examples N` from the
+  project root. Give the file and test name (`tests/…py::test_…`). Repeat
+  `--seed` for more pairs. Each copy runs the replay profile without shrinking.
+  `--plant FILE OLD NEW` changes one exact match in a separate copy. Only a
+  passing control and an assertion in the planted test count as caught. A
+  timeout (`--timeout` in seconds, default 600) says nothing.
+  `--against main` compares each milestone on the same seeds, before and after,
+  in each clean run's `comparison.txt`. The command prints the folder that
+  holds the logs until the session ends.
 - A fuzzer that misses a planted bug is first asked whether its runs reach the
   state the bug needs: a double match needs two payouts open at once, which
   the start of the run has to make. How often it finds one is counted in distinct
