@@ -9,11 +9,13 @@ Structural tests run first, `fuzz-trial` compares isolated copies on the same se
 `scripts/screenshots.py` captures the synthetic page states and invoice PDFs. These tools run
 locally and need no deployment. Step 2a of `plan-one-checkout.md` has the three tools it needs.
 
-**Next in this plan: step 4a**, local sign-in. Start with `tests_browser/signing_in.py`.
-Step 4b builds on 4a.
+Local staff and Sandbox Shop sign-in use `uv run python -m scripts.local_sign_in staff`
+or `merchant`. The command saves Playwright state in the session folder. The browser
+instructions are in `.ai/rules/commands-and-tests.md`, Browser sign-in.
 
-Waiting on the owner, for step 4b: a mailbox that gets nothing but the sign-in codes, and
-enrolling its staff person on the sandbox.
+**Next in this plan: step 4b**, sandbox sign-in. Start with `scripts/local_sign_in.py`
+and the browser forms in `tests_browser/signing_in.py`. It waits for the owner to supply a
+mailbox that gets only the sign-in codes and enroll its staff person on the sandbox.
 
 Every `ssh` goes on asking first. A command that could only look at the test servers was
 considered and left out for now: 3 of 149 sessions reached a server.
@@ -101,6 +103,8 @@ Tier: standard — the sign-in helpers of the browser tests, as a command.
   owner's Chrome, as Playwright would need the owner's passwords and passkeys: a step opens
   every site it will use at its start, and asks once for all missing sign-ins and for a visible
   Chrome window.
+
+Done.
 
 ### 4b. Signed in on the sandbox
 
