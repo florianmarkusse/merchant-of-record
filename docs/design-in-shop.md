@@ -2,7 +2,8 @@
 
 Status: built (order copies, merchant's own address, extension protocol, WooCommerce and
 Magento PHP extensions, and BigCommerce Orders V2 REST order copies; revised with the
-owner's answers of 30-Dec-2026). It adds to `design-storefront.md` (S).
+owner's answers of 30-Dec-2026). Designed and not built: one checkout button and our
+checkout inside the shop's page (§2, `plan-one-checkout.md`). It adds to `design-storefront.md` (S).
 
 Decided with the owner: Haravan comes last; paid orders are written back to the shop, and
 stay on our platform too; the storefront we host stays; what varies is a small adapter on
@@ -42,25 +43,31 @@ its terms forbid.
 
 ## 2. One way into a checkout
 
+Built today: a "Buy from abroad" form beside the shop's checkout button, the two requests on
+checkouts, and our full page. The rest of this section is the design `plan-one-checkout.md`
+builds.
+
 The storefront's cart, the API and the extension end in the same function that makes a
 session (`create_session`), and the storefront and the extension, which sell from our
-catalog, share the one before it too (`mor.storefront.selling.sell`). The extension is a client of ours, with one protocol for every platform:
+catalog, share the one before it too (`mor.storefront.selling.sell`). The extension is a
+client of ours, with one protocol for every platform:
 
 ```
-buyer's browser        the shop, our extension              ours
-  │  cart: buy from ───▶ │ signed: variants, quantities, ─▶ │ session, as for a cart,
-  │  abroad, to SG       │ country                          │ or why not
-  │ ◀── redirect ─────── │ ◀── the checkout's address ───── │
-  │  pays at checkout.merchant.com ────────────────────────▶│
+buyer's browser            the shop, our extension               ours
+  │ cart: deliver to TH      │ ◀── countries we sell into ─────── │ (kept, asked again hourly)
+  │ the shop's checkout ───▶ │ home, or the shop's own: its form  │
+  │                          │ TH: signed: variants, quantities,  │
+  │                          │ country, typed details ──────────▶ │ session, or why not
+  │ ◀── its checkout page,   │ ◀── the checkout's address ─────── │
+  │     our checkout in it   │                                    │
+  │  pays in the frame, at checkout.merchant.com ───────────────▶ │
+  │ ◀── "paid" ────────────────────────────────────────────────── │
+  │ the shop's thank-you ──▶ │ signed: how does it stand? ──────▶ │ `paid`: empty the cart
 ```
 
 - **It sends variant ids, quantities and a country, never a price.** We price from our own
   catalog with the storefront's functions, so a changed shop page cannot change what is
   paid. What we may not sell is refused with its reason.
-- **The shop's pages keep the shop's own prices**, and the buyer first sees ours at our
-  checkout, before it pays. Beside the button to it the cart says so: the price there
-  has our fees in it, and shipping, duties and taxes come on top. Decided with the owner
-  on 30-Dec-2026; what showing our prices takes is under "Later" below.
 - **Server to server and signed**, with a key per connection. Nothing secret is in a page.
   The merchant makes the key on its page "Sell in your shop" (`mor.web.shop_selling`),
   sees it once and pastes it into the extension, in one piece: which shop it is, a point,
@@ -70,45 +77,225 @@ buyer's browser        the shop, our extension              ours
   country; in prod no shop yet, as no hosted storefront (`selling_blocker`). An open
   checkout can be paid while the shop has our app, also after its key was taken away.
 - **Home buyers never meet us.** If we do not answer, the shop's own checkout goes on for
-  them, and a buyer abroad is told to try again.
-- **Coupons and gift cards of the shop do not carry over** in the first version, and the
-  page says so before the buyer leaves the cart.
-- **Checkout is a page at the merchant's address, not a frame.** Its cookies are then the
-  page's own, a wallet has one name to register, and it works without JavaScript. It
-  names us as the seller, as our own host does.
+  them, and a buyer abroad stays in the cart and is told to try again.
+
+### Which checkout a buyer gets
+
+One "Deliver to" choice, in the cart and above the checkout form, decides it. Neither form has
+a country field of its own beside it.
+
+| The country is | The buyer gets |
+|---|---|
+| the shop's home country | the shop's form, always |
+| covered by us, not by the shop | our checkout |
+| covered by the shop, not by us | the shop's form |
+| covered by both | what the merchant set |
+| covered by neither | the cart, back at the home country: "We do not deliver to Germany yet", and the countries that work |
+
+- **Where the choice starts**: what the buyer chose before, its account address, the shop's own
+  location lookup by IP address, then the shop's home country. We never get the buyer's IP
+  address from a shop.
+- **The shop's server decides**, as the buyer reaches the shop's checkout, so a mini-cart or a
+  direct link works too, and so does a browser without JavaScript.
+- **The merchant's setting** is one choice for all countries both deliver to: "your own
+  checkout", where it starts, or "BorderTabby". It lives in the extension's settings in the
+  shop, beside the key: only the shop's server uses it, and the countries the shop delivers to
+  are known there alone. We hold no copy. A country the merchant wants to leave to us by
+  itself, it takes out of its shop's own shipping countries.
+- **The countries we cover** are in our answer and nowhere in the extension. They say where we
+  sell at all. Whether this cart may go there is answered as the checkout starts.
+- **Said before payment**: BorderTabby is the seller, the price will differ from the shop's,
+  with our fees in it and shipping, duties and taxes on top, and the shop's coupons and gift
+  cards do not carry over.
 
 ### The protocol
 
-Two requests, at our own host (`mor.web.extension` has their shape). Each names its shop in
+Three requests, at our own host (`mor.web.extension` has their shape). Each names its shop in
 `BorderTabby-Shop` and is signed in `BorderTabby-Signature`: HMAC-SHA256 in lowercase hex,
 with the secret, over the method, the path and the body, a line feed after each of the
 first two. `extensions/protocol/signed_requests.json` has signed examples for the tests of
 an extension in any language. There is no time in a signature: a request heard and sent
-again gives nothing but the checkout it gave before.
+again gives nothing but the checkout it gave before, or the list anyone can read at our
+checkouts.
 
 | Request | Answer |
 |---|---|
-| `POST /extension/v1/checkouts`: an id, variants with quantities, a country, the cart's address | the checkout and its address, or why not |
-| `GET /extension/v1/checkouts/{id}` | `open`, `paid` or `over` |
+| `GET /extension/v1/countries` | `{"countries": ["ID", "SG", …]}`, sorted; empty while the shop may not sell |
+| `POST /extension/v1/checkouts`: an id, variants with quantities, a country, the cart's address, the thank-you page's address, and details if the buyer typed some | the checkout and its address, or why not |
+| `GET /extension/v1/checkouts/{id}` | `open`, `paying`, `paid` or `over` |
+
+`details` is an object of `name`, `email`, `phone`, `line1`, `line2`, `city`, `region` and
+`postcode`, each optional text of at most 200 characters. They are never a reason to refuse: a
+value that does not fit the country is left out, and its field is marked for the buyer. What an
+unreadable or refused request held is not logged, as no body is.
 
 An extension has to:
 
-- **give each press of the button an id of its own**, and send the same id and the same
-  body again when no answer came. We keep each id for good (`shop_checkout`) and answer a
-  repeat with the same checkout. The same id with another body is refused. A refusal is not
-  kept, so its id is free;
+- **keep the last list of countries**, ask again once it is an hour old, wait two seconds at
+  most and, without an answer, go on with the one it has and ask again after five minutes. Our
+  401 (the key was taken away) empties it. Without a list the shop is as if we were not there.
+  The hour only decides how fresh a list is: a country closed since is refused when a checkout
+  starts;
+- **give each new checkout an id of its own**, and send the same id and the same body again
+  when no answer came. We keep each id for good (`shop_checkout`) and answer a repeat with the
+  same checkout. The same id with another body is refused. A refusal is not kept, so its id is
+  free;
+- **keep the body only until it is answered**, as it may hold details, and after that the
+  checkout's id and address and the lines it was for;
 - **show our sentence as it is** when we refuse, the cart's and each line's, and leave the
   buyer at the cart. The sentences say that something is not sold abroad, never what the
   merchant has yet to do;
 - **say "try again" when we do not answer**, and touch nothing of the shop's own checkout;
-- **ask how the checkout stands** when the buyer is back at the cart, and empty the cart
-  only on `paid`. A buyer who paid stays on our order page, so the shop learns it here.
-
-The country is where the buyer said to live. Checkout begins with it chosen, and the buyer
-may choose another there.
+- **empty the cart only on `paid`**, asked from its server about the checkout in the buyer's
+  own session there, never on a message or an address in the browser.
 
 An extension holds no rule of ours: no tax, fee, stock or country logic. If one needs an
 `if` about a price, it belongs in our answer.
+
+**A second press**, or the checkout page loaded again. The shop first asks how the last
+checkout stands:
+
+| It is | Then |
+|---|---|
+| `paying` | it is shown again, whatever country is chosen now. "Pay another way" there ends the payment, so nobody pays twice by switching |
+| `open`, for the same lines, and the buyer brings no new details | it is shown again, with the country chosen now |
+| `open`, but the lines changed or the buyer comes from the shop's form with details | a new id and a new checkout |
+| `paid` | the thank-you page |
+| `over`, or there is none | a new id and a new checkout |
+
+A checkout that is left is not cancelled. It holds no goods, as goods are taken only when the
+buyer presses pay, and it ends by itself after 24 hours. Until then a tab still open on it can
+pay it. That is the buyer's own doing in two tabs, and that payment gets its own order.
+
+### Our checkout in the shop's page
+
+Our checkout is a frame in the place of the shop's form, between the shop's header and footer.
+We do not rewrite the shop's fields: abroad we are the seller, so address, price, the seller's
+name and the payment are ours, and themes and plugins change those fields from shop to shop.
+
+- **Only that shop may frame it.** `frame-ancestors` names one origin, that of the cart's
+  address in the signed request, kept on the session. The browser holds every page above ours
+  to it, so a shop that is itself in a frame gets none. A checkout that did not come from a
+  shop keeps `'none'`.
+- **The shop's page has a link to our full page**, and its script puts the frame in the link's
+  place. The link goes only once the frame said `ready`. So without JavaScript, or when the
+  frame fails, the buyer pays on the full page: the same address and the same checkout.
+- **The frame's element** has `allow="payment *"` and no `sandbox`. The checkout uses no cookie,
+  so a browser that blocks them in frames changes nothing.
+- **The country comes from the shop's page**, as `?country=` in the frame's address, and is not
+  a field in the frame. A code is no personal data. A country this cart may not go to gets
+  our sentence there.
+
+**The messages** between the two pages, by `postMessage`, each `{"bordertabby": 1, "type": …}`:
+
+| From | Type | Carries | What the other does |
+|---|---|---|---|
+| frame | `ready` | | takes away the link |
+| frame | `height` | pixels | sets the frame's height |
+| shop | `country` | a code | shows the address form for it, what was typed still in it. A price already shown is no longer offered |
+| shop | `give_details` | | answers with `details` |
+| frame | `details` | the address form's fields as they are | the shop fills in its own form |
+| frame | `paid` | | goes to the thank-you page, whose server asks us |
+
+- Each side sends to the other's exact origin, never `*`, and takes a message only from that
+  origin and that window, in a shape it knows. Ours has the shop's origin from the session;
+  the shop's has ours from the address we answered.
+- **`give_details` is sent only once the buyer picked a country that the shop's own form
+  serves**, so a shop learns nothing of a buyer who stays with us. Card details are in the
+  payment provider's frame, where neither page can read them.
+
+**Switching before payment**, so that nothing is typed twice:
+
+- From the shop's form to ours: the shop's script posts the form and the country to the shop's
+  own server, which sends the details in the signed request.
+- From ours to the shop's form: the shop's script posts the details it got to the shop's own
+  server, which fills its form with them.
+- Between two countries of ours the form stays.
+- What does not fit the new country, such as a postcode or a province, is left empty and marked.
+- Details are never in an address or a log. Without JavaScript the buyer types them again.
+
+**Paying inside a frame.** Stripe, our first provider,
+[advises against it](https://docs.stripe.com/payments/payment-element/best-practices): "Avoid
+placing the Payment Element within another iframe because some payment methods require a
+redirect to another page for payment confirmation." The card form itself is always a frame, and
+one more around it is no obstacle. The redirect is: a page that redirects inside a frame
+changes that frame and not the whole page, and a bank may refuse to open in one, as Stripe's
+staff said [of iDEAL](https://github.com/stripe/react-stripe-js/issues/63). So for a method that
+redirects, the whole page goes to our checkout first, and from there to the bank:
+
+| Method | Where |
+|---|---|
+| card | in the frame. Stripe's `redirect: "if_required"` stays on the page, and its 3-D Secure opens [in a pop-up inside the page](https://docs.stripe.com/payments/3d-secure/authentication-flow) |
+| PayNow, PromptPay | in the frame: we draw the [QR code](https://docs.stripe.com/payments/paynow), and the buyer pays in its bank's app |
+| a method that redirects (a bank's own page, most e-wallets) | the full window |
+| Apple Pay, Google Pay | not offered in a frame at first (below) |
+
+- **Which methods need the full window is data** of the provider account (`in_frame` or
+  `full_window`), never a branch. For such a method the pay form has `target="_top"`, so our
+  full page replaces the shop's before the provider is asked for anything. This works
+  without a script.
+- **A card falls back the same way**: where a provider can confirm one only by leaving the
+  page, its card is `full_window`.
+- **Wallets** need `allow="payment *"`, [Safari 17 or later](https://docs.stripe.com/apple-pay?platform=web),
+  and both names registered with Stripe: the checkout's and the shop's own. A shop's
+  `Permissions-Policy` header can also forbid them. `design-wallets.md` has the registering.
+- **Not in Stripe's docs**, so tried in its sandbox before the first real provider goes live in
+  a shop: a card with 3-D Secure in our frame inside a page of another origin. An older way of
+  Stripe's tells `window.top` that the bank is done, which here is the shop's page; we do not
+  use it. What Adyen says of frames was not found. If the trial fails, cards become
+  `full_window`, and nothing else of this design changes.
+
+(Read on 01-Jan-2027.)
+
+### After payment
+
+- **The buyer lands on a thank-you page in the shop**, the extension's own. It is not the
+  platform's order page, which shows the merchant's price and needs the copied order (§4), made
+  later. It holds our confirmation in a frame, `/c/{session}/confirmation`: the order's number,
+  the price paid, and links to the invoice and to the page that follows the parcel, which open
+  in a window of their own. The name, address and email are not in it.
+- **From the frame** the shop's page goes there on `paid`. Our page shows a link to it too, with
+  `target="_top"`, for when that message is lost.
+- **From the full window** we send the browser there, as `merchant_page` does already
+  (`design-payments.md` §6): the thank-you address with `session_id` added. A bank's app may
+  open it in another browser, where the shop has no session, so the id has to be in the address.
+  The shop's server asks us about the id, keeps it and redirects to the address without it
+  before any page is shown, so no script of the shop sees it. The shop's access log does. What
+  the id opens ends with the session, 24 hours after it began.
+- **The cart is emptied** only if that checkout is the one in the buyer's session and we say
+  `paid`. Another's id shows its confirmation and leaves the cart alone.
+- **While the payment is still being decided** (`paying`), the thank-you page shows our waiting
+  page in the frame and leaves the cart.
+
+### How long a buyer's details are kept
+
+**7 days after a checkout ended**, decided with the owner and not built. It holds for every
+checkout, from a shop, a storefront or the API, and nothing deletes them today.
+
+- **What goes**: the details a shop sent, and each address the buyer gave, without the one its
+  order was made with. So a checkout nobody paid keeps none, and a paid one keeps the order's.
+- **What stays**: the country, the goods, the prices and the quotes, without a person in them.
+  How long an order's address and its invoice are kept is for an adviser (`design-payments.md`
+  §9).
+- **Why 7 days**: for a buyer who writes "I paid and heard nothing", whom we then find by name
+  or email. News of a payment can come late, as Stripe alone
+  [sends it again for 3 days](https://docs.stripe.com/webhooks). No step of ours needs the
+  details once a checkout ended: a capture reported after that makes no order and is refunded
+  in full (`design-refunds.md` §5), for which the payment provider's id is enough. So 24 hours
+  would work too, and only such a buyer would be harder to find. At 30 days we would hold
+  addresses of people who bought nothing, without a use for them.
+- **How**: as a session ends (`expired`, `canceled` or `completed`), a fact is scheduled 7 days on,
+  `checkout_details_erasure_due`. Time only starts the step. Under the session's lock it does
+  nothing while a payment of that session is not final, and a session in `paying` has not ended.
+- **In the tables**: what a shop sent is a row of `checkout_details`, one per session, written
+  with it and deleted whole. It may be incomplete, so it is no `checkout_address`. Quotes point
+  at a `checkout_address`, so its row stays with its country, and the rest becomes null with
+  `erased_at` set, by a CHECK all or nothing. Its trigger allows that one change and no other.
+  `shop_checkout.request_sha256`, which is of a body with details, becomes null as well, and a
+  repeat of that id is then refused as `request_reused`.
+- **Outside our database**: backups hold them for up to 14 days more
+  (`deploy/backup-folder-README.md`). The shop keeps
+  what its own form was given, under its own policy.
 
 ### Later: our prices on the shop's pages
 
@@ -124,7 +311,7 @@ would see our price, or "not sold there", on product pages, lists, search and th
   Magento: a cached page per country, as
   [ESW has it](https://developer.esw.com/adobe-commerce-magento/integration/calculated-pricing-cache-setup).
   BigCommerce: not known, probably a script.
-- The country is the buyer's own choice, never guessed, and home buyers see no change.
+- The country is the one of "Deliver to" (§2), and home buyers see no change.
 
 ## 3. The merchant's own address
 
@@ -377,6 +564,10 @@ Read on 30-Dec-2026.
       addresses are taken, the totals are the merchant's exact amounts, `GET
       /v2/orders?email=…` pages and ends with 204, and a cancelled order is no longer
       found. Cancelling sent no email. Still to check: that making one sends none.
+
+What these say of the "Buy from abroad" form in the cart is what runs until
+`plan-one-checkout.md` replaces it with the "Deliver to" choice of §2. The hooks they name
+stay the places to put it.
 
 **To check in the step that needs it, on a real install:** what an order does to stock on
 each platform, whether it sends emails, and whether the shop's cart blocks let us put our

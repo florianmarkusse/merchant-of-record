@@ -34,6 +34,11 @@ work for a person. At our own host it is one name, once, with either PSP. Stripe
 PSP (`design-psp-integration.md` §3), so names are registered by a call; `by_hand` below
 is for a later one.
 
+**In a shop's own page** our checkout is a frame (`design-in-shop.md` §2). Stripe then wants
+[both names registered](https://docs.stripe.com/apple-pay?platform=web), the shop's own too, and
+Apple Pay works there from Safari 17 on (read on 01-Jan-2027). Wallets are not offered in a
+frame until the shop's name can be registered as well.
+
 ## 3. What we would build
 
 - **`PaymentMethod` gets `apple_pay` and `google_pay`**, in an account's `methods` as the

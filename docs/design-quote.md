@@ -754,8 +754,9 @@ given. They are never changed, and the session points at the newest.
 - Fields: name, email, phone, address lines, city, region, postcode,
   country (below).
 - This is personal data. It is never logged, only synthetic in tests and
-  the seed, and kept only in the database. Retention and data residency
-  are compliance touchpoints for an adviser, not answered here.
+  the seed, and kept only in the database. How long that of an unpaid
+  checkout is kept is in `design-in-shop.md` §2; an order's, and
+  data residency, are for an adviser.
 - A changed address makes a new quote; the old one stays as it was
   (immutable).
 

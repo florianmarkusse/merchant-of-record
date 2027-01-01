@@ -9,17 +9,17 @@ platforms, open in the visitor's likely country instead of asking first.
 
 ## Where this stands
 
-Agreed with the owner, nothing built. **Next: step 1a**, which depends on nothing. Step 5
-depends on no other step and may go first.
+Agreed with the owner, nothing built. Step 1a's design is `design-in-shop.md` §2. **Next: step 1b**,
+which depends on nothing else. Step 5 depends on no other step and may go first.
 
 What runs today is the "Buy from abroad" form beside the shop's checkout button, which sends
 the buyer to our full page, and a storefront whose first page asks for the country.
-`design-in-shop.md` and `design-storefront.md` describe that until steps 1a and 5 rewrite
-them.
+`design-in-shop.md` §2 has the design to build and says what runs today; its §6 names today's
+form until steps 3 and 4 replace it, and `design-storefront.md` describes the country page
+until step 5.
 
 Waiting on the owner, each asked in its step with a proposal:
 
-- How long the details of a buyer who never paid are kept (step 1a; blocks 1b).
 - Which country file the storefronts use, with its licence (step 5).
 - The go-ahead for deploying to both servers (step 6).
 
@@ -93,13 +93,13 @@ Tier: heavy — overturns a recorded decision and settles how personal data is k
   above: the countries request, the buyer's details in the request that starts a checkout,
   the messages between frame and shop page, the thank-you page, the merchant's setting and
   where it lives.
-- Propose how long an unpaid checkout's details are kept, and wait for the owner's answer.
-  `checkout_session` expires 24 hours after it is made (`design-quote.md`), which ends the
-  selling, not the data.
+- How long an unpaid checkout's details are kept: 7 days after it ended.
 - Say what a second press does: the protocol refuses the same request id with another body, so
   a buyer who switches with new details needs a new id, and the checkout before it is left.
 - Payment provider rules come from their current docs: card fields and wallets in a nested
   frame, and the `allow` attributes they need. Say which methods leave the frame.
+
+Done.
 
 ### 1b. The two requests
 
@@ -107,10 +107,19 @@ Tier: heavy — changes the signed protocol, and stores personal data.
 
 - `GET /extension/v1/countries` in `mor.web.extension`, from `mor.checkout.countries.sold_into`
   (`open_for` is the same for given categories). The details, optional, on
-  `POST /extension/v1/checkouts`, through `mor.extension.checkouts.start_in_shop`, and their
-  deletion.
+  `POST /extension/v1/checkouts`, through `mor.extension.checkouts.start_in_shop`, with the
+  thank-you page's address, and the state `paying`.
+- The session keeps the origin that may frame it. `AfterPayment.MERCHANT_PAGE` with the
+  thank-you address as `return_url` already sends a paid buyer there.
+- The deletion is its own commit, and may be its own session: `checkout_details`, `erased_at`
+  on `checkout_address` with its trigger and CHECK, and the fact scheduled as a session ends.
+  `read_address` returns fields that are never null today, and its callers in `mor.web.api`,
+  `mor.web.buyer` and `mor.payments.flow` can meet an erased row; those that read an order's
+  address cannot.
 - The client in `extensions/php/CheckoutClient.php`, and signed examples in
-  `extensions/protocol/signed_requests.json`.
+  `extensions/protocol/signed_requests.json`. Today each press after an answer starts a new
+  checkout (the payload is forgotten), which would make one per page load: it has to follow the
+  table under "A second press".
 - Tests in `tests/extension/`: not signed, a kept list when we do not answer, details that do
   not fit the country, no details in a log, and deletion when due.
 
@@ -122,11 +131,13 @@ Tier: heavy — the payment page and its framing policy.
   shop names that shop's origin instead, as `embedded_policy` does for a shop's admin; every
   other one keeps `'none'`. Checkout's pages use no cookies, so a browser that blocks them in
   frames does not matter.
+- `in_frame` or `full_window` per method of a provider account; the fake offers one of each.
 - The frame's height, filling in and handing back the details with the origin checked on both
   sides, the confirmation, and our full page as the fallback.
 - The fake's card form posts to the PSP's top-level page, which ends at `return_url`
   (`design-payments.md`, Card fields): from inside a frame that has to end on the shop's
-  thank-you page, not on our page.
+  thank-you page, not on our page. Stripe's own stays on the page (`redirect: "if_required"`),
+  so the fake needs that way too, with its 3-D Secure in a pop-up.
 - Browser tests in `tests_browser/` with the fake's three test cards, and one that another
   site cannot frame it. A page whose card form did not load still shows "Continue to
   payment", so a paid order alone does not prove the form.

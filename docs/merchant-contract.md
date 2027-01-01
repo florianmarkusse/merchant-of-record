@@ -18,7 +18,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 4 | We decide the customs code that is declared; the merchant's is a hint | `design-shipments.md` §4 |
 | 5 | We offer apparel only for now | `design-shipments.md` §12 |
 | 44 | The merchant lets us copy its products, texts, photos and brand from its shop into the international storefront, and sell them there through our own checkout. Agreed before it gets our app | `design-storefront.md` §12 |
-| 46 | Where the merchant puts our extension in its own shop, buyers abroad go from its cart to our checkout. What they buy there is our sale, on the same terms as an order from its storefront: where a term here says storefront, it means these orders too. The merchant keeps the extension's key to itself, and takes it away or makes a new one if somebody else may have it | `design-in-shop.md` §2 |
+| 46 | Where the merchant puts our extension in its own shop, buyers abroad pay at our checkout, which opens inside its shop's own page. For a country both it and we deliver to, the merchant chooses whose checkout the buyer gets. Details a buyer typed in the shop's checkout come to us when it goes on with us, and the other way round, and each of us uses them for that purchase only. What buyers buy at our checkout is our sale, on the same terms as an order from its storefront: where a term here says storefront, it means these orders too. The merchant keeps the extension's key to itself, and takes it away or makes a new one if somebody else may have it | `design-in-shop.md` §2 |
 
 **Shipping costs**
 
