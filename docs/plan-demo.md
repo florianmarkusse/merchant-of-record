@@ -149,6 +149,19 @@ What is as it is on the demos:
 - BigCommerce sends `orders@bordertabby.com` no mail when a copy is made (order 103) or
   cancelled (order 102).
 
+Step 8 is under way. The certificate job and the nginx blocks are on VPS 1, and the job runs
+clean each minute. `abroad-shopify.demo.bordertabby.com` is asked for as the Shopify demo's
+storefront. Left, in this order:
+
+- DNS, by the user: `*.sandbox.bordertabby.com` (A `159.195.147.238`, AAAA
+  `2a0a:4cc0:c1:c6f6:e817:d7ff:febe:6c6c`), and `abroad-shopify.demo.bordertabby.com` CNAME
+  `to-7mcoplpjbdd2zxg46d6wgvvx62.sandbox.bordertabby.com`.
+- Ask for `woo-checkout.demo.bordertabby.com` as the WooCommerce demo's checkout
+  (`/merchant/shop_01a2ce0ccdfe7016bc756de6087a07eb/address`), then its CNAME, which that
+  page names.
+- Certificates, redirects and a checkout on each, then the landing page, the README, and
+  this plan goes.
+
 For step 8:
 
 - The landing page is a plain file on VPS 2: copy `deploy/demo_shops/landing/` to
