@@ -9,8 +9,10 @@ platforms, open in the visitor's likely country instead of asking first.
 
 ## Where this stands
 
-Agreed with the owner, nothing built. Step 1a's design is `design-in-shop.md` §2. **Next: step 1b**,
-which depends on nothing else. Step 5 depends on no other step and may go first.
+Agreed with the owner. The design is `design-in-shop.md` §2, and its three requests are built on
+our side, in the PHP client and in the fake shop; no shop's pages use the new parts yet.
+**Next: step 1c**, which has to be done before a shop on prod sends details: nothing deletes them
+until then. Step 2 may go before it, and step 5 depends on no other step.
 
 What runs today is the "Buy from abroad" form beside the shop's checkout button, which sends
 the buyer to our full page, and a storefront whose first page asks for the country.
@@ -20,6 +22,11 @@ until step 5.
 
 Waiting on the owner, each asked in its step with a proposal:
 
+- Whether the details say which country they were typed for (step 3a). Without it a postcode, a
+  province or a phone number without its country code, typed for the shop's home country, stays
+  in our form where its shape also passes in the new one. Proposal: an optional `country` in
+  `details`, and where it differs the postcode and the province start empty and marked, and the
+  phone number gets that country's code.
 - Which country file the storefronts use, with its licence (step 5).
 - The go-ahead for deploying to both servers (step 6).
 
@@ -101,36 +108,47 @@ Tier: heavy — overturns a recorded decision and settles how personal data is k
 
 Done.
 
-### 1b. The two requests
+### 1b. The requests
 
 Tier: heavy — changes the signed protocol, and stores personal data.
 
-- `GET /extension/v1/countries` in `mor.web.extension`, from `mor.checkout.countries.sold_into`
-  (`open_for` is the same for given categories). The details, optional, on
-  `POST /extension/v1/checkouts`, through `mor.extension.checkouts.start_in_shop`, with the
-  thank-you page's address, and the state `paying`.
-- The session keeps the origin that may frame it. `AfterPayment.MERCHANT_PAGE` with the
-  thank-you address as `return_url` already sends a paid buyer there.
-- The deletion is its own commit, and may be its own session: `checkout_details`, `erased_at`
-  on `checkout_address` with its trigger and CHECK, and the fact scheduled as a session ends.
-  `read_address` returns fields that are never null today, and its callers in `mor.web.api`,
+- `GET /extension/v1/countries`, and details and a thank-you page on
+  `POST /extension/v1/checkouts` (`mor.web.extension`), with the state `paying`.
+- The details in `checkout_details`, filled into our address form as far as they fit
+  (`mor.checkout.details`), and `?country=` on our page.
+- The origin that may frame a checkout, `checkout_session.framed_by`.
+- The PHP client (`CheckoutClient::countries`, `buyAbroad` by the table under "A second
+  press") and the signed examples.
+
+Done.
+
+### 1c. Deleting the details
+
+Tier: heavy — deletes personal data, and adds a fact to a flow that moves money.
+
+- `design-in-shop.md` §2, "How long a buyer's details are kept": the fact
+  `checkout_details_erasure_due`, scheduled 7 days on as a session ends. Sessions end in
+  `mor.checkout.flow` (`_expire`) and as an order is made (`mor.orders.flow`).
+- `checkout_details` has a trigger against changes alone, so its row can be deleted.
+  `erased_at` on `checkout_address` needs its CHECK, and its trigger has to allow that one
+  change; `shop_checkout.request_sha256` becomes nullable, and a repeat of an erased request is
+  `request_reused` (`_claim` in `mor.extension.checkouts`).
+- `read_address` returns fields that are never null today. Its callers in `mor.web.api`,
   `mor.web.buyer` and `mor.payments.flow` can meet an erased row; those that read an order's
   address cannot.
-- The client in `extensions/php/CheckoutClient.php`, and signed examples in
-  `extensions/protocol/signed_requests.json`. Today each press after an answer starts a new
-  checkout (the payload is forgotten), which would make one per page load: it has to follow the
-  table under "A second press".
-- Tests in `tests/extension/`: not signed, a kept list when we do not answer, details that do
-  not fit the country, no details in a log, and deletion when due.
+- Sessions that ended before this is deployed have no such fact: schedule one for each, in the
+  migration or by a command.
+- Tests: deleted when due and not before, not while a payment is not final, an order's address
+  kept, and the fact late and twice. The quote and payment fuzzers then meet erased sessions.
 
 ### 2. Our checkout inside a shop's page
 
 Tier: heavy — the payment page and its framing policy.
 
 - `mor.web.csp.policy` sends `frame-ancestors 'none'` on every checkout. A checkout from a
-  shop names that shop's origin instead, as `embedded_policy` does for a shop's admin; every
-  other one keeps `'none'`. Checkout's pages use no cookies, so a browser that blocks them in
-  frames does not matter.
+  shop names that shop's origin instead (`CheckoutSession.framed_by`), as `embedded_policy`
+  does for a shop's admin; every other one keeps `'none'`. Checkout's pages use no cookies, so a
+  browser that blocks them in frames does not matter.
 - `in_frame` or `full_window` per method of a provider account; the fake offers one of each.
 - The frame's height, filling in and handing back the details with the origin checked on both
   sides, the confirmation, and our full page as the fallback.
@@ -147,8 +165,11 @@ Tier: heavy — the payment page and its framing policy.
 Tier: standard — builds what 1a designs, in the server-rendered pages.
 
 - `extensions/woocommerce/src/Cart.php` has today's form, its country list and the check of a
-  returning buyer. Country choice, routing, the frame, the thank-you page, and the merchant's
-  setting for countries both deliver to.
+  returning buyer. The client is ready: `CheckoutClient::countries` (kept for the whole shop,
+  emptied with a new key, its transport giving up after two seconds), and `buyAbroad` with the
+  thank-you page and the details. The thank-you page calls `checkCart`, which ends the state
+  `paid`; without that the next press leads there again. To build: country choice, routing, the
+  frame, the thank-you page, and the merchant's setting for countries both deliver to.
 - Cases: home, covered, both, neither, a country changed with the form half filled in (both
   ways), and our service down. On the local demo shop (`deploy/demo_shops/README.md`).
 
