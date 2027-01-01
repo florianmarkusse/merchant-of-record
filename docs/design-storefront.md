@@ -919,7 +919,9 @@ inventory. With [product tracking](https://docs.bigcommerce.com/developer/api-re
 all variants draw on one pool (§7), whose item we name `product-<id>`, as a variant
 may have the product's id. Under variant tracking each has its own, and untracked stock
 is not counted. Skip disabled variants and keep hidden products,
-digital goods and preorders off the storefront.
+digital goods and preorders off the storefront. The list of products and a product alone
+give the same pictures in different orders (seen on a real store on 01-Jan-2027), so we
+order them: the thumbnail, then `sort_order`, then id.
 
 **Decided for WooCommerce** ([docs](https://woocommerce.github.io/woocommerce-rest-api-docs/)
 and the source of 11.4.2 read 29-Dec-2026, tried on a real one with made-up goods on
@@ -962,7 +964,8 @@ and the source of 11.4.2 read 29-Dec-2026, tried on a real one with made-up good
   BorderTabby Partner organization (the owner makes both, as an app's distribution cannot be
   changed later; `bordertabby-dev` keeps `signed_key`), a price abroad, a product with more
   than 25 variants, and `shop/redact` 48 hours after an uninstall.
-- **BigCommerce**: exact `weight_units` values returned by Store Information.
+- **BigCommerce**: the `weight_units` of a store not set to kilograms (one that is
+  connects, and its weights are right).
 
 **To read in the docs when the part starts:** how Haravan
 installs an app and exposes products, inventory and webhooks.

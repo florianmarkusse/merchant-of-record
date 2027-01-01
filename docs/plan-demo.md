@@ -56,8 +56,7 @@ sealed TOTP with replay protection and 12-hour sessions) guards `/staff/*` and t
 control panel in `test` and `prod` (opt-in via `STAFF_SIGN_IN=1` in `dev`), with
 `python -m mor.staff` for CLI enrollment (`BorderTabby` / `BorderTabby Sandbox` /
 `BorderTabby Dev` issuers).
-**Next: step 6** (connect and verify the Shopify and BigCommerce SaaS demos;
-BigCommerce waits on opening a sandbox/trial store).
+**Next: the rest of step 6** (what is left is below).
 
 Step 2 is done: VPS 1 (`159.195.147.238`, Debian 13, 4 GB RAM) is live at
 `https://sandbox.bordertabby.com` (`HOST` and `HOST_IPV6` set in `deploy/deploy.py`,
@@ -110,7 +109,32 @@ label booking), cancellation + MSI stock compensation (`HOOD-FOR-M` 24 → 25), 
 sign-in access at `https://sandbox.bordertabby.com/merchant/`
 (`florian.markusse@bordertabby.com`).
 
-Step 6 waits on opening a BigCommerce sandbox/trial store.
+Step 6 is under way. Both shops are connected, approved, set up as the Magento demo (VN
+origin, maker, boxes) and live, each with the 4 products / 19 variants of
+`deploy/demo_shops/shared/products.json` beside the store's own samples, which stay
+unclassified:
+
+- **Shopify** (`Pasar Threads Shopify`, `mer_01a2ce79f74b70f99e69e9731d7b2902`, VND): app
+  `shopify` in `signed_key` mode, app version `bordertabby-5` at Shopify points to the
+  sandbox. Its public key `mor-1` is now the server's, so the laptop's `mor_sandbox` can no
+  longer reach that store. The embedded app opens and a second comparison differs in
+  nothing.
+- **BigCommerce** (`Pasar Threads BigCommerce`, `mer_01a2ce79f5b977dca60931b8f67c3c23`,
+  store hash `9xjtaim6qy`, EUR, prices include tax): a trial store that ends around
+  15-Jan-2027, with a read-only key, a write key and `once_confirmed` order copies. The
+  copies were tried through the adapter alone (orders 100 and 101, both cancelled).
+
+Left in step 6:
+
+- Deploy the commit that orders BigCommerce's pictures (asked, not answered yet), then see
+  the comparison of `9xjtaim6qy` differ in 0 products: 11 of 17 did in every run before.
+- Add the link to the hosted storefront to the Shopify store's main menu (approved by the
+  user; the admin page did not load).
+- A checkout on both hosted storefronts. The user pays them, as the agent may not pay on a
+  hosted site. Then the label download in Shopify's admin, and at BigCommerce the order
+  copy, confirming it and its cancellation.
+- Merchant sign-in for both merchants (asked, not answered yet), and a look that
+  `orders@bordertabby.com` got no mail about orders 100 and 101.
 
 ## Steps
 
