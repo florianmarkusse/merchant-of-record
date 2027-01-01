@@ -2,19 +2,14 @@ import asyncio
 import os
 import random
 from collections.abc import Iterator
-from datetime import UTC, datetime
 
 import pytest
 from hypothesis import HealthCheck, Phase, Verbosity, settings
 from postgresql_kit.administration import replace_database_async
 from postgresql_kit.connection import transaction
-from postgresql_kit.migration_runner import Migrated
 from postgresql_test_kit.digest import make_digest_view_async
 
-from mor.config import Environment
 from mor.db.connect import connect
-from mor.db.migrate import migrate
-from mor.dev_vendors.migrate import migrate_fakes
 from tests.budget import Profile
 from tests.cluster import (
     SCRATCH_DB,
@@ -25,7 +20,7 @@ from tests.cluster import (
     WORKER,
     only_run,
 )
-from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
+from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables, recreate_test_database
 from tests.run_clock import make_moments_view
 
 
@@ -112,14 +107,8 @@ def rng() -> random.Random:
     return random.Random(0)
 
 
-MIGRATED_AT = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-async def _migrate_test_database() -> None:
-    ours = await migrate(TEST_URL, MIGRATED_AT)
-    assert isinstance(ours, Migrated), ours
-    fakes = await migrate_fakes(TEST_URL, Environment.TEST, MIGRATED_AT)
-    assert isinstance(fakes, Migrated), fakes
+async def _prepare_test_database() -> None:
+    await recreate_test_database()
     await make_moments_view(TEST_URL)
     async with await connect(TEST_URL) as conn, transaction(conn):
         await make_digest_view_async(conn, schemas=("public", "fake_vendor"))
@@ -144,8 +133,7 @@ def migrated_test_database(test_cluster: None) -> str:
     """mor_test, created empty once per session and migrated with the real
     migrations/ and migrations_fake/ files: this is also the test that they
     apply cleanly."""
-    asyncio.run(replace_database_async(TEST_URL))
-    asyncio.run(_migrate_test_database())
+    asyncio.run(_prepare_test_database())
     return TEST_URL
 
 

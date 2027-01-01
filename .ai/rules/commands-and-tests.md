@@ -197,11 +197,14 @@ What a change to one of these takes, beyond the full checks:
   `docs/markets/` beside it): `build` of both on one UTC day, the page compared
   with `cmp` and the workbook cell by cell, then `check` of both on CSVs with a
   planted error of each kind the change touches.
-- A stylesheet or markup is looked at in every state of
-  `tests/web/page_states.py`: write their HTML to a scratch folder and take
-  screenshots with Playwright at 390 and 1200 pixels, light and dark, with the
-  old and the new stylesheet. The invoice is also rendered as a PDF, with 1 and
-  100 lines. The tests see none of this.
+- For a stylesheet or markup change, look at every state of each affected route:
+  `uv run python -m scripts.screenshots '/c/{session_id}' --output "$TMPDIR/checkout" --against HEAD`.
+  Omit `--against` for current styles only. Add a state name after the route
+  (for example `'card form'`) to capture just that state. Use the route pattern
+  as written in the route table. The test cluster supplies synthetic page states
+  and Playwright captures them at 390 and 1200 pixels in light and dark modes.
+  For `'/o/{token}/invoice'` the command also writes PDFs with 1 and 100 item lines
+  under the same output directory. Both versions use the current HTML.
 - `deploy/soak.toml` is tried on the commit, beside the real soak:
   `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 uv run soak run
   --ref <commit>` (15 minutes), then its worktree removed.

@@ -110,7 +110,7 @@ from tests.bank.support import bank_day, book_at_bank, look_again, open_bank, sh
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.disputes.support import dispute, our_dispute
-from tests.helpers import KEYS, VENDOR_TIMEOUT, Wired
+from tests.helpers import KEYS, VENDOR_TIMEOUT, Wired, empty_tables
 from tests.hosts.support import (
     ABROAD,
     Names,
@@ -138,6 +138,7 @@ from tests.payments.support import (
     pay_on_page,
     quoted_session,
     release,
+    with_setup,
 )
 from tests.payouts.support import fresh_rates
 from tests.people.support import ask, give, home, post, sign_in
@@ -1851,7 +1852,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     return pages
 
 
-async def page_states(setup: Setup) -> list[PageState]:
+async def _page_states(setup: Setup) -> list[PageState]:
     pages = [
         await _open(setup, "/staff/refunds", "none", "No refunds yet"),
         await _open(setup, "/staff/returns", "none", "No returns yet"),
@@ -1882,4 +1883,23 @@ async def page_states(setup: Setup) -> list[PageState]:
     # Once the session would have ended, its link no longer leads to the order.
     paid.clock[0] += SESSION_LIFETIME
     pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))
+    return pages
+
+
+async def page_states(database_url: str) -> list[PageState]:
+    """Collect every state from an empty test database."""
+    pages: list[PageState] = []
+
+    async def collect(setup: Setup) -> None:
+        pages.extend(await _page_states(setup))
+
+    await with_setup(database_url, WIRING, collect)
+    for scenes in (
+        storefront_pages,
+        copied_order_pages,
+        own_address_pages,
+        shop_selling_pages,
+    ):
+        await empty_tables(database_url)
+        pages.extend(await scenes(database_url))
     return pages

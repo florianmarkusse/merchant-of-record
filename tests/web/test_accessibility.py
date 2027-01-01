@@ -13,17 +13,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import override
 
-from tests.helpers import empty_tables
-from tests.payments.support import Setup, with_setup
-from tests.web.page_states import (
-    WIRING,
-    PageState,
-    copied_order_pages,
-    own_address_pages,
-    page_states,
-    shop_selling_pages,
-    storefront_pages,
-)
+from tests.web.page_states import page_states
 
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -225,27 +215,10 @@ def test_every_page_has_one_h1_ordered_headings_unique_ids_and_named_controls(
     faults: list[str] = []
     opened: set[str] = set()
 
-    def read(pages: list[PageState]) -> None:
-        for page in pages:
-            opened.add(page.route)
-            for fault in structure_faults(page.html):
-                faults.append(f"{page.route} ({page.state}): {fault}")
-
-    async def body(setup: Setup) -> None:
-        read(await page_states(setup))
-
-    async def at_storefront() -> None:
-        await empty_tables(database_url)
-        read(await storefront_pages(database_url))
-        await empty_tables(database_url)
-        read(await copied_order_pages(database_url))
-        await empty_tables(database_url)
-        read(await own_address_pages(database_url))
-        await empty_tables(database_url)
-        read(await shop_selling_pages(database_url))
-
-    asyncio.run(with_setup(database_url, WIRING, body))
-    asyncio.run(at_storefront())
+    for page in asyncio.run(page_states(database_url)):
+        opened.add(page.route)
+        for fault in structure_faults(page.html):
+            faults.append(f"{page.route} ({page.state}): {fault}")
     assert faults == []
     # A new page joins tests/web/page_states.py, or NOT_PAGES if it is none.
     assert opened == _page_routes()

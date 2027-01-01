@@ -43,14 +43,15 @@ async def invoice_pdf(markup: str) -> bytes:
     return pdf
 
 
-def _render(markup: str) -> bytes:
+def render_invoice_pdf(markup: str, css: str) -> bytes:
     # WeasyPrint makes an empty page of nothing.
     assert markup, "no document on stdin"
     fetcher = URLFetcher(allowed_protocols=())
-    stylesheet = CSS(string=INVOICE_CSS.read_text(), url_fetcher=fetcher)
+    stylesheet = CSS(string=css, url_fetcher=fetcher)
     document = HTML(string=markup, url_fetcher=fetcher)
     return document.write_pdf(stylesheets=[stylesheet])
 
 
 if __name__ == "__main__":
-    sys.stdout.buffer.write(_render(sys.stdin.buffer.read().decode()))
+    markup = sys.stdin.buffer.read().decode()
+    sys.stdout.buffer.write(render_invoice_pdf(markup, INVOICE_CSS.read_text()))

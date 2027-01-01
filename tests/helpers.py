@@ -3,7 +3,7 @@ import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Container
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal, LiteralString
 
 import conventions_core.tasks
@@ -13,7 +13,9 @@ import psycopg
 from email_kit.dev import OutgoingEmail
 from fuzz_check import replay
 from messaging_kit.outcome import Failed
+from postgresql_kit.administration import replace_database_async
 from postgresql_kit.connection import Connect, transaction
+from postgresql_kit.migration_runner import Migrated
 from postgresql_kit.rows import (
     all_values,
     has_row,
@@ -31,6 +33,8 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import DEV_SECRET_KEYS, Environment, Settings
 from mor.db.connect import Connection, connect
+from mor.db.migrate import migrate
+from mor.dev_vendors.migrate import migrate_fakes
 from mor.emails import into_mailbox
 from mor.ids import CarrierCode
 from mor.messaging.delivery import (
@@ -56,6 +60,16 @@ KEYS = parse_secret_keys(DEV_SECRET_KEYS)
 # recreated by every run (isolated per pytest-xdist worker when set).
 TEST_URL = tests.cluster.url(tests.cluster.TEST_DB)
 SCRATCH_URL = tests.cluster.url(tests.cluster.SCRATCH_DB)
+
+
+async def recreate_test_database() -> None:
+    """Recreate the suite's test database while the caller holds its run lock."""
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    await replace_database_async(TEST_URL)
+    ours = await migrate(TEST_URL, at)
+    assert isinstance(ours, Migrated), ours
+    fakes = await migrate_fakes(TEST_URL, Environment.TEST, at)
+    assert isinstance(fakes, Migrated), fakes
 
 
 async def empty_tables(database_url: str) -> None:
