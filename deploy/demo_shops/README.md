@@ -39,3 +39,32 @@ python3 deploy/demo_shops/shops.py up --public
 python3 deploy/demo_shops/shops.py install
 python3 deploy/demo_shops/shops.py cert <email>   # also renews; run it on a schedule
 ```
+
+The landing page is a plain file: copy `landing/` to
+`/opt/demo-shops/deploy/demo_shops/landing/`, nothing to restart.
+
+## The four demos
+
+`https://demo.bordertabby.com` links each shop and its storefront on the sandbox, with the
+test cards. Each holds the products of `shared/products.json`, ships from VN, and belongs to
+a merchant named Pasar Threads, whose pages are at `https://sandbox.bordertabby.com/merchant/`.
+
+| Shop | Storefront below `sandbox.bordertabby.com` | Order copies | Own address |
+|---|---|---|---|
+| `bordertabby-dev.myshopify.com` | `shopify-demo` | none, the merchant confirms | storefront: `abroad-shopify.demo.bordertabby.com` |
+| BigCommerce, store `9xjtaim6qy` | `bigcommerce-demo` | `once_confirmed` | none |
+| `woo.demo.bordertabby.com` | `woo-demo` | `once_taken` | checkout: `woo-checkout.demo.bordertabby.com` |
+| `magento.demo.bordertabby.com` | `magento-demo` | `once_taken` | none |
+
+- The BigCommerce store is a trial that ends around 15-Jan-2027. Its own pages show visitors
+  "coming soon"; its storefront with us is open.
+- The Market Tote is for sale on none of the four: its HS code gives no category.
+- The Shopify app's key is the sandbox server's, so a laptop cannot reach that store. Its
+  webhook addresses change only with `shopify app deploy --allow-updates`, on a copy of
+  `extensions/shopify/shopify.app.toml` with the sandbox's address and the app's id
+  (`python -m mor.shops show shopify`).
+- A checkout is walked by typing a test card into the card form, which comes from
+  `fake-psp.sandbox.bordertabby.com`. A page that fails to load it still shows "Continue to
+  payment", so a paid order alone does not prove the form.
+- In a browser that an agent drives, the window stays visible: hidden, it drops input and
+  takes no screenshots. Secrets are typed into the server by a person.

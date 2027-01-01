@@ -1,5 +1,5 @@
 """Deploy configuration, nginx templates, healthz route, and SQL checks
-(`deploy/deploy.py`, `docs/plan-demo.md` step 2)."""
+(`deploy/deploy.py`)."""
 
 import asyncio
 import random

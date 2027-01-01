@@ -30,7 +30,7 @@ from deploy_kit.config import (
 from deploy_kit.remote import Failed, VpsContext, app_uv_run
 
 
-# VPS 1 — BorderTabby sandbox (`docs/plan-demo.md` step 2).
+# VPS 1 — BorderTabby sandbox.
 HOST: Final = "159.195.147.238"
 HOST_IPV6: Final = "2a0a:4cc0:c1:c6f6:e817:d7ff:febe:6c6c"
 DEPLOY_USER: Final = "ubuntu"

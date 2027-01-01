@@ -25,6 +25,7 @@ Status as of 01-Jan-2027.
 | 9 | Paying merchants against the fake rail: which orders are safe to pay, the monthly run, its approval, the conversions that gather its money, its transfers and what our bank shows of them, what is late or did not arrive, and the balance and payouts in the merchant's API | `design-payouts.md` |
 | Layer 3 | Concurrent flow runs: shipments with tracking, carrier invoices with people deciding, settlement with the bank, payment, the order with its invoice, refunds with merchants asking and staff trying again, orders cancelled beside their booking, scan and bill, returns, disputes with staff answering and deciding, payouts with people approving and linking, shops connecting while their products are read, orders that wait for their merchant decided by several at once (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | Storefront & shop platforms | Catalog, stock pools, boxes, hosted international storefronts at per-merchant hosts, merchant sign-in (§1–5), order copies (`mor.order_copies`), merchant custom domains (`mor.hosts`), extension checkout protocol (`mor.extension`), and platform adapters for Shopify (read-only + embedded app), BigCommerce (read-only + REST V2 order copies), WooCommerce (read-only + PHP extension), and Magento 2 (read-only + PHP extension) | `design-storefront.md`, `design-in-shop.md`, `design-sign-in.md` |
+| Sandbox & demos | BorderTabby in `ENVIRONMENT=test` at `sandbox.bordertabby.com`, staff sign-in, certificates for merchants' own addresses, and a live demo of each of the four platforms from `demo.bordertabby.com` | `deploy/README.md`, `deploy/demo_shops/README.md`, `design-sign-in.md` §6 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
 `npx tsc`, the ast-grep rules, pytest with the fuzzers) are in
@@ -44,28 +45,21 @@ The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step.
 
-Then the slices next in line:
+Then the slice next in line:
 
-1. **Sandbox VPS & 4-platform demos** (`plan-demo.md`): staff sign-in (email code + TOTP),
-   optional SMTP in `test`, deploying BorderTabby in `ENVIRONMENT=test` to a VPS
-   (`sandbox.bordertabby.com`), hosting WooCommerce, Magento 2 and the demo index on a
-   second VPS (`demo.bordertabby.com`), and connecting and verifying all 4 platforms
-   (Shopify, BigCommerce, WooCommerce, Magento 2).
-2. **The first real carrier module**, once the quotes decide which
+1. **The first real carrier module**, once the quotes decide which
    (`plan-logistics-next.md`).
 
 Slices of their own, placed when needed:
 
-- **Apple Pay and Google Pay** (`design-wallets.md`): after the demos and once Stripe has
-  answered its §5.
-- **Haravan**: read-only platform adapter (`design-storefront.md` §12), postponed until
-  after the 4-platform demos.
+- **Apple Pay and Google Pay** (`design-wallets.md`): once Stripe has answered its §5.
+- **Haravan**: read-only platform adapter (`design-storefront.md` §12), not started.
 - **Notify**: buyer emails and merchant webhooks together, with a fake
   mailbox, the email to a merchant whose shop gives a SKU twice
   (`design-storefront.md` §4), and those to a merchant with an order that waits for it, one
   that is about to time out, and stock to correct in its shop (§7 there): no storefront goes
   live in prod before these (`design-payments.md` §11, `design-psp-integration.md` §6).
-- **Prod deploy** (builds on the sandbox deploy from `plan-demo.md`): `ENVIRONMENT=prod`
+- **Prod deploy** (builds on the sandbox deploy, `deploy/README.md`): `ENVIRONMENT=prod`
   with live accounts, prod `SECRET_KEYS` with a copy apart from backups, prod database role
   without `TRUNCATE` on ledger tables, and wildcard `*.bordertabby.com` A/AAAA records +
   the certificate job for merchants' custom domains (`design-in-shop.md` §3).
@@ -128,14 +122,10 @@ Slices of their own, placed when needed:
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
   `design-payments.md`, `design-shipments.md`, `design-carrier-invoices.md`,
   `design-refunds.md`, `design-disputes.md`, `design-payouts.md`,
-  `design-storefront.md`, `design-in-shop.md`, `design-sign-in.md` (§1–5; §6 in
-  `plan-demo.md`).
+  `design-storefront.md`, `design-in-shop.md`, `design-sign-in.md`.
 
 **Active plans**:
 
-- `plan-demo.md`: sandbox VPS deployment (`sandbox.bordertabby.com`), demo shops VPS
-  (`demo.bordertabby.com`), staff sign-in, and live demos of Shopify, BigCommerce,
-  WooCommerce and Magento 2.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 
 **Input for slices not built yet**:

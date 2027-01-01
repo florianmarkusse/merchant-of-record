@@ -1,4 +1,4 @@
-# The demo shops (`docs/plan-demo.md` step 3), the same on the laptop and on
+# The demo shops (README.md), the same on the laptop and on
 # VPS 2. Run through `shops.py`, which makes the passwords and the certificate.
 name: mor-demo-shops
 
