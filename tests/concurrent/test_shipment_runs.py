@@ -20,8 +20,10 @@ what a carrier said, shown first and confirmed a turn later; a changed rule run
 again over every shipment, one of them misread before; the clock moves. In one run
 in two, orders are cancelled (cancel_actions.py), mostly beside their booking or right
 after a scan the workers are about to take in, a person asks a carrier that has no
-call for it, and units were refunded before. A person refunds an order whose parcel
-never arrived, at times beside the event that says it turned up after all.
+call for it, and units were refunded before. Some runs start at such a rare path, one of
+them with a booked label's cancellation due at a carrier that a person may have to call.
+A person refunds an order whose parcel never arrived, at times beside the event that
+says it turned up after all.
 
 The monitor checks, one snapshot at a time, the payment rules
 (payment_checks.py), the label rules per account (label_checks.py), the
@@ -258,7 +260,10 @@ CONSUMERS = tuple(ConsumerName)
 # workers take in whole events.
 READING_TURNS = (1, 60)
 # Some runs start right before a rare path.
-type _Focus = Literal["extra", "poll_correct", "undelivered", "cancel_refund"] | None
+type _Focus = (
+    Literal["extra", "poll_correct", "undelivered", "cancel_refund", "cancel_by_hand"]
+    | None
+)
 FOCUSES: tuple[_Focus, ...] = (
     "extra",
     "poll_correct",
@@ -271,7 +276,7 @@ FOCUSES: tuple[_Focus, ...] = (
     None,
     None,
     None,
-    None,
+    "cancel_by_hand",
 )
 # What the driver does, the likelier the more often it is listed.
 ACTIONS = (
@@ -406,8 +411,12 @@ async def _make_accounts(
     focus: _Focus,
 ) -> list[_Account]:
     """One account per carrier, two guards and two tracking modes apart."""
-    by_hand = True if focus == "cancel_refund" else rng.randrange(2) == 0
+    cancels_focus = focus in ("cancel_refund", "cancel_by_hand")
+    by_hand = True if cancels_focus else rng.randrange(2) == 0
     guards = rng.sample(GUARDS, 2)
+    if focus == "cancel_by_hand":  # a `compensable` account cancels by its call
+        first = rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
+        guards = [first, rng.choice([guard for guard in GUARDS if guard != first])]
     if focus == "extra":
         other_guard = rng.choice(
             (DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE)
@@ -960,6 +969,25 @@ async def _start_with_orders(
                         state.run.clock[0],
                         stream(state.run),
                     )
+            case "cancel_by_hand":
+                # The first label is booked and its cancellation due, so a person
+                # and the first scan meet.
+                await _pay_sessions(state, conn, http, state.sessions[:1], ())
+                for order in await silent_labels(conn):
+                    await ask(
+                        conn,
+                        order.id,
+                        state.rng.choice(ASKERS),
+                        state.run.clock[0],
+                        stream(state.run),
+                    )
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[1:extra_paid],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
             case None:
                 await _pay_sessions(
                     state,
@@ -1102,7 +1130,8 @@ async def _one_run(seed: int) -> parallel_run.Ended:
     rng = parallel_run.seeded(seed, "picks")
     focus = rng.choice(FOCUSES)
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
-    cancels = True if focus == "cancel_refund" else rng.randrange(2) == 0
+    cancels_focus = focus in ("cancel_refund", "cancel_by_hand")
+    cancels = True if cancels_focus else rng.randrange(2) == 0
     async with started(seed) as live:
         run = live.run
         wired = live.wired
@@ -1127,7 +1156,7 @@ async def _one_run(seed: int) -> parallel_run.Ended:
             if index == 0 and focus is not None:
                 service = CARRIERS[0][1]
                 match focus:
-                    case "extra" | "cancel_refund":
+                    case "extra" | "cancel_refund" | "cancel_by_hand":
                         line1 = rng.choice(ADDRESS_LINES)
                     case "poll_correct":
                         line1 = rng.choice(
@@ -1167,6 +1196,8 @@ async def _one_run(seed: int) -> parallel_run.Ended:
                 actions.insert(min(4, len(actions)), "a person refunds the undelivered")
             case "cancel_refund":
                 actions.insert(0, "an order is cancelled")
+            case "cancel_by_hand":
+                actions.insert(min(2, len(actions)), "a person asks the carrier")
             case None:
                 pass
         await _start_with_orders(state, wired.http, focus)

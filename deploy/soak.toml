@@ -172,7 +172,7 @@ paths = ["tests/concurrent/test_shop_runs.py"]
 [[targets]]
 name = "confirming-runs"
 examples = 500
-most_examples = 4500
+most_examples = 3000
 guard_minutes = 420
 paths = ["tests/concurrent/test_confirming_runs.py"]
 

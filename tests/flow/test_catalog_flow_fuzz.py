@@ -78,6 +78,7 @@ from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once
+from mor.order_copies.records import Keeping
 from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.payments.attempts import TIME_TO_PAY
 from mor.shops.comparing import AlreadyRunning, RunStarted, ask_for_run, next_night
@@ -1189,6 +1190,8 @@ class CatalogFlow(RuleBasedStateMachine):
             if not wanted:
                 return
             variant_id = wanted[0]
+            if on_the_way == "too few there" and picks.random() < 0.75:
+                await self._wants_labels_at_once(shop)
             rival = await self._checked_out(shop, wanted[-1])
             session_id = await self._checked_out(shop, variant_id)
             order_id = (
@@ -1538,6 +1541,16 @@ class CatalogFlow(RuleBasedStateMachine):
             if connection.shop_domain == shop and connection.state == CONNECTED:
                 keeping = a_keeping(self.world.app.copies, self.picks)
                 await keep_copies(self.world, shop, keeping)
+
+    async def _wants_labels_at_once(self, shop: ShopDomain) -> None:
+        """Its merchant books each label as its shop takes the goods, where the shop
+        takes any."""
+        copies = self.world.app.copies
+        if copies is None or copies.stock != CopyStock.TAKES_STOCK:
+            return
+        for connection in await connections(self.worker):
+            if connection.shop_domain == shop and connection.state == CONNECTED:
+                await keep_copies(self.world, shop, Keeping.ONCE_TAKEN)
 
     async def _form_of(
         self, shop: ShopDomain, what: What, picks: random.Random

@@ -10,8 +10,9 @@ three buyers' paid orders of it. A checkout for what is left is quoted. Somethin
 every order is due as the tasks start: the end of its 2 days, the fact that makes its
 label, its bank's dispute, that dispute's end after it was refused, its copy, which
 may go wrong or find too few in the shop, the fact that its shop took the goods, which
-confirms it where its merchant chose so, or nothing. Up to eight workers, a monitor,
-the driver and two people start on that at once.
+confirms it where its merchant chose so, or nothing. In one start the shop counts too
+few for the copies of orders whose labels are booked as it takes the goods. Up to eight
+workers, a monitor, the driver and two people start on that at once.
 
 The people come for the same order first: the merchant has it or not, or it or the buyer
 cancels, some turns later once more; they sell a held variant again, and buy what is
@@ -31,6 +32,7 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from typing import Literal
 
 from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
@@ -161,8 +163,11 @@ STEPS = (
     ConsumerName.ORDER_COPY_END,
     ConsumerName.ORDER_CONFIRM_TAKEN,
 )
-# What of the first orders is due at the start; None: nothing.
-DUE = (
+# What of the first orders is due at the start; None: nothing. "too few there": their
+# copies, which the shop counts too few for, of a merchant who wants its labels as the
+# shop takes the goods.
+type _Due = ConsumerName | Literal["too few there"] | None
+DUE: tuple[_Due, ...] = (
     ConsumerName.ORDER_CONFIRMATION_EXPIRE,
     ConsumerName.ORDER_CONFIRMATION_EXPIRE,
     ConsumerName.SHIPMENT_CREATE,
@@ -174,6 +179,12 @@ DUE = (
     ConsumerName.ORDER_CONFIRM_TAKEN,
     ConsumerName.ORDER_CONFIRM_TAKEN,
     None,
+    "too few there",
+)
+TAKING_KINDS = tuple(
+    kind
+    for kind in COPY_KINDS
+    if kind is not None and kind.stock == CopyStock.TAKES_STOCK
 )
 # The driver's.
 ACTIONS = (
@@ -225,6 +236,7 @@ class _World:
     shirt: Goods  # how the shop counts it
     orders: list[OrderId]  # of the start
     left: CheckoutSessionId | None  # a checkout for what is left
+    due: _Due  # at the start
     met: set[str]
 
 
@@ -420,14 +432,15 @@ async def _start(state: _World) -> None:
     await put(shops, with_stock(state.shirt, orders + 1))
     opened = await open_app(shops)
     assert opened.status_code == 200, opened.text
-    due = rng.choice(DUE)
+    few = state.due == "too few there"
+    due = ConsumerName.SHOP_ORDER_COPY if state.due == "too few there" else state.due
     if shops.app.copies is not None:
         keeping = a_keeping(shops.app.copies, rng)
         # Too few in the shop, which leaves it to the merchant, needs a copy still due.
         at_once = due == ConsumerName.ORDER_CONFIRM_TAKEN or (
             due == ConsumerName.SHOP_ORDER_COPY and rng.random() < 0.75
         )
-        if at_once and shops.app.copies.stock == CopyStock.TAKES_STOCK:
+        if few or (at_once and shops.app.copies.stock == CopyStock.TAKES_STOCK):
             keeping = Keeping.ONCE_TAKEN
         await keep_copies(shops, keeping=keeping)
     withheld = () if due is None else (due,)
@@ -472,7 +485,9 @@ async def _start(state: _World) -> None:
         if due == ConsumerName.ORDER_CONFIRMATION_EXPIRE:
             move_clock(run, TIME_TO_CONFIRM)
             await run_all_but(run, conn, http, withheld)
-        if due == ConsumerName.SHOP_ORDER_COPY:
+        if few:  # sold a moment ago, and we have not heard
+            await set_stock(state.shops, SHIRT_S, 0, "held")
+        elif due == ConsumerName.SHOP_ORDER_COPY:
             await _on_their_way(state)
         variant_id = await _a_variant(conn, rng)
         state.left = await _checked_out(state, conn, merchant_id, variant_id)
@@ -520,6 +535,8 @@ async def _one_run(seed: int) -> parallel_run.Ended:
     the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
+    due = rng.choice(DUE)
+    kinds = TAKING_KINDS if due == "too few there" else COPY_KINDS
     async with started(seed, people=True) as live:
         run = live.run
         wired = live.wired
@@ -531,12 +548,13 @@ async def _one_run(seed: int) -> parallel_run.Ended:
                 wired,
                 run.clock,
                 stream(run),
-                rng.choice(COPY_KINDS),
+                rng.choice(kinds),
             ),
             rng=rng,
             shirt=SHIRT,
             orders=[],
             left=None,
+            due=due,
             met=set(),
         )
         await _start(state)
