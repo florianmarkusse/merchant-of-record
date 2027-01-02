@@ -27,7 +27,7 @@
 #   soak of 01-Jan-2027, so ~9h 25m at 3500)
 # - confirming-runs (30-Dec-2026, 60 beside others): ~1.7 s/run (~15m at 500, ~100m at 3500; rarest 3%)
 # - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
-# - return-runs (01-Jan-2027, 160 alone): ~2.9-5.5 s/run (rarest ~5.5%; ~240m at 3000 side by side)
+# - return-runs (02-Jan-2027 soak): 2h 49m at 2375 (~256m at 3600; rarest 4.2%)
 # - dispute-flow (27-Dec-2026, 100 alone): ~1.94 s/example (~65m at 2000, ~97m at 3000; rarest 6%)
 # - dispute-runs (27-Dec-2026, 100 alone): ~2.4 s/run (~120m at 3000; rarest 5%)
 # - payout-flow (02-Jan-2027, 300, 12 side by side): ~3.9 s/example (~325m at 5000; rarest ~3%)
@@ -187,8 +187,8 @@ paths = ["tests/flow/test_return_flow_fuzz.py"]
 [[targets]]
 name = "return-runs"
 examples = 500
-most_examples = 3000
-guard_minutes = 480
+most_examples = 3600
+guard_minutes = 520
 paths = ["tests/concurrent/test_return_runs.py"]
 
 [[targets]]
