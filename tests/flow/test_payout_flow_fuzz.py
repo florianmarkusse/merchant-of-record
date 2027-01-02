@@ -25,7 +25,7 @@ import asyncio
 import random
 import uuid
 from collections import Counter
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterable
 from datetime import timedelta
 from typing import Literal
 
@@ -198,6 +198,12 @@ MILESTONES = (
 )
 SOME_MONEY = Money(5_000, Currency.SGD)
 TALLY: Counter[str] = Counter()
+
+
+def _any_of[T: str](consumers: Iterable[T]) -> strategies.SearchStrategy[T]:
+    """The step first, then one of its deliveries: a run has many entries of the bank
+    and few events of the rail."""
+    return strategies.sampled_from(sorted(set(consumers)))
 
 
 class PayoutFlow(RuleBasedStateMachine):
@@ -757,7 +763,12 @@ class PayoutFlow(RuleBasedStateMachine):
         due = self._due(PAYOUT_LOCAL_STEPS)
         if not due:
             return
-        candidate = data.draw(strategies.sampled_from(due))
+        consumer = data.draw(_any_of(candidate.consumer for candidate in due))
+        candidate = data.draw(
+            strategies.sampled_from(
+                [candidate for candidate in due if candidate.consumer == consumer]
+            )
+        )
         self.met.add(f"crash in {candidate.consumer.value}")
         self.run(crash_in_a_local_step(candidate, self.clock[0], self.rng))
 
@@ -766,9 +777,11 @@ class PayoutFlow(RuleBasedStateMachine):
     )
     @rule(data=strategies.data())
     def a_payout_step_meets_its_fact_again(self, data: strategies.DataObject) -> None:
+        handled = self.run(handled_of(self.worker, PAYOUT_LOCAL_STEPS))
+        consumer = data.draw(_any_of(stored.consumer for stored in handled))
         chosen = data.draw(
             strategies.sampled_from(
-                self.run(handled_of(self.worker, PAYOUT_LOCAL_STEPS))
+                [stored for stored in handled if stored.consumer == consumer]
             )
         )
         self.met.add(f"met again: {chosen.consumer}")

@@ -27,6 +27,7 @@ from collections import Counter
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Literal
 
 from fuzz_check import replay
 from hypothesis import settings, strategies
@@ -141,6 +142,16 @@ SETTLEMENT_ONLY = (
     ConsumerName.PSP_INBOX_DECODE,
     ConsumerName.SETTLEMENT_LINE_BOOK,
 )
+# When a call we gave up on arrives.
+type Arrives = Literal[
+    "before a person looks", "before the next try", "after the next try"
+]
+# Some runs start with one: left to the rules, a refund is hardly ever paid twice.
+SLOW_FIRST: tuple[Arrives | None, ...] = (
+    *(None,) * 10,
+    "before a person looks",
+    "after the next try",
+)
 LOOKUP_FAULTS = ("fail_500", "timeout_after_work")
 MILESTONES = (
     *REFUND_REACHED,
@@ -244,6 +255,7 @@ class RefundFlow(RuleBasedStateMachine):
         cut_first=strategies.booleans(),
         heard=strategies.booleans(),
         asked_first=strategies.sampled_from((0, 1, 1, 1)),
+        slow_first=strategies.sampled_from(SLOW_FIRST),
     )
     def buyers_have_paid(
         self,
@@ -259,9 +271,15 @@ class RefundFlow(RuleBasedStateMachine):
         cut_first: bool,
         heard: bool,
         asked_first: int,
+        slow_first: Arrives | None,
     ) -> None:
         """`heard`: a second capture is known, and its refund due. `asked_first`: the
-        units of the first order's first line that go back at once."""
+        units of the first order's first line that go back at once. `slow_first`: one
+        does, at a PSP without keys that gives parts back, and when its call arrives."""
+        if slow_first is not None:
+            guard = DuplicateGuard.NONE
+            partial = True
+            asked_first = 1
         self.rng = rng
         self.partial = partial
         once = status_mode == StatusMode.POLL or capture_mode != CaptureMode.SALE
@@ -330,6 +348,8 @@ class RefundFlow(RuleBasedStateMachine):
 
         self.run(step())
         self.started = True
+        if slow_first is not None:
+            self._a_slow_call_arrives_late(slow_first)
 
     # --- asking for money back --------------------------------------------
 
@@ -456,10 +476,14 @@ class RefundFlow(RuleBasedStateMachine):
             )
         )
     )
-    def a_slow_call_arrives_after_we_gave_up(self, arrives: str) -> None:
+    def a_slow_call_arrives_after_we_gave_up(self, arrives: Arrives) -> None:
+        self._a_slow_call_arrives_late(arrives)
+
+    def _a_slow_call_arrives_late(self, arrives: Arrives) -> None:
         """Walked whole: the call is not answered, the PSP does not show its refund, and
-        it arrives at last. When that is before the next try goes out, the next one is
-        held back, and sent only once the first one's money came back."""
+        it arrives at last. A person who looks then sees it paid. When that is before
+        the next try goes out, the next one is held back, and sent only once the first
+        one's money came back. After it, the buyer's bank pays both."""
         self.world.network.hold_next_refund = True
         for _ in range(3):
             self.run(run_only(self.worker, self.world, CREATE_ONLY))
@@ -476,12 +500,17 @@ class RefundFlow(RuleBasedStateMachine):
             self.run(run_only(self.worker, self.world, CREATE_ONLY))
         self.run(a_held_call_arrives(self.worker, self.world))
         self.met.add("a late call arrived")
-        if arrives != "before the next try":
+        if arrives == "before a person looks":
+            for stuck in self.run(stuck_refunds(self.worker)):
+                if stuck.standing > 0:
+                    self.met.add("a person saw it paid at the psp")
             return
         for theirs in self.run(refunds_there(self.worker, "pending")):
             self.run(end_refund(self.world, theirs, "succeeded", "once"))
         self.clock[0] += timedelta(minutes=5)  # a polled account's look
         self.run(run_only(self.worker, self.world, NEWS_ONLY))
+        if arrives == "after the next try":
+            return
         self.run(run_only(self.worker, self.world, CREATE_ONLY))
         if self.run(self._a_try_is_held_back()):
             self.met.add("an older try held the next one back")

@@ -33,9 +33,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 ## Next, in this order
 
-Slices 5 to 9 are done. The first nightly soak after 28-Dec-2026 still has to be looked
-at: it is the first with cancelling, parcels that never arrive, returns, carrier invoice
-runs, disputes and payouts, whose budgets are from short runs.
+Slices 5 to 9 are done.
 
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.

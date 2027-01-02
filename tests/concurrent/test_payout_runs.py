@@ -49,6 +49,7 @@ from tests.concurrent.run import (
     Run,
     assert_replays,
     drain,
+    idle,
     move_clock,
     open_ours,
     run_concurrently,
@@ -77,6 +78,7 @@ from tests.flow.payout_actions import (
     RAIL_POLLS,
     RAIL_PUSHES,
     RUN_ONLY,
+    Link,
     OurConversion,
     OurTransfer,
     Paying,
@@ -147,6 +149,8 @@ LOOKS = 6
 # Until the 1st the driver waits for this statement of the refund's, at most so long.
 REFUND_BEGUN = "INSERT INTO refund ("
 MOST_HEAD_START = 2_000
+# Commits of others that a task waits through for what they do.
+MOST_COMMITS = 200
 SOME_MONEY = Money(5_000, Currency.SGD)
 KEYED = DuplicateGuard.VENDOR_CONSTRAINT
 type Scene = Literal[
@@ -266,6 +270,8 @@ class _Payouts:
     orders: list[OrderId]  # of the first merchant, with this API key
     keys: int  # sent to the merchant's API
     deciding: int  # people at a payout whose request is not answered yet
+    stuck: list[OurTransfer | OurConversion]  # on theirs, opened as the tasks start
+    offered: list[Link]  # on the bank's page, opened as the tasks start
     since: datetime  # when the tasks started
     met: set[str]
 
@@ -313,15 +319,45 @@ async def _stuck(state: _Payouts) -> list[OurTransfer | OurConversion]:
         ]
 
 
+async def _until_committed(run: Run, statement: str) -> None:
+    """The task looks again only once others committed, so none of its turns go by
+    while the one that runs `statement` stands aside in its transaction."""
+    steps = run.schedule["core"]["steps"]
+    for _ in range(MOST_COMMITS):
+        if any(statement in step for step in steps):
+            return
+        await idle(run)
+
+
+async def _until_shown(
+    state: _Payouts, found: list[OurTransfer | OurConversion]
+) -> list[OurTransfer | OurConversion]:
+    """Those of `found` that need nobody any more, once there is one; else all."""
+    for _ in range(MOST_COMMITS):
+        still = {each.id for each in await _stuck(state)}
+        shown = [each for each in found if each.id not in still]
+        if shown:
+            return shown
+        await idle(state.run)
+    return found
+
+
 async def _sees_to_it(
-    state: _Payouts, visit: Literal["gives up", "looks again"], rng: random.Random
+    state: _Payouts,
+    visit: Literal["gives up", "looks again"],
+    rng: random.Random,
+    first: bool,
 ) -> None:
-    found = await _stuck(state)
+    """`first`: on a page opened before our bank could show any. One time in two it
+    shows one before they press the button of that one."""
+    found = list(state.stuck) if first else await _stuck(state)
     if visit == "looks again":
         async with await open_ours(state.run) as conn:
             found.extend(await transfers_sent(conn))
     if not found:
         return
+    if first and rng.random() < 0.5:
+        found = await _until_shown(state, found)
     stuck = rng.choice(found)
     step = "give-up" if visit == "gives up" else "look-again"
     match stuck:
@@ -337,12 +373,13 @@ async def _sees_to_it(
 
 
 async def _links(state: _Payouts, rng: random.Random, first: bool) -> None:
-    """`first`: what the entry is; another time whatever the page offers."""
-    async with await open_ours(state.run) as conn:
-        offered = await links_offered(conn, state.paying)
+    """`first`: what the entry is, on a page opened before the rule could match it;
+    another time whatever the page offers."""
     if first:
-        right = [link for link in offered if link.what.startswith("transfer:")]
-        offered = right or offered
+        offered = state.offered
+    else:
+        async with await open_ours(state.run) as conn:
+            offered = await links_offered(conn, state.paying)
     if not offered:
         return
     note = await press_link(state.paying, rng.choice(offered))
@@ -390,7 +427,7 @@ async def _visits(
         case "approves" | "refuses":
             await _decides(state, visit, rng)
         case "gives up" | "looks again":
-            await _sees_to_it(state, visit, rng)
+            await _sees_to_it(state, visit, rng, first)
         case "links an entry":
             await _links(state, rng, first)
         case "looks for money":
@@ -426,7 +463,7 @@ def _plan(scene: Scene, rng: random.Random) -> Plan:
             holds = rng.choice(("for one", "for one", "dollars"))
             return replace(drawn, orders=(1, 1), holds=holds, begins="approved")
         case "its run reads as its return is refunded":
-            begins = rng.choice(("due", "nearly due"))
+            begins = rng.choice(("due", "nearly due", "nearly due"))
             return replace(drawn, claimed=True, begins=begins)
         case "it is approved by two at once" | "it is refused as it is approved":
             return replace(drawn, orders=(1,))
@@ -469,8 +506,15 @@ async def _set(conn: Connection, state: _Payouts) -> None:
                 await a_transfer_arrives_late(paying, transfer)
             # They are the rail's own first calls, and still waited for.
             await _bank_read(conn, state)
+            state.stuck = [
+                *await our_transfers(conn, "needs_person"),
+                *await our_conversions(conn, "needs_person"),
+            ]
         case "its entry is linked as the rule matches it":
             await _bank_read(conn, state)
+            offered = await links_offered(conn, paying)
+            right = [link for link in offered if link.what.startswith("transfer:")]
+            state.offered = right or offered
         case "the rail names it as our bank shows it":
             await run_only(conn, world, (ConsumerName.PAYOUT_FUND,))
             for candidate in await _due(conn, state, ConsumerName.RAIL_TRANSFER_CREATE):
@@ -619,12 +663,15 @@ async def _act(state: _Payouts, action: str) -> None:
 async def _drive(state: _Payouts, actions: Sequence[str]) -> None:
     if state.scene == "its run reads as its return is refunded":
         # Where it began just before the 1st, the run comes due in the middle of the
-        # refund's transaction.
-        steps = state.run.schedule["core"]["steps"]
-        for _ in range(MOST_HEAD_START):
-            if any(REFUND_BEGUN in step for step in steps[-50:]):
-                break
-            await postgresql_scheduler.gate(state.run.schedule, "turn: the 1st")
+        # refund's transaction, or right after it.
+        if state.rng.random() < 0.5:
+            await _until_committed(state.run, REFUND_BEGUN)
+        else:
+            steps = state.run.schedule["core"]["steps"]
+            for _ in range(MOST_HEAD_START):
+                if any(REFUND_BEGUN in step for step in steps[-50:]):
+                    break
+                await postgresql_scheduler.gate(state.run.schedule, "turn: the 1st")
         move_clock(state.run, NEARLY)
     for action in actions:
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {action}")
@@ -729,6 +776,8 @@ async def _make_state(
             orders=await _orders(conn, setup),
             keys=0,
             deciding=0,
+            stuck=[],
+            offered=[],
             since=run.clock[0],
             met=set(),
         )
