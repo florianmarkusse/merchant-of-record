@@ -14,16 +14,9 @@ performance overhead (zero reduction in coverage or replay determinism).
 ## Where this stands
 
 Steps 1 (`return-runs`), 2 (`shop-runs`), 3 (`shipment-runs`, `catalog-flow`,
-`confirming-runs`), 4 (`payout-flow`, `payout-runs`, `refund-flow`) and 5 (our own
-fuzzer overhead) are done. **Next: step 6** (the shared scheduler, in the conventions);
-it depends on nothing else.
-
-Open, and in no step: the soak of `02-Jan-2027` (on `6c7395c`) failed in `shop-runs` at
-seed 321844 with `LookupError` on `SELECT counted_to FROM stock_pool` in `taken_of_pool`
-(`tests/flow/taking_checks.py`). Not reproduced yet. The likely cause is the test's own
-reading: `left_now` takes several statements, each with its own snapshot, and
-`mor.catalog.forgetting` can delete the pool between two of them. `_one_run(321844)` in
-`tests/concurrent/test_shop_runs.py` on that commit is the run again.
+`confirming-runs`), 4 (`payout-flow`, `payout-runs`, `refund-flow`), 5 (our own
+fuzzer overhead) and 6 (the shared scheduler) are done. **Next: step 7**, the one
+failure the soak of `02-Jan-2027` left; it depends on nothing else.
 
 The reach of steps 3 and 4 is from 250 to 330 runs each. The rarest milestones now set
 these `most_examples`: about 4.5% in `shipment-runs` (3500), 2.8% in `catalog-flow`
@@ -36,14 +29,12 @@ night has run on those yet.
 
 What holds for a timing or a reach comparison:
 
-- `payout-flow` is the slowest serial fuzzer for each example (about 3.9 s with 12 side
-  by side, 3.8 s in the soak of `02-Jan-2027`), so it is the better one to profile.
 - In a concurrent run, a task that waits at `gate` uses up its turns while the others
   stand aside in their transactions; one that waits at `idle` (`tests/concurrent/run.py`)
   goes on only after a commit. A change to `connect()` or the scheduler that moves steps
   moves who wins a race, so compare the reach too, not only the time.
-- Runs in one copy of the tree wait for each other, and pytest's time counts the wait:
-  compare one run per copy, or the totals of the same set.
+- Runs in one copy of the tree wait for each other, and pytest's time counts the wait.
+  With a `PYTEST_XDIST_WORKER` of its own each has its own database and waits for none.
 - `fuzz-trial` on 6 to 12 seeds of 23 to 50 examples takes 1 to 4 minutes and shows a
   rare milestone move; one under 5% needs over 250 runs in all.
 
@@ -147,3 +138,18 @@ Tier: heavy — shared concurrent fuzzer scheduler used across projects.
     immediately on the event loop.
 - Verify exact replay determinism, planted-bug detection (in a copy of a consuming
   project), before/after timings, and conventions audit + checks.
+
+Done.
+
+### 7. Settle the `shop-runs` failure at seed 321844
+
+Tier: heavy — a race in a concurrent fuzzer, in its check or in our code.
+
+- The soak of `02-Jan-2027` (on `6c7395c`) failed in `shop-runs` at seed 321844 with
+  `LookupError` on `SELECT counted_to FROM stock_pool` in `taken_of_pool`
+  (`tests/flow/taking_checks.py`). Reproduce it first, with `_one_run(321844)` of
+  `tests/concurrent/test_shop_runs.py` on that commit: later ones may draw otherwise.
+- The likely cause is the test's own reading: `left_now` takes several statements, each
+  with its own snapshot, and `mor.catalog.forgetting` can delete the pool between two of
+  them. If so, fix the reading, not the product code. Else it is a bug of ours.
+- Pin the failure in a test that failed first, and run the full checks.
