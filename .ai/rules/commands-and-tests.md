@@ -153,6 +153,13 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   `.hypothesis/reach/`; judge a rare milestone on over 100 runs. A new rule can
   thin one out: compare its reach with `main`'s on the same seeds, over 300 runs
   each (100 s with 8 copies of `shipment-flow` side by side).
+- In a concurrent run, a task that waits at `gate` uses up its turns while the others
+  stand aside in their transactions; one that waits at `idle` (`tests/concurrent/run.py`)
+  goes on only after a commit. A change to `connect()`, the scheduler or the statements
+  of an action moves who wins a race, so compare the reach too, not only the time.
+- An action or check that reads in several statements, beside others that run, does so in
+  one snapshot or under the lock that keeps its rows: else a row goes between two of them
+  (`left_now`, `tests/flow/taking_checks.py`).
 - A concurrent run that starts at a scene has the two that must meet due at once, and
   each scene is a milestone: a race found only by chance goes unseen for many runs, and
   so does its dropped lock. The start takes last the payment that leaves something due,
