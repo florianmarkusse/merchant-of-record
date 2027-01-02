@@ -199,7 +199,8 @@ async def not_arrived(conn: Connection) -> list[NotArrived]:
             WHERE later.merchant_id = r.merchant_id
               AND later.updated_at > i.updated_at
               AND (later.state = 'nothing_due' OR again.state <> 'withdrawn'))
-        ORDER BY i.updated_at DESC, i.id, p.id, r.id, m.id
+        ORDER BY i.updated_at DESC, m.display_name COLLATE "und-x-icu", r.month DESC,
+                 r.number DESC, i.number DESC, i.id, p.id, r.id, m.id
         """,
         {},
         NotArrived,

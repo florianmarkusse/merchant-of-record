@@ -215,7 +215,8 @@ async def exceptions_of(
             JOIN settlement_line l ON l.id = x.line_id
             LEFT JOIN settlement_exception_resolved r ON r.exception_id = x.id
             WHERE x.account_id = %(account_id)s
-            ORDER BY (r.exception_id IS NULL) DESC, x.created_at DESC, x.id DESC
+            ORDER BY (r.exception_id IS NULL) DESC, x.created_at DESC,
+                     l.vendor_line_id DESC, x.kind, x.id DESC
             """,
             {"account_id": account_id},
         )
@@ -273,7 +274,7 @@ async def settled_of_refund(
         SELECT vendor_line_id, type, provider_refund_id, gross_minor, fee_minor,
                currency, settled_at, state
         FROM settlement_line WHERE refund_id = %(refund)s
-        ORDER BY settled_at, id
+        ORDER BY settled_at, vendor_line_id, id
         """,
         {"refund": refund_id},
         RefundLineRow,

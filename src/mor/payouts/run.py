@@ -93,7 +93,7 @@ async def holds_left(conn: Connection, merchant_id: MerchantId) -> tuple[Hold, .
         conn,
         """
         WITH held AS (
-          SELECT h.id, h.currency, h.ends_at, r.month,
+          SELECT h.id, h.currency, h.ends_at, r.month, r.number,
                  (h.amount_minor - coalesce(
                     (SELECT sum(u.amount_minor) FROM reserve_use u
                      WHERE u.hold_id = h.id), 0))::bigint AS left_minor
@@ -104,7 +104,7 @@ async def holds_left(conn: Connection, merchant_id: MerchantId) -> tuple[Hold, .
         )
         SELECT id, currency, left_minor, ends_at FROM held
         WHERE left_minor > 0
-        ORDER BY month, currency, id
+        ORDER BY month, number, currency, id
         """,
         {"merchant": merchant_id},
         _HoldRow,

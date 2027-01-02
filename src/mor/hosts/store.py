@@ -52,7 +52,8 @@ async def host_named(conn: Connection, host: HostName) -> MerchantHost | None:
     return await fetch_one(
         conn,
         f"SELECT {_COLUMNS} FROM merchant_host WHERE host = %(host)s"
-        " ORDER BY state IN ('pointing', 'serving') DESC, id DESC LIMIT 1",
+        " ORDER BY state IN ('pointing', 'serving') DESC, changed_at DESC, id DESC"
+        " LIMIT 1",
         {"host": host},
         MerchantHost,
     )

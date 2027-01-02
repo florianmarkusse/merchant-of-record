@@ -127,7 +127,8 @@ async def entries_of(
             LEFT JOIN bank_entry_note n ON n.entry_id = e.id
             WHERE e.bank_account_id = %(account)s
             ORDER BY (m.entry_id IS NULL AND n.entry_id IS NULL) DESC,
-                     e.booked_on DESC, e.recorded_at DESC, e.id DESC
+                     e.booked_on DESC, e.recorded_at DESC, e.vendor_entry_id DESC,
+                     e.id DESC
             LIMIT %(limit)s
             """,
             {"account": account_id, "limit": limit},

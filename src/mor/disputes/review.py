@@ -279,7 +279,7 @@ async def dispute_history(
         f"""
         {_SETTLEMENT_LINES}
         WHERE l.account_id = %(account)s AND l.provider_dispute_id = %(theirs)s
-        ORDER BY l.settled_at, l.id, a.id
+        ORDER BY l.settled_at, l.vendor_line_id, l.account_id, l.id, a.id
         """,
         {"account": seen.psp_account_id, "theirs": seen.provider_dispute_id},
         DisputeLineSeen,
@@ -305,7 +305,7 @@ async def waiting_lines(conn: Connection) -> list[DisputeLineSeen]:
         f"""
         {_SETTLEMENT_LINES}
         WHERE l.type IN ('dispute', 'dispute_returned') AND l.state = 'waiting'
-        ORDER BY l.settled_at, l.id, a.id
+        ORDER BY l.settled_at, l.vendor_line_id, l.account_id, l.id, a.id
         """,
         {},
         DisputeLineSeen,

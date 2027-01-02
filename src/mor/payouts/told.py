@@ -128,7 +128,7 @@ async def _orders(conn: Connection, payout_id: MerchantPayoutId) -> list[OrderPa
         JOIN journal_entry e ON e.order_id = o.order_id
         JOIN journal_line l ON l.entry_id = e.id
         WHERE o.payout_id = %(payout)s AND l.account_kind = 'merchant_payable'
-        ORDER BY o.order_id, e.recorded_at, e.id, l.line_no
+        ORDER BY o.order_id, e.recorded_at, e.idempotency_key, e.id, l.line_no
         """,
         {"payout": payout_id},
         _MovementRow,
