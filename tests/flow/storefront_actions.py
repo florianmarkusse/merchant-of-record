@@ -649,7 +649,7 @@ async def first_option(conn: Connection, session_id: CheckoutSessionId) -> str:
 
 async def _too_few(conn: Connection, session_id: CheckoutSessionId) -> bool:
     """Whether a line's variant is gone, its shop left, or not enough of it is left,
-    beside the other lines that draw on the same pool."""
+    beside the other lines that draw on the same pool. Read as `left_now` is."""
     lines = await fetch_all(
         conn,
         """
@@ -698,11 +698,13 @@ async def pay_for(
     alone: bool = True,
 ) -> str:
     """The pay step. The worker then asks the PSP, whose page `answer_payments` answers
-    in some runs, or nobody does. `alone`: no other payment ends at this moment, which
-    gives back what it took without waiting for this one."""
+    in some runs, or nobody does. `alone`: nothing else runs at this moment, such as
+    another payment that ends, which gives back what it took without waiting for this
+    one, or the deletion of its shop."""
     async with transaction(conn):
         option = await first_option(conn, session_id)
-        too_few = await _too_few(conn, session_id)
+        # None: others change it meanwhile, so it says nothing of what `pay` finds.
+        too_few = await _too_few(conn, session_id) if alone else None
         paid = await pay(conn, session_id, option, "card", CART_URL, BUYER, now, rng)
         in_shop = (await session_by_id(conn, session_id)).connection_id is not None
         state = None if in_shop else await _state_of(conn, session_id)
@@ -725,7 +727,7 @@ async def pay_for(
                 assert with_our_app > 0, "paid at a merchant without a shop"
                 held_back = await _took_what_is_held_back(conn, session_id)
                 assert not held_back, "sold what its merchant does not have"
-                assert not alone or not too_few, "sold more than there is"
+                assert not too_few, "sold more than there is"
                 return "a checkout can be paid"
             case NotPayable(reason="storefront_closed"):
                 assert state in (StorefrontState.CLOSED, StorefrontState.PREVIEW), state
@@ -734,8 +736,7 @@ async def pay_for(
                 assert in_shop and with_our_app == 0, session_id
                 return "no payment: its shop left"
             case NotPayable(reason="sold_out"):
-                if alone:
-                    assert too_few, "refused for nothing"
+                assert too_few is not False, "refused for nothing"
                 return "no payment: sold out"
             case NotPayable(reason=reason):
                 assert reason in ("session_over", "quote_lapsed", "not_quoted"), reason

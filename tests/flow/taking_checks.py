@@ -35,7 +35,9 @@ async def _number_of(
 
 
 async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
-    """Of one that is there. None: its shop does not count it."""
+    """Of one that is there. None: its shop does not count it. In several statements, so
+    only in one snapshot, under its shop's lock, or while nothing else runs: else the
+    variant or its pool may go between two of them."""
     shop = ShopConnectionId(
         await one_value(
             conn,

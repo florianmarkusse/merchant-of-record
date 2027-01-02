@@ -63,6 +63,7 @@ from mor.shops.syncing import (
 )
 from tests.flow.catalog_actions import shown_now
 from tests.flow.forgetting_checks import check_forgotten, enter
+from tests.flow.storefront_actions import pay_for
 from tests.helpers import ENV, KEYS, count_rows, empty_tables
 from tests.races import (
     new_race,
@@ -92,7 +93,7 @@ from tests.shops.support import (
     with_shops,
     work,
 )
-from tests.storefront.support import sell, sell_abroad
+from tests.storefront.support import load_a_market, quoted_checkout, sell, sell_abroad
 
 
 SHIRT = goods("p-1", "LIN-S", "LIN-M")
@@ -523,6 +524,62 @@ def test_an_entry_that_stops_anywhere_holds_its_shop_until_it_ends(
 
         asyncio.run(with_shops(database_url, "signed", body, rng))
     assert waited != [], "they never met"
+
+
+async def _pay_beside_the_deletion(shops: Shops, rng: random.Random, stop: int) -> str:
+    """How the pay step ended, which stopped after so many turns."""
+    await load_a_market(shops)
+    await install(shops)
+    await put(shops, SHIRT)
+    await _open(shops)
+    merchant_id = (await the_connection(shops)).merchant_id
+    await sell_abroad(shops, merchant_id)
+    session_id = await quoted_checkout(shops, merchant_id)
+    await work(shops)
+    now = shops.clock[0]
+    await uninstall(shops)
+    await ask_redaction(shops)
+    async with await connect(shops.url) as conn:
+        await drain_once(conn, shops.wired.http, ENV, KEYS, now, rng)  # both are read
+    race = new_race(second_stops_at(stop))
+    ended: list[str] = []
+
+    async def pays() -> None:
+        async with await connect(
+            shops.url, open_connection=race.open_connection
+        ) as conn:
+            ended.append(await pay_for(conn, session_id, now, rng, alone=False))
+
+    async def deletion() -> None:
+        async with await connect(
+            shops.url, open_connection=race.open_connection
+        ) as conn:
+            await work_until_idle(conn, shops.wired.http, now, rng, [])
+
+    await run_race(shops.url, race, [deletion(), pays()])
+    await work(shops)
+    assert await count_rows(shops.url, PRODUCTS) == 0
+    async with await connect(shops.url) as conn:
+        await check_forgotten(conn)
+    return ended[0]
+
+
+def test_a_pay_step_that_stops_anywhere_is_paid_or_refused_as_its_shop_is_deleted(
+    database_url: str, rng: random.Random
+) -> None:
+    """The soak's seed 321844 of shop-runs: the goods went between two reads."""
+    ended: list[str] = []
+    for stop in range(16):
+        asyncio.run(empty_tables(database_url))
+
+        async def body(shops: Shops, stop: int = stop) -> None:
+            ended.append(await _pay_beside_the_deletion(shops, rng, stop))
+
+        asyncio.run(with_shops(database_url, "signed", body, rng))
+    assert set(ended) == {
+        "a checkout can be paid",
+        "no payment: the storefront closed",
+    }, ended
 
 
 def test_the_maker_and_the_code_of_what_was_sold_stay_and_the_code_holds_no_longer(
