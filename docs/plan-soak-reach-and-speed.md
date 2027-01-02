@@ -13,18 +13,27 @@ performance overhead (zero reduction in coverage or replay determinism).
 
 ## Where this stands
 
-Steps 1 (`return-runs`), 2 (`shop-runs`) and 3 (`shipment-runs`, `catalog-flow`,
-`confirming-runs`) are done. **Next: step 4** (`payout-flow`, `payout-runs`,
-`refund-flow`).
+Steps 1 (`return-runs`), 2 (`shop-runs`), 3 (`shipment-runs`, `catalog-flow`,
+`confirming-runs`) and 4 (`payout-flow`, `payout-runs`, `refund-flow`) are done. **Next:
+step 5** (our own fuzzer overhead); it depends on nothing else.
 
-Reach after step 3, on 252–304 runs against the soak of `01-Jan-2027`:
-`"a label cancelled by a person"` 3.5% to 7.9%, and `"waits though its merchant wants
-its label at once"` 2.0% to 4.6% (`catalog-flow`) and 4.2% to 6.7% (`confirming-runs`).
-The rarest now set these budgets: about 4.5% in `shipment-runs` (`most_examples` stays
-3500), 2.8% in `catalog-flow` (stays 6000), 5.5% in `confirming-runs` (3000, was 4500).
+The reach of steps 3 and 4 is from 250 to 330 runs each. The rarest milestones now set
+these `most_examples`: about 4.5% in `shipment-runs` (3500), 2.8% in `catalog-flow`
+(6000), 5.5% in `confirming-runs` (3000), 3% in `payout-flow` (5000), 5.5% in
+`payout-runs` (3000) and 2.5% in `refund-flow` (6000). Before starting, look in the
+latest night's logs (`~/.local/state/soak/mor/logs/`) whether these six, `return-runs`
+and `shop-runs` passed within their budgets: no whole night has run on all of them yet.
 
-A reach baseline for step 4 is the night's own logs (`~/.local/state/soak/mor/logs/`),
-beside `fuzz-trial` runs on 6 seeds, which is enough to see a rare milestone move.
+What holds for a timing or a reach comparison:
+
+- `payout-flow` is the slowest serial fuzzer for each example (about 3.9 s with 12 side
+  by side, 3.8 s in the soak of `02-Jan-2027`), so it is the better one to profile.
+- In a concurrent run, a task that waits at `gate` uses up its turns while the others
+  stand aside in their transactions; one that waits at `idle` (`tests/concurrent/run.py`)
+  goes on only after a commit. A change to `connect()` or the scheduler that moves steps
+  moves who wins a race, so compare the reach too, not only the time.
+- `fuzz-trial` on 6 to 12 seeds of 23 to 50 examples takes 1 to 4 minutes and shows a
+  rare milestone move; one under 5% needs over 250 runs in all.
 
 ## Steps
 
@@ -93,6 +102,8 @@ Tier: heavy — concurrent and serial fuzzers, soak budgets, and `SOAK_QUICK=1` 
 - Update `deploy/soak.toml` budgets/guards from timed runs, verify with
   `SOAK_QUICK=1 SOAK_DRY_ALERT=1 uv run soak run`, and clear the post-28-Dec soak review
   note in `docs/README.md`.
+
+Done.
 
 ### 5. Eliminate measured MoR-side fuzzer overhead
 
