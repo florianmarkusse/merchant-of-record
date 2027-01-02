@@ -1,13 +1,17 @@
 """Database enums read straight into our StrEnums.
 
-Every connection registers psycopg's enum loader for each pair below, so a
-column of that type comes back as the StrEnum member, not as text, and a
-row can be read into its domain record with `class_row` directly. A member
-is sent as the database type, so a member of the wrong enum is refused by
-PostgreSQL instead of stored as text.
+Every connection registers the pairs below, so a column of that type comes
+back as the StrEnum member, not as text, and a row can be read into its
+domain record with `class_row` directly. A member is sent as the database
+type, so a member of the wrong enum is refused by PostgreSQL instead of
+stored as text.
 
-psycopg matches members to labels by member name (`CARD`); ours match by
-value (`card`), so each registration passes the mapping by value.
+One loader and one dumper serve every enum, matching members to labels by
+value. psycopg's own `register_enum` builds both maps and looks up four
+classes for each enum on each connection: 1.5 ms, twice what opening the
+connection takes, and every request opens one. Here the maps are made once,
+at import, and a connection adds only what differs by database, each type's
+oid. Subclassing `Loader` and `Dumper` is psycopg's own extension point.
 
 Every database enum is listed (`tests/db/test_enums.py`). A StrEnum
 listed here lives in a module that does not import the
@@ -19,11 +23,15 @@ the connection type itself.
 
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
+from typing import Final
 
 import psycopg
 from postgresql_kit.rows import fetch_all
+from psycopg.abc import AdaptContext, Buffer
+from psycopg.adapt import Dumper, Loader
 from psycopg.rows import TupleRow
-from psycopg.types.enum import EnumInfo, register_enum
+from psycopg.types import TypeInfo
 
 from mor.audit import ActorKind
 from mor.bank.port import BankProvider, BankSide
@@ -312,46 +320,87 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
+def _members_by_label() -> dict[str, MappingProxyType[bytes, StrEnum]]:
+    by_type: dict[str, MappingProxyType[bytes, StrEnum]] = {}
+    for enum in DATABASE_ENUMS:
+        members: dict[bytes, StrEnum] = {}
+        for member in enum.members:
+            members[member.value.encode()] = member
+        by_type[enum.name] = MappingProxyType(members)
+    return by_type
+
+
+def _type_names() -> dict[type, str]:
+    names: dict[type, str] = {}
+    for enum in DATABASE_ENUMS:
+        names[enum.members] = enum.name
+    return names
+
+
+# Each database type's members by label, as the server sends it.
+_MEMBERS: Final = MappingProxyType[str, MappingProxyType[bytes, StrEnum]](
+    _members_by_label()
+)
+_TYPE_NAMES: Final = MappingProxyType[type, str](_type_names())
+
+
+class EnumLoader(Loader):
+    """Text format only: no cursor of ours asks for binary results."""
+
+    def __init__(self, oid: int, context: AdaptContext | None = None) -> None:
+        super().__init__(oid, context)
+        assert context is not None  # registered on a connection only
+        self.type_name = context.adapters.types[oid].name
+        self.members = _MEMBERS[self.type_name]
+
+    def load(self, data: Buffer) -> StrEnum:
+        label = bytes(data)
+        member = self.members.get(label)
+        if member is None:
+            raise psycopg.DataError(
+                f"no member of {self.type_name} for label {label.decode()!r}"
+            )
+        return member
+
+
+class EnumDumper(Dumper):
+    def __init__(self, cls: type, context: AdaptContext | None = None) -> None:
+        super().__init__(cls, context)
+        assert context is not None  # registered on a connection only
+        self.oid = context.adapters.types[_TYPE_NAMES[cls]].oid
+
+    def dump(self, obj: StrEnum) -> bytes:
+        return obj.value.encode()
+
+
+@dataclass(frozen=True)
 class _EnumType:
     typname: str
     oid: int
     typarray: int
-    labels: list[str]
 
 
 async def register_enums(conn: psycopg.AsyncConnection[TupleRow]) -> None:
     """Register every listed enum the database has, in one query. One it
     lacks yet (a database before its migration, as the migration runner
     meets it) is skipped: its column cannot be read either."""
-    by_name: dict[str, type[StrEnum]] = {}
-    for enum in DATABASE_ENUMS:
-        by_name[enum.name] = enum.members
     found = await fetch_all(
         conn,
         """
-        SELECT t.typname, t.oid, t.typarray,
-               array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels
+        SELECT t.typname, t.oid, t.typarray
         FROM pg_type t
         JOIN pg_namespace n ON n.oid = t.typnamespace
-        JOIN pg_enum e ON e.enumtypid = t.oid
-        WHERE n.nspname = 'public' AND t.typname = ANY(%(names)s)
-        GROUP BY t.typname, t.oid, t.typarray
-        ORDER BY t.typname
+        WHERE n.nspname = 'public' AND t.typtype = 'e'
+          AND t.typname = ANY(%(names)s)
+        ORDER BY t.oid
         """,
-        {"names": list(by_name)},
+        {"names": list(_MEMBERS)},
         _EnumType,
     )
+    members_of: dict[str, type[StrEnum]] = {}
+    for enum in DATABASE_ENUMS:
+        members_of[enum.name] = enum.members
     for enum_type in found:
-        enum = by_name[enum_type.typname]
-        mapping: dict[StrEnum, str] = {}
-        for member in enum:
-            mapping[member] = member.value
-        register_enum(
-            EnumInfo(
-                enum_type.typname, enum_type.oid, enum_type.typarray, enum_type.labels
-            ),
-            conn,
-            enum,
-            mapping=mapping,
-        )
+        TypeInfo(enum_type.typname, enum_type.oid, enum_type.typarray).register(conn)
+        conn.adapters.register_loader(enum_type.oid, EnumLoader)
+        conn.adapters.register_dumper(members_of[enum_type.typname], EnumDumper)

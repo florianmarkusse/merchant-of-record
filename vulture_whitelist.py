@@ -76,3 +76,6 @@ _.handle_startendtag
 _.handle_endtag
 _.handle_data
 _.attrs
+
+# Called by psycopg to send a member (mor.db.enums.EnumDumper).
+_.dump

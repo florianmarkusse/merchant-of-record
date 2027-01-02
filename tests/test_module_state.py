@@ -12,7 +12,12 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 
 # Subclasses that the API of psycopg and of html.parser requires: on the list for good.
 LIBRARY_CLASSES = frozenset(
-    {"mor.db.numeric.WholeNumericLoader", "mor.catalog.descriptions._Reader"}
+    {
+        "mor.db.enums.EnumDumper",
+        "mor.db.enums.EnumLoader",
+        "mor.db.numeric.WholeNumericLoader",
+        "mor.catalog.descriptions._Reader",
+    }
 )
 
 
