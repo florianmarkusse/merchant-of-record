@@ -14,15 +14,25 @@ performance overhead (zero reduction in coverage or replay determinism).
 ## Where this stands
 
 Steps 1 (`return-runs`), 2 (`shop-runs`), 3 (`shipment-runs`, `catalog-flow`,
-`confirming-runs`) and 4 (`payout-flow`, `payout-runs`, `refund-flow`) are done. **Next:
-step 5** (our own fuzzer overhead); it depends on nothing else.
+`confirming-runs`), 4 (`payout-flow`, `payout-runs`, `refund-flow`) and 5 (our own
+fuzzer overhead) are done. **Next: step 6** (the shared scheduler, in the conventions);
+it depends on nothing else.
+
+Open, and in no step: the soak of `02-Jan-2027` (on `6c7395c`) failed in `shop-runs` at
+seed 321844 with `LookupError` on `SELECT counted_to FROM stock_pool` in `taken_of_pool`
+(`tests/flow/taking_checks.py`). Not reproduced yet. The likely cause is the test's own
+reading: `left_now` takes several statements, each with its own snapshot, and
+`mor.catalog.forgetting` can delete the pool between two of them. `_one_run(321844)` in
+`tests/concurrent/test_shop_runs.py` on that commit is the run again.
 
 The reach of steps 3 and 4 is from 250 to 330 runs each. The rarest milestones now set
 these `most_examples`: about 4.5% in `shipment-runs` (3500), 2.8% in `catalog-flow`
 (6000), 5.5% in `confirming-runs` (3000), 3% in `payout-flow` (5000), 5.5% in
-`payout-runs` (3000) and 2.5% in `refund-flow` (6000). Before starting, look in the
-latest night's logs (`~/.local/state/soak/mor/logs/`) whether these six, `return-runs`
-and `shop-runs` passed within their budgets: no whole night has run on all of them yet.
+`payout-runs` (3000) and 2.5% in `refund-flow` (6000). In the soak of `02-Jan-2027`
+`return-runs`, `shipment-runs`, `catalog-flow` and `confirming-runs` passed within these
+budgets. Before starting, look in the latest night's logs
+(`~/.local/state/soak/mor/logs/`) whether `shop-runs` and step 4's three did too: no whole
+night has run on those yet.
 
 What holds for a timing or a reach comparison:
 
@@ -32,6 +42,8 @@ What holds for a timing or a reach comparison:
   stand aside in their transactions; one that waits at `idle` (`tests/concurrent/run.py`)
   goes on only after a commit. A change to `connect()` or the scheduler that moves steps
   moves who wins a race, so compare the reach too, not only the time.
+- Runs in one copy of the tree wait for each other, and pytest's time counts the wait:
+  compare one run per copy, or the totals of the same set.
 - `fuzz-trial` on 6 to 12 seeds of 23 to 50 examples takes 1 to 4 minutes and shows a
   rare milestone move; one under 5% needs over 250 runs in all.
 
@@ -118,6 +130,8 @@ Tier: heavy — database connection/enum registration and serial flow profiling 
   `no-module-state`).
 - Verify identical replay (`cmp` on replay traces / step hashes where draws are
   unchanged), before/after timings on the same seeds, and full checks.
+
+Done.
 
 ### 6. Optimize `fuzz_check.postgresql_scheduler`
 
