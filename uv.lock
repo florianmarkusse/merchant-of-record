@@ -1113,7 +1113,7 @@ dependencies = [
     { name = "psycopg" },
 ]
 wheels = [
-    { filename = "postgresql_kit-0.1.0-py3-none-any.whl", hash = "sha256:fa7fcef0b5175ea2c9aa8b7d26e0a61b17dfaa2ffe15e96e388ce0ba85a12568" },
+    { filename = "postgresql_kit-0.1.0-py3-none-any.whl", hash = "sha256:ad1cb23c4fcf0515913ecd6caacd8ff795f4ad5cbfd1edbb59760e5cd55276e2" },
 ]
 
 [package.metadata]
