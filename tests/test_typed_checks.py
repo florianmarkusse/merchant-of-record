@@ -16,10 +16,6 @@ from mor.db.connect import connect
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
-# The folder pytest's `cache.mkdir("typed-checks")` names, made here since
-# the checks run pytest without its cache plugin.
-CACHE = REPO / ".pytest_cache" / "d" / "typed-checks"
-
 
 async def _closed_columns(database_url: str) -> ClosedColumns:
     async with await connect(database_url) as conn:
@@ -28,5 +24,4 @@ async def _closed_columns(database_url: str) -> ClosedColumns:
 
 def test_the_typed_checks_find_nothing(migrated_test_database: str) -> None:
     schema = asyncio.run(_closed_columns(migrated_test_database))
-    CACHE.mkdir(parents=True, exist_ok=True)
-    assert findings(project=REPO, roots=("src",), cache=CACHE, schema=schema) == []
+    assert findings(project=REPO, roots=("src",), schema=schema) == []
