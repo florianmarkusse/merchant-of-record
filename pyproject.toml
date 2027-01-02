@@ -141,7 +141,7 @@ candidates = [
     "css-size-token",
     "dataclass-projections",
     "environment-only-at-entry-points",
-    "example-seeds-from-the-run",
+    
     "fromisoformat-only-in-dates",
     "isoformat-only-in-dates",
     "no-any-annotation",
