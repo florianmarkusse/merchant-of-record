@@ -6,21 +6,31 @@ buyer and address here is made up."""
 import asyncio
 import json
 import random
+import uuid
 from datetime import timedelta
 
 import pytest
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import has_row, one_value
 
 from mor.bank.inbound import store_inbox
+from mor.bank.matching import lock_bank_account
 from mor.bank.port import BankAccount
 from mor.bank.review import bank_summary
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.dev_vendors.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
-from mor.ids import BankTransactionId
+from mor.ids import (
+    BankTransactionId,
+    PaymentAttemptId,
+    SettlementLineId,
+    SettlementPayoutId,
+)
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
+from mor.messaging.consumers import run_local
+from mor.messaging.facts import SettlementLineReceivedV1, SettlementPayoutReportedV1
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
+from mor.payments.attempts import lock_attempt
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.vendor_inbox import Stored, UndecodableKind
 from tests.bank.support import (
@@ -34,8 +44,9 @@ from tests.bank.support import (
     pay_again,
     start_settlement,
 )
-from tests.helpers import count_rows
-from tests.payments.support import NOW, Setup, Wiring, drain, with_setup
+from tests.helpers import ENV, count_rows
+from tests.payments.support import NOW, Setup, Wiring, drain, drain_all_but, with_setup
+from tests.races import waits_holding_nothing
 from tests.undecodable import assert_failed_undecodable, rows_written
 
 
@@ -305,3 +316,99 @@ def test_an_undecodable_bank_page_fails_its_delivery_and_books_nothing(
         assert await amount_in(setup, Bank(bank.id)) == 0
 
     asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body, rng))
+
+
+def test_a_match_locks_the_bank_account_before_the_payout(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: two matches at one account would else deadlock."""
+
+    async def body(setup: Setup) -> None:
+        bank = await open_bank(setup)
+        await paid(setup)
+        await cut(setup)
+        await look_again(setup)
+        async with await connect(setup.url) as conn:
+            payout_id = SettlementPayoutId(
+                await one_value(conn, "SELECT id FROM settlement_payout", {}, uuid.UUID)
+            )
+        reported = SettlementPayoutReportedV1(
+            settlement_payout_id=payout_id, psp_account_id=setup.shop.account.id
+        )
+
+        async def matches(conn: Connection) -> None:
+            await run_local(
+                conn,
+                ConsumerName.BANK_ENTRY_MATCH,
+                reported,
+                ENV,
+                setup.clock[0],
+                setup.rng,
+            )
+
+        async def payout_is_free(conn: Connection) -> bool:
+            return await has_row(
+                conn,
+                "SELECT 1 FROM settlement_payout WHERE id = %(id)s"
+                " FOR UPDATE SKIP LOCKED",
+                {"id": payout_id},
+            )
+
+        await waits_holding_nothing(
+            setup.url,
+            lambda conn: lock_bank_account(conn, bank.id),
+            matches,
+            payout_is_free,
+        )
+
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body, rng))
+
+
+def test_a_settled_line_is_locked_after_its_attempt(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: an order's payment locks the attempt, then its lines."""
+
+    async def body(setup: Setup) -> None:
+        await open_bank(setup)
+        await paid(setup)
+        await cut(setup)
+        setup.clock[0] += setup.shop.account.settlement_interval
+        await drain_all_but(setup, ConsumerName.SETTLEMENT_LINE_BOOK)
+        async with await connect(setup.url) as conn:
+            line_id = SettlementLineId(
+                await one_value(conn, "SELECT id FROM settlement_line", {}, uuid.UUID)
+            )
+            attempt_id = PaymentAttemptId(
+                await one_value(conn, "SELECT id FROM payment_attempt", {}, uuid.UUID)
+            )
+        received = SettlementLineReceivedV1(
+            settlement_line_id=line_id, psp_account_id=setup.shop.account.id
+        )
+
+        async def books(conn: Connection) -> None:
+            await run_local(
+                conn,
+                ConsumerName.SETTLEMENT_LINE_BOOK,
+                received,
+                ENV,
+                setup.clock[0],
+                setup.rng,
+            )
+
+        async def line_is_free(conn: Connection) -> bool:
+            return await has_row(
+                conn,
+                "SELECT 1 FROM settlement_line WHERE id = %(id)s"
+                " FOR UPDATE SKIP LOCKED",
+                {"id": line_id},
+            )
+
+        await waits_holding_nothing(
+            setup.url,
+            lambda conn: lock_attempt(conn, attempt_id),
+            books,
+            line_is_free,
+        )
+
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.API), body, rng))

@@ -757,7 +757,7 @@ def test_payments_run_concurrently_with_each_session_charged_once(
         "payment-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

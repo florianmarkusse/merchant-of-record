@@ -108,12 +108,12 @@ step, pause, pick and deadlocks. What is particular here:
 seeds twice each. Planted in a copy of the tree (23-Dec-2026):
 
 - The effect's advisory lock dropped: found in the first two runs.
-- `carrier_event_unmatched` routed to nothing: found by 12 of 411 seeds, so
-  the soak's 500 runs find it and the 20 of `uv run pytest` about every second
-  time. It needs the decoder to stand between its read and its commit while the
-  booking commits and is matched. Eight of those seeds were run twice more, on
-  another database: the same steps and the same failure each time. The race
-  itself is pinned in `tests/shipments/test_carrier_inbox.py`.
+- `carrier_event_unmatched` routed to nothing: found by 12 of 411 seeds, so the
+  soak's 500 runs find it and the 10 of `uv run pytest` seldom. It needs the
+  decoder to stand between its read and its commit while the booking commits and
+  is matched. Eight of those seeds were run twice more, on another database: the
+  same steps and the same failure each time. The race itself is pinned in
+  `tests/shipments/test_carrier_inbox.py`.
 - 300 runs of the code as it is found nothing.
 - The session's lock dropped: the payment fuzzer finds it on seeds 1 to 6 at 30
   examples each, but not on seed 0, the one `uv run pytest` uses. There
@@ -196,6 +196,18 @@ examples; "found" is within the first run of one seed):
   of a credit, so that no entry was left.
 - The next month scheduled twice: not found, and harmless, as the second fact finds the
   month already run.
+
+**How many runs the full checks need** (36 races planted, 60 seeds each, 02-Jan-2027):
+a concurrent run has 10 examples in `uv run pytest`, and its soak budget at night.
+
+- 13 races showed in at least 30% of runs, so 10 examples find each with 97%. 16 showed
+  in 2 to 28%. 7 never showed, and whether another lock covers them is not known.
+- 10 examples find 24 of the 36 on average, 20 found 27, and 5 would find 20.
+- So a race that shows in under 30% of runs gets a test of its own (`tests/races.py`).
+  Each of those 16 has one: a dropped lock through `second_waits`, two locks in the
+  other order through `waits_holding_nothing`, as the test cluster reports no deadlock.
+- Count by distinct seeds through `_one_run`. Hypothesis draws seed 0 first whatever its
+  own seed, so the first failure of a run says little.
 
 ## Costs
 

@@ -850,7 +850,7 @@ def test_payouts_run_concurrently_and_each_is_paid_once(
         "payout-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

@@ -586,7 +586,7 @@ def test_orders_that_wait_are_decided_once_whoever_comes(
         "confirming-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 15),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

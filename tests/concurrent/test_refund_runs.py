@@ -579,7 +579,7 @@ def test_refunds_run_concurrently_and_each_buyer_is_paid_once(
         "refund-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

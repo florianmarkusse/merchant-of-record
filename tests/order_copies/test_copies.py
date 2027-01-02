@@ -7,15 +7,23 @@ from datetime import timedelta
 import msgspec
 import pytest
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import has_row
 
 from mor.audit import ActorKind
 from mor.checkout import addresses
 from mor.config import load_settings
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import OrderBody
 from mor.ids import MerchantSku, OrderId, ShopDomain
 from mor.messaging.guard import DuplicateGuard
-from mor.order_copies.flow import AskedAgain, NothingToAsk, Retry, ask_again
+from mor.order_copies.flow import (
+    AskedAgain,
+    Copying,
+    NothingToAsk,
+    Retry,
+    ask_again,
+    prepare_copy,
+)
 from mor.order_copies.records import Keeping, OrderCopyState
 from mor.order_copies.store import store_keeping
 from mor.orders.confirmations import (
@@ -32,6 +40,7 @@ from mor.shops.store import keep_write_key, lock_connection
 from tests.flow.storefront_actions import BUYERS_ADDRESS
 from tests.flow.taking_checks import check_takings, check_what_is_left, left_now
 from tests.helpers import KEYS
+from tests.races import waits_holding_nothing
 from tests.shops.catalog import goods, open_shop, put, set_stock, with_stock
 from tests.shops.copies import (
     in_shop,
@@ -700,3 +709,33 @@ def test_staff_make_a_copy_that_nobody_knows_of(
         assert "Orders its shop may lack" not in (await control.get(url)).text
 
     run_shops(database_url, body, rng, BLIND)
+
+
+def test_a_copy_locks_the_shops_connection_before_its_order(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: every step that takes both does so in that order."""
+
+    async def body(shops: Shops) -> None:
+        order_id = await _shop_of_three(shops)
+        copy_id = (await only_copy(shops, order_id)).id
+        connection_id = (await the_connection(shops)).id
+
+        async def prepares(conn: Connection) -> None:
+            await prepare_copy(conn, Copying(copy_id, KEYS), shops.clock[0], shops.rng)
+
+        async def order_is_free(conn: Connection) -> bool:
+            return await has_row(
+                conn,
+                "SELECT 1 FROM order_ WHERE id = %(id)s FOR UPDATE SKIP LOCKED",
+                {"id": order_id},
+            )
+
+        await waits_holding_nothing(
+            shops.url,
+            lambda conn: lock_connection(conn, KEYS, connection_id),
+            prepares,
+            order_is_free,
+        )
+
+    run_shops(database_url, body, rng, KEYED)

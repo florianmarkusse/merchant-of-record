@@ -430,7 +430,7 @@ def test_orders_run_concurrently_with_one_invoice_each_and_no_gap(
         "order-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

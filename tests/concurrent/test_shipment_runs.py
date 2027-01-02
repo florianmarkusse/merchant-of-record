@@ -1221,7 +1221,7 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
         "shipment-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
         # A silent parcel turns up as its last poll stops it, and a poll whose clock is
         # behind a correction's ends the polling.

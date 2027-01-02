@@ -2,6 +2,7 @@
 
 - `second_waits`, for steps that take a connection: the first holds its
   transaction open until PostgreSQL says the second waits on it.
+- `waits_holding_nothing`, for the order in which a step takes two locks.
 - `new_race` and `run_race`, for steps that open connections of their own (a
   web request, a worker): on the shared scheduler, one statement at a time, in
   the order the pick gives (docs/design-replay.md, Parallel runs).
@@ -73,6 +74,36 @@ async def second_waits(
             await until_blocked(observer, two, waiting)
         await tasks["wait_any"]("the second step", [waiting])
         tasks["result"](waiting)
+
+
+async def waits_holding_nothing(
+    url: str,
+    first_lock: Callable[[Connection], Awaitable[object]],
+    step: Callable[[Connection], Awaitable[object]],
+    second_is_free: Callable[[Connection], Awaitable[bool]],
+) -> None:
+    """`step` takes two locks, the first before the second: while it waits for the
+    first, nobody holds the second. In the other order, a step that holds the first and
+    wants the second would deadlock. `second_is_free` asks with `SKIP LOCKED`."""
+    tasks = conventions_core.tasks.plain()
+    async with (
+        await connect(url) as one,
+        await connect(url) as two,
+        await connect(url) as observer,
+    ):
+
+        async def waiting_step() -> None:
+            async with transaction(two):
+                await step(two)
+
+        async with transaction(one):
+            await first_lock(one)
+            waiting = tasks["spawn"]("the step", waiting_step())
+            await until_blocked(observer, two, waiting)
+            free = await second_is_free(one)
+        await tasks["wait_any"]("the step", [waiting])
+        tasks["result"](waiting)
+        assert free, "it held its second lock while it waited for its first"
 
 
 @dataclass(frozen=True, kw_only=True)

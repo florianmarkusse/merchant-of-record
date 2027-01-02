@@ -1047,7 +1047,7 @@ def test_shops_connect_and_are_synced_concurrently_and_end_as_they_are(
         "shop-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 15),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

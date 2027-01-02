@@ -8,10 +8,16 @@ from dataclasses import replace
 import msgspec
 import pytest
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import has_row
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
-from mor.disputes.decisions import DisputeDecided, DisputeNotDecided
+from mor.disputes.decisions import (
+    DisputeDecided,
+    DisputeNotDecided,
+    DisputeVerdict,
+    decide_dispute,
+)
 from mor.disputes.inbound import apply_event
 from mor.disputes.polling import start_dispute_listing
 from mor.disputes.records import DisputeBearer, DisputeCause
@@ -51,7 +57,7 @@ from tests.payments.support import (
     with_setup,
 )
 from tests.quote.fixtures import CONVERTED, quote_market
-from tests.races import second_waits
+from tests.races import second_waits, waits_holding_nothing
 from tests.refunds.support import (
     again,
     ask,
@@ -507,5 +513,45 @@ def test_a_refund_beside_a_dispute_s_opening_waits_and_is_refused(
 
         await second_waits(setup.url, opens, refunds)
         assert answers == [NotRefundable("disputed")]
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))
+
+
+def test_a_decision_locks_the_attempt_before_its_dispute(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: the bank's news takes them in that order too."""
+
+    async def body(setup: Setup) -> None:
+        theirs = await dispute(setup, await _paid(setup))
+        await drain(setup)
+        ours = await our_dispute(setup, theirs)
+
+        async def decides(conn: Connection) -> None:
+            await decide_dispute(
+                conn,
+                ours.id,
+                1,
+                DisputeVerdict(
+                    DisputeBearer.MERCHANT, DisputeCause.NOT_AS_DESCRIBED, ""
+                ),
+                ACTOR,
+                setup.clock[0],
+                setup.rng,
+            )
+
+        async def dispute_is_free(conn: Connection) -> bool:
+            return await has_row(
+                conn,
+                "SELECT 1 FROM dispute WHERE id = %(id)s FOR UPDATE SKIP LOCKED",
+                {"id": ours.id},
+            )
+
+        await waits_holding_nothing(
+            setup.url,
+            lambda conn: lock_attempt(conn, ours.attempt_id),
+            decides,
+            dispute_is_free,
+        )
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, rng))

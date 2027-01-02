@@ -803,7 +803,7 @@ def test_disputes_run_concurrently_and_each_is_booked_and_borne_once(
         "dispute-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

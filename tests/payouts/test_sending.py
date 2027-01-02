@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
+from messaging_kit.outcome import Again
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row, one_value
 
@@ -14,11 +15,13 @@ from mor.db.connect import Connection, connect
 from mor.ids import MerchantPayoutId
 from mor.merchants.records import KybState
 from mor.merchants.store import set_kyb_state
+from mor.messaging.facts import MerchantPayoutApprovedV1
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.payouts.approving import NotWaiting, approve
+from mor.payouts.approving import Approved, NotWaiting, approve
+from mor.payouts.funding import BalancesCall, ask_balances, complete_fund, prepare_fund
 from mor.payouts.records import (
     PayoutMethod,
     PayoutRail,
@@ -32,8 +35,9 @@ from mor.payouts.settings import (
     set_payout_currency,
 )
 from mor.payouts.transfers import TransferState
+from mor.rails.accounts import count_use, lock_rail_account
 from mor.rails.port import RailStatusMode
-from tests.helpers import KEYS, count_rows
+from tests.helpers import ENV, KEYS, count_rows
 from tests.payments.support import ACTOR, Setup, drain, drain_all_but, words
 from tests.payouts.support import (
     IN_VND,
@@ -806,5 +810,66 @@ def test_the_sandbox_page_ends_a_transfer(
             assert sent.status_code == 303, sent.text
             await drain(setup)
             assert await _payout_state(setup, payout_id) == state
+
+    with_sold(database_url, None, body, rng)
+
+
+def test_gathering_its_money_waits_for_the_approval(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: the payout's state is read under its lock."""
+
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = await _waiting(setup)
+        fact = MerchantPayoutApprovedV1(payout_id=payout_id)
+        prepared: list[object] = []
+
+        async def approves(conn: Connection) -> None:
+            payee = await lock_payee(conn, setup.shop.merchant_id)
+            assert payee is not None
+            done = await approve(
+                conn, payee, payout_id, 1, ACTOR, setup.clock[0], setup.rng
+            )
+            assert done == Approved()
+
+        async def prepares(conn: Connection) -> None:
+            prepared.append(await prepare_fund(conn, fact, setup.clock[0], setup.rng))
+
+        await second_waits(setup.url, approves, prepares)
+        assert isinstance(prepared[0], BalancesCall)
+
+    with_sold(database_url, None, body, rng)
+
+
+def test_money_promised_from_the_same_account_meanwhile_is_counted_again(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: another payout used the account after its balance was asked for."""
+
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = await _waiting(setup)
+        fact = MerchantPayoutApprovedV1(payout_id=payout_id)
+        async with await connect(setup.url) as conn, transaction(conn):
+            payee = await lock_payee(conn, setup.shop.merchant_id)
+            assert payee is not None
+            await approve(conn, payee, payout_id, 1, ACTOR, setup.clock[0], setup.rng)
+            call = await prepare_fund(conn, fact, setup.clock[0], setup.rng)
+        assert isinstance(call, BalancesCall)
+        balances = await ask_balances(setup.wired.http, ENV, call)
+        account_id = call.account.id
+        ended: list[object] = []
+
+        async def another_uses_it(conn: Connection) -> None:
+            await count_use(conn, await lock_rail_account(conn, account_id))
+
+        async def funds(conn: Connection) -> None:
+            ended.append(
+                await complete_fund(
+                    conn, fact, call, balances, setup.clock[0], setup.rng
+                )
+            )
+
+        await second_waits(setup.url, another_uses_it, funds)
+        assert ended == [Again()]
 
     with_sold(database_url, None, body, rng)

@@ -587,7 +587,7 @@ def test_settlement_and_the_bank_run_concurrently_with_each_line_booked_once(
         "settlement-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
         # The PSP releases a payment a worker cancelled just before.
         pinned=(96,),

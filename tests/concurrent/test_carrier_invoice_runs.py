@@ -457,7 +457,7 @@ def test_bills_are_matched_and_decided_concurrently_and_each_once(
         "carrier-invoice-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
     )
 

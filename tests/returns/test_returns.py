@@ -7,15 +7,17 @@ from datetime import timedelta
 import pytest
 from messaging_kit.outcome import Applied, Done, Ran
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import has_row, one_value
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
 from mor.ids import ReturnRequestId
 from mor.merchants.return_settings import KeepIt
-from mor.messaging.facts import ShipmentPollDueV1
+from mor.messaging.consumers import run_local
+from mor.messaging.facts import ReturnApprovedV1, ShipmentPollDueV1
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates, run_one
+from mor.orders.store import lock_order
 from mor.refunds.records import RefundBearer, RefundReason
 from mor.refunds.requests import RefundMade
 from mor.returns.flow import refund_return
@@ -53,7 +55,7 @@ from mor.shipments.records import (
     ShipmentFailure,
     TrackingStatus,
 )
-from mor.shipments.store import recent_shipments, shipment_events
+from mor.shipments.store import lock_shipment, recent_shipments, shipment_events
 from tests.flow.correction_actions import correct_as_shown
 from tests.helpers import ENV, KEYS
 from tests.payments.support import (
@@ -63,7 +65,7 @@ from tests.payments.support import (
     drain,
     drain_all_but,
 )
-from tests.races import second_waits
+from tests.races import second_waits, waits_holding_nothing
 from tests.refunds.support import made_refund
 from tests.returns.support import (
     BUYER,
@@ -788,5 +790,64 @@ def test_its_arrival_and_its_14_days_at_once_refund_it_once(
         await second_waits(setup.url, refund, refund)
         await drain(setup)
         assert await paid_back(setup) == [_back(return_id)]
+
+    with_sold(database_url, depot(), body, rng)
+
+
+def test_a_refund_waits_for_a_step_that_holds_the_parcel(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: whether the parcel arrived is read under its lock."""
+
+    async def body(setup: Setup, sold: Sold) -> None:
+        return_id = await asked(setup, sold)
+        parcel = await sent_parcel(setup, return_id)
+
+        async def refund(conn: Connection) -> None:
+            locked = await lock_with_order(conn, return_id)
+            await refund_return(
+                conn, locked.order, locked.held, setup.clock[0], setup.rng
+            )
+
+        await second_waits(
+            setup.url, lambda conn: lock_shipment(conn, parcel.id), refund
+        )
+        assert await paid_back(setup) == []
+
+    with_sold(database_url, depot(), body, rng)
+
+
+def test_a_returns_refund_locks_the_order_before_the_return(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: every step that takes both does so in that order."""
+
+    async def body(setup: Setup, sold: Sold) -> None:
+        return_id = await asked(setup, sold)
+        approved = ReturnApprovedV1(return_id=return_id, order_id=sold.order_id)
+
+        async def refund(conn: Connection) -> None:
+            await run_local(
+                conn,
+                ConsumerName.RETURN_REFUND,
+                approved,
+                ENV,
+                setup.clock[0],
+                setup.rng,
+            )
+
+        async def return_is_free(conn: Connection) -> bool:
+            return await has_row(
+                conn,
+                "SELECT 1 FROM return_request WHERE id = %(id)s FOR UPDATE SKIP LOCKED",
+                {"id": return_id},
+            )
+
+        await waits_holding_nothing(
+            setup.url,
+            lambda conn: lock_order(conn, sold.order_id),
+            refund,
+            return_is_free,
+        )
 
     with_sold(database_url, depot(), body, rng)

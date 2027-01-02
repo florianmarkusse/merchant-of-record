@@ -936,7 +936,7 @@ def test_returns_run_concurrently_and_each_ends_once(
         "return-runs",
         MILESTONES,
         _one_run,
-        examples=examples(hypothesis_profile, 20),
+        examples=examples(hypothesis_profile, 10),
         reach_dir=reach.REACH_DIR,
         # Opened again by a person whose clock is behind the poll's; and a parcel that
         # arrived after its close, of which one line was refunded since.

@@ -8,30 +8,35 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
+from messaging_kit.outcome import NoCall, Stale
 from messaging_kit.postgresql_sql import lock_name
 from postgresql_kit.rows import one_value
 
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import Flavour
 from mor.ids import ShopConnectionId, new_uuid7
 from mor.messaging.delivery import Candidate
-from mor.messaging.facts import AggregateType
+from mor.messaging.facts import AggregateType, ShopAccessDueV1
 from mor.messaging.routing import ConsumerName
 from mor.public_ids import merchant_public_id
 from mor.shops.records import ConnectionState
+from mor.shops.renewing import Renewal, prepare_renew
 from mor.shops.store import (
     Linked,
     ShopHasMerchant,
     connection_lock,
+    end_access,
+    lock_connection,
     renewed_at,
 )
 from tests.flow.payment_checks import handled_locally, meet_again
-from tests.helpers import Wired, count_rows, empty_tables, wire
+from tests.helpers import KEYS, Wired, count_rows, empty_tables, wire
 from tests.races import (
     Race,
     new_race,
     run_race,
     second_stops_at,
+    second_waits,
     turns_from,
     waited_at_a_lock,
     work_until_idle,
@@ -41,6 +46,7 @@ from tests.shops.support import (
     NOW,
     SHOP,
     SHOP_NAME,
+    STAFF,
     Shops,
     ask_redaction,
     fault,
@@ -706,3 +712,35 @@ def test_a_session_that_expires_before_token_exchange_asks_for_a_new_one(
         assert answer.headers.get("shop-retry-session") == "1"
 
     asyncio.run(with_shops(database_url, flavour, body, rng))
+
+
+def test_a_renewal_waits_for_the_shops_leaving_and_asks_nothing(
+    database_url: str, rng: random.Random
+) -> None:
+    """Pinned: the connection's state is read under its lock."""
+
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        await open_app(shops)
+        held = await the_connection(shops)
+        due = ShopAccessDueV1(
+            shop_connection_id=held.id, access_number=held.access_number
+        )
+        now = shops.clock[0]
+        prepared: list[object] = []
+
+        async def leaves(conn: Connection) -> None:
+            connection = await lock_connection(conn, KEYS, held.id)
+            await end_access(
+                conn, connection, ConnectionState.UNINSTALLED, STAFF, now, shops.rng
+            )
+
+        async def renews(conn: Connection) -> None:
+            prepared.append(
+                await prepare_renew(conn, Renewal(due, KEYS), now, shops.rng)
+            )
+
+        await second_waits(shops.url, leaves, renews)
+        assert prepared == [NoCall(Stale())]
+
+    asyncio.run(with_shops(database_url, "signed", body, rng))
